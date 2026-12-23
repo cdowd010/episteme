@@ -46,6 +46,9 @@ from .types import (
 BACKLINK = {"managed_by": "the graph, from the entities that link here"}
 """Field metadata marking a reverse link that only the graph may write."""
 
+SEQUENCE = {"managed_by": "the graph, when the entity is registered"}
+"""Field metadata marking the place of an entity in the order of registration."""
+
 
 @dataclass
 class AdjudicationRationale:
@@ -293,6 +296,14 @@ class Prediction:
             reasoning, the evidence, and who made the call.
         tags: Free-form labels for filtering, grouping, or cross-cutting
             concerns.
+        terms_at_evidence: What the prediction said when its first evidence
+            arrived: the claim, the criteria, and what they rest on. Compared
+            with the current fields to show what was changed afterwards.
+        withdrawn_observations: IDs of observations that bore on this
+            prediction, and have since been removed or unlinked.
+        sequence: Place in the order in which predictions and observations
+            were registered. Shows whether a prediction came before the
+            observation it is judged by.
     """
     id: PredictionId
     observable: str
@@ -324,6 +335,11 @@ class Prediction:
     observed_uncertainty: Any = None
     adjudication_rationale: AdjudicationRationale | None = None
     tags: set[str] = field(default_factory=set)
+    terms_at_evidence: dict[str, Any] | None = field(
+        default=None, metadata={"managed_by": "the graph, when the first evidence arrives"},
+    )
+    withdrawn_observations: set[str] = field(default_factory=set, metadata=BACKLINK)
+    sequence: int | None = field(default=None, metadata=SEQUENCE)
 
 
 @dataclass
@@ -749,6 +765,8 @@ class Observation:
         notes: Free-form notes for the researcher.
         tags: Free-form labels for filtering, grouping, or cross-cutting
             concerns.
+        sequence: Place in the order in which predictions and observations
+            were registered.
     """
     id: ObservationId
     description: str
@@ -766,5 +784,6 @@ class Observation:
     notes: str | None = None
     tags: set[str] = field(default_factory=set)
     recorded_by: str | None = None
+    sequence: int | None = field(default=None, metadata=SEQUENCE)
 
 

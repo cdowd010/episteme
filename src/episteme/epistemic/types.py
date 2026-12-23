@@ -466,9 +466,9 @@ PREDICTION_TRANSITIONS: dict[PredictionStatus, frozenset[PredictionStatus]] = {
         PredictionStatus.PENDING,           # re-evaluation
         PredictionStatus.SUPERSEDED,
     }),
+    # Not SUPERSEDED: a better prediction does not undo the refutation of this one.
     PredictionStatus.REFUTED: frozenset({
         PredictionStatus.PENDING,           # re-test with new evidence
-        PredictionStatus.SUPERSEDED,
     }),
     PredictionStatus.SUPERSEDED: frozenset(),   # terminal
 }

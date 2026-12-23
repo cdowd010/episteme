@@ -1,21 +1,24 @@
-"""Content-addressed evidence, and judging when a result has gone stale.
+"""Whether conclusions still match what they were drawn from.
 
-Both questions come down to the same thing: has something changed since a
-conclusion was drawn from it? The answer comes from comparing content
-recorded at the time with content now, not from guessing by timestamps, which
-cannot tell two changes on the same day apart.
+Has the evidence changed since it was cited? Was the prediction reworded once
+its evidence was in? Is a result out of date? These come down to the same
+thing: comparing content recorded at the time with content now. Timestamps
+cannot answer them, because they do not tell two changes on the same day apart.
+
+Also how far a prediction is from what was observed, in units of uncertainty.
 
 Pure functions. No I/O.
 """
 from __future__ import annotations
 
 from dataclasses import replace
+from math import hypot, isfinite
 from typing import TYPE_CHECKING
 
-from .codec import content_hash
+from .codec import content_hash, serialize_value
 from .errors import BrokenReferenceError
-from .model import AdjudicationRationale, Analysis, Observation, Parameter
-from .types import ParameterId
+from .model import AdjudicationRationale, Analysis, Observation, Parameter, Prediction
+from .types import ConfidenceTier, EvidenceKind, ParameterId, PredictionStatus
 
 if TYPE_CHECKING:
     from .ports import EpistemicGraphPort
@@ -34,6 +37,28 @@ _EVIDENTIAL_FIELDS: dict[type, tuple[str, ...]] = {
         "id", "command", "path", "last_result", "last_result_sha", "last_result_date",
     ),
 }
+
+_TERMS = (
+    "observable", "predicted", "predicted_uncertainty", "specification",
+    "refutation_criteria", "stress_criteria", "tier", "evidence_kind", "free_params",
+    "measurement_regime", "hypothesis_ids", "tests_assumptions", "conditional_on",
+)
+"""What a prediction claims, and by what standard it is to be judged."""
+
+_MORE_MODEST = {
+    "tier": tuple(member.value for member in (
+        ConfidenceTier.FULLY_SPECIFIED, ConfidenceTier.CONDITIONAL, ConfidenceTier.FIT_CHECK,
+    )),
+    "evidence_kind": tuple(member.value for member in (
+        EvidenceKind.NOVEL_PREDICTION, EvidenceKind.RETRODICTION, EvidenceKind.FIT_CONSISTENCY,
+    )),
+}
+"""Terms whose values are ranked, from the strongest claim to the weakest."""
+
+ADJUDICATED = frozenset({
+    PredictionStatus.CONFIRMED, PredictionStatus.STRESSED, PredictionStatus.REFUTED,
+})
+"""Statuses that pass judgement on a prediction."""
 
 
 def evidence_ref(entity: Observation | Analysis) -> str:
@@ -112,6 +137,131 @@ def evidence_drift(
     return problems
 
 
+def cited_ids(rationale: AdjudicationRationale) -> set[str]:
+    """Return the IDs of the observations and analyses a rationale cites.
+
+    Args:
+        rationale: A rationale, with pinned or bare references.
+
+    Returns:
+        set[str]: What each reference names, without its hash. External
+            references are returned as they are.
+    """
+    return {ref.partition(_PIN)[0] for ref in rationale.evidence_refs}
+
+
+def evidence_changes(before: Observation, after: Observation) -> list[str]:
+    """Name the fields that make up an observation's evidence and differ.
+
+    Args:
+        before: The observation as it was.
+        after: The observation as it is now.
+
+    Returns:
+        list[str]: Field names. Links, status, notes and tags do not count.
+    """
+    return [
+        name for name in _EVIDENTIAL_FIELDS[Observation]
+        if content_hash(getattr(before, name)) != content_hash(getattr(after, name))
+    ]
+
+
+def prediction_terms(prediction: Prediction) -> dict[str, object]:
+    """Return what a prediction claims and how it is to be judged.
+
+    Args:
+        prediction: The prediction.
+
+    Returns:
+        dict[str, object]: Serialized field values by name.
+    """
+    return {name: serialize_value(getattr(prediction, name)) for name in _TERMS}
+
+
+def has_evidence(prediction: Prediction) -> bool:
+    """Whether there is, or has been, anything to judge a prediction by.
+
+    Args:
+        prediction: The prediction.
+
+    Returns:
+        bool: ``True`` from the first linked observation, observed value, or
+            adjudication on. Removing the evidence does not undo it.
+    """
+    return bool(
+        prediction.terms_at_evidence is not None
+        or prediction.observations
+        or prediction.observed is not None
+        or prediction.observed_bound is not None
+        or prediction.status in ADJUDICATED
+    )
+
+
+def changed_terms(prediction: Prediction) -> dict[str, tuple[object, object]]:
+    """Return what a prediction claims differently since its evidence arrived.
+
+    Admitting that the claim was weaker than stated does not count, such as
+    calling a novel prediction a retrodiction. The opposite does.
+
+    Args:
+        prediction: The prediction.
+
+    Returns:
+        dict[str, tuple[object, object]]: The value then and the value now,
+            by field name. Empty while there is no evidence.
+    """
+    then = prediction.terms_at_evidence
+    if then is None:
+        return {}
+    now = prediction_terms(prediction)
+    return {
+        name: (then[name], now[name])
+        for name in _TERMS
+        if name in then and content_hash(then[name]) != content_hash(now[name])
+        and not _is_more_modest(name, then[name], now[name])
+    }
+
+
+def deviation(prediction: Prediction) -> float | None:
+    """Return how far the observed value is from the predicted one.
+
+    Args:
+        prediction: The prediction, with its ``observed`` value.
+
+    Returns:
+        float | None: The distance in units of the combined uncertainty. An
+            uncertainty that is not given counts as zero, so the real
+            distance may be smaller. ``None`` if the values are not numbers,
+            or neither uncertainty is given.
+    """
+    predicted, observed = as_number(prediction.predicted), as_number(prediction.observed)
+    uncertainty = hypot(
+        as_number(prediction.predicted_uncertainty) or 0.0,
+        as_number(prediction.observed_uncertainty) or 0.0,
+    )
+    if predicted is None or observed is None or uncertainty == 0:
+        return None
+    return abs(predicted - observed) / uncertainty
+
+
+def as_number(value: object) -> float | None:
+    """Return a value as a number, or ``None`` if it is not a finite one.
+
+    Args:
+        value: Any stored value. ``True`` and ``False`` are not numbers.
+
+    Returns:
+        float | None: The number.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if isfinite(number) else None
+
+
 def parameter_snapshot(
     graph: EpistemicGraphPort, analysis: Analysis
 ) -> dict[ParameterId, object]:
@@ -167,6 +317,14 @@ def stale_parameters(graph: EpistemicGraphPort, analysis: Analysis) -> set[str]:
     return stale
 
 
+def _is_more_modest(term: str, then: object, now: object) -> bool:
+    """Whether a changed term claims less than it did."""
+    if term == "free_params":
+        return now > then
+    ranked = _MORE_MODEST.get(term)
+    return ranked is not None and ranked.index(now) > ranked.index(then)
+
+
 def _parameter_state(parameter: Parameter) -> dict[str, object]:
     """Return the parts of a parameter that a computation depends on."""
     return {
@@ -191,9 +349,17 @@ def _find_evidence(
 
 
 __all__ = [
+    "ADJUDICATED",
+    "as_number",
+    "changed_terms",
+    "cited_ids",
+    "deviation",
+    "evidence_changes",
     "evidence_drift",
     "evidence_ref",
+    "has_evidence",
     "parameter_snapshot",
     "pin_evidence",
+    "prediction_terms",
     "stale_parameters",
 ]

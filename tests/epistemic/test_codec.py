@@ -94,5 +94,7 @@ def test_managed_fields_cover_every_backlink():
         ("prediction", "observations"), ("analysis", "hypotheses_covered"),
         ("analysis", "last_result_parameters"), ("objective", "motivates_hypotheses"),
         ("parameter", "used_in_analyses"), ("independence_group", "member_predictions"),
-        ("experiment", "observations"),
+        ("experiment", "observations"), ("prediction", "terms_at_evidence"),
+        ("prediction", "withdrawn_observations"), ("prediction", "sequence"),
+        ("observation", "sequence"),
     }

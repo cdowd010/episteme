@@ -34,10 +34,20 @@ Each call opens the graph, does one thing, and saves. Agents and people can work
 
 ### What an agent cannot do
 
-Two things differ from the Python API, because an agent's account of its own work should not have to be taken on trust.
+An agent's account of its own work should not have to be taken on trust. Where a person gets a warning, an agent is refused, and told what to do instead.
 
-- **Log a run without its outcome.** `record_run` is the only way to record an analysis result, and it needs the observation too. Setting `last_result` by any other route is refused. The observation always starts out as `preliminary`.
-- **Sign with another name.** `recorded_by` and `authored_by` are filled in from `--agent-id`, and refused in a payload. Give every agent its own ID.
+| Refused | What to do instead |
+|---|---|
+| Confirm, stress or refute a prediction without a reason and an observation to rest it on | `set` the status together with an `adjudication_rationale` whose `evidence_refs` name an observation of that prediction |
+| Change what a prediction claims, or its criteria, once it has evidence | Register a new prediction with `supersedes`. The old one keeps its verdict |
+| Reopen a refuted prediction | Record new evidence on it first |
+| Edit, unlink or remove an observation that bears on a prediction | `transition` it to `retracted` or `disputed`, and register a corrected one |
+| Log a run without its outcome | `record_run`, which records the result and its observation together |
+| Remove an analysis that has been run | Nothing: it stays on record |
+| Declare its own observation `validated` from the start | It starts out as `preliminary` |
+| Sign with another name, or backdate a prediction | `recorded_by`, `authored_by` and `created` are filled in. Give every agent its own ID |
+
+An agent that works through Python instead of MCP is held to the same rules with `ep.connect(agent_id="researcher-1", agent_rules=True)`.
 
 What remains possible is not to mention a run at all. Episteme cannot see that. It can show an analysis that has no result, which is a good question for a reviewer to ask.
 
@@ -57,6 +67,10 @@ A read-only server does not have the writing tools at all. What the reviewer sho
 |---|---|
 | Does any conclusion rest on something retracted or falsified? | `validate`, CRITICAL findings |
 | Was a prediction adjudicated by whoever recorded the evidence? | `validate`: "an independent reviewer should confirm the adjudication" |
+| Does a verdict contradict the numbers? | `validate`: "combined uncertainties apart", if uncertainties were recorded |
+| Was a prediction reworded, or made, once the outcome was known? | `validate`: "Changed after its evidence was in", "registered after" |
+| Was some of the evidence left out? | `validate`: "does not mention other evidence", "Evidence was taken away" |
+| Was a refutation followed up? | `validate`: "everything it follows from is still upheld" |
 | Has the evidence changed since the decision? | `validate`: evidence differs from what the rationale cites |
 | Which results are stale? | `validate`: "Analysis result is stale" |
 | Which analyses were never reported on? | `list` with `resource: "analysis"` and `only: ["id", "last_result"]` |
@@ -70,14 +84,17 @@ import episteme as ep
 
 with ep.connect(agent_id="researcher-1", raise_on_error=True) as researcher:
     researcher.register_hypothesis("H-001", "Catalyst X increases yield")
-    researcher.register_prediction("P-001", "yield", 0.15, hypothesis_ids=["H-001"])
+    researcher.register_prediction(
+        "P-001", "yield", 0.15, predicted_uncertainty=0.01, hypothesis_ids=["H-001"],
+        refutation_criteria="More than 3 combined uncertainties away",
+    )
     researcher.register_analysis("AN-001", path="fit.py")
     researcher.record_run(
-        "AN-001", 0.148, observation_id="O-001",
-        description="Yield over 30 runs", predictions=["P-001"],
+        "AN-001", 0.148, observation_id="O-001", git_sha="4f1c2ab",
+        description="Yield over 30 runs", uncertainty=0.004, predictions=["P-001"],
     )
     result = researcher.set_prediction(
-        "P-001", status="confirmed", observed=0.148,
+        "P-001", status="confirmed", observed=0.148, observed_uncertainty=0.004,
         adjudication_rationale={"text": "Within error", "evidence_refs": ["O-001"]},
     )
     assert any("independent reviewer" in f.message for f in result.findings)
@@ -145,7 +162,7 @@ An agent that meets a CRITICAL finding it cannot resolve needs a way to give up 
 |---|---|---|---|
 | **Retract** | The hypothesis is wrong | `transition` the hypothesis to `retracted` | CRITICAL for everything that still rests on it, until that has been dealt with too |
 | **Dead end** | The approach failed, and others should not repeat it | `register` a `dead_end` saying what was tried and why it failed | The record remains, linked to the hypotheses and predictions concerned |
-| **Supersede** | A better version exists | `register` a prediction with `supersedes` set to the old one | The old one moves to `superseded`, and the chain stays traceable |
+| **Supersede** | A better version exists | `register` a prediction with `supersedes` set to the old one | The old one moves to `superseded`, unless it was refuted: that verdict stands. The chain stays traceable |
 | **Escalate** | The decision is not the agent's to make | Leave the graph as it is, and report the finding to a person | It keeps being reported, and `episteme validate` keeps exiting with 1 |
 
 Recording bad news is never blocked by the CRITICAL findings it causes downstream. Building on what has been retracted is.
@@ -163,6 +180,9 @@ A policy might read: *supersede when the prediction was badly specified; retract
 | Editing or deleting an entry in the transaction log | The hash chain breaks, and `validate` names the line |
 | Editing evidence after a decision was based on it | The rationale holds a hash of the evidence as it was |
 | Confirming your own results | WARNING that asks for an independent reviewer |
+| Confirming what the numbers contradict | WARNING with the distance in combined uncertainties |
+| Rewording a prediction to fit its evidence | WARNING with the old and new wording. Refused for agents |
+| Dropping an inconvenient observation | WARNING that names it. Refused for agents |
 | Counting the same evidence twice | Blocked, unless a pairwise separation gives a reason that others can judge |
 
 Two things are beyond the log's reach on its own: entries cut off at the end, and someone rewriting the whole file from the altered entry on. Keeping the latest entry's hash somewhere else closes that gap. Committing the project's data folder to git does it in passing.

@@ -6,10 +6,12 @@ These require looking at the graph as a whole. Each function is pure:
 Structural invariants (refs exist, no cycles, bidirectional links) live
 in graph.py and are enforced at mutation time.
 
-Semantic/coverage invariants live here and are checked on demand.
+Semantic/coverage invariants live here and are checked on demand. Those on
+how predictions were judged are in ``_invariants_adjudication.py``.
 """
 from __future__ import annotations
 
+from . import _invariants_adjudication
 from .evidence import evidence_drift, stale_parameters
 from .types import (
     AssumptionStatus,
@@ -843,7 +845,7 @@ def validate_supersession_status_consistency(graph: EpistemicGraphPort) -> list[
 
     1. If prediction B has ``supersedes = A``, then A's status should be
        ``SUPERSEDED``. If A is still active, the supersession is incomplete.
-       Severity: WARNING.
+       A REFUTED prediction stays refuted. Severity: WARNING.
     2. If a prediction has status ``SUPERSEDED`` but no other prediction in
        the graph has ``supersedes`` pointing to it, the successor is missing.
        Severity: WARNING.
@@ -863,7 +865,9 @@ def validate_supersession_status_consistency(graph: EpistemicGraphPort) -> list[
             superseded_by_map.setdefault(pred.supersedes, set()).add(pid)
             # Check 1: predecessor should be SUPERSEDED
             predecessor = graph.predictions.get(pred.supersedes)
-            if predecessor is not None and predecessor.status != PredictionStatus.SUPERSEDED:
+            if predecessor is not None and predecessor.status not in {
+                PredictionStatus.SUPERSEDED, PredictionStatus.REFUTED,
+            }:
                 findings.append(Finding(
                     Severity.WARNING,
                     f"predictions/{pred.supersedes}",
@@ -1524,97 +1528,6 @@ def validate_disconnected_dead_ends(graph: EpistemicGraphPort) -> list[Finding]:
     return findings
 
 
-def validate_all(graph: EpistemicGraphPort) -> list[Finding]:
-    """Run all domain invariant validators and return the combined findings.
-
-    Executes every semantic/coverage validator in a fixed order and
-    concatenates their results. Structural invariants (refs exist, no
-    cycles, bidirectional links) are enforced at mutation time in
-    ``graph.py``; this function covers the on-demand semantic checks.
-
-    Validator execution order:
-        1. Retracted hypothesis citations
-        2. Tests/conditional overlap
-        3. Tier constraints
-        4. Evidence consistency
-        5. Independence semantics
-        6. Coverage gaps
-        7. Assumption testability
-        8. Implicit assumption coverage
-        9. Foundational hypothesis dependencies
-        10. Conditional assumption pressure
-        11. Stress criteria
-        12. Retracted observation citations
-        13. Objective abandonment impact
-        14. Load-bearing assumption coverage
-        15. Supersession chains
-        16. Testability/regime consistency
-        17. Goal objective criteria
-        18. Compromised observation basis
-        19. Supersession status consistency
-        20. Refutation criteria
-        21. Observed but pending
-        22. Deferred hypothesis active predictions
-        23. Orphaned predictions
-        24. Falsified assumption impact
-        25. Adjudication has observations
-        26. Adjudication rationale
-        27. Hypothesis refutation criteria
-        28. Discovery integration consistency
-        29. Supersession cycles
-        30. Hypothesis empirical interface
-        31. Disconnected dead ends
-        32. Experiment coverage
-        33. Replicate coherence
-        34. Independence of adjudication
-        35. Stale analyses
-
-    Args:
-        graph: The epistemic graph to validate.
-
-    Returns:
-        list[Finding]: All findings from all validators, concatenated
-            in execution order.
-    """
-    return (
-        validate_retracted_hypothesis_citations(graph)
-        + validate_tests_conditional_overlap(graph)
-        + validate_tier_constraints(graph)
-        + validate_evidence_consistency(graph)
-        + validate_independence_semantics(graph)
-        + validate_coverage(graph)
-        + validate_assumption_testability(graph)
-        + validate_implicit_assumption_coverage(graph)
-        + validate_foundational_hypothesis_deps(graph)
-        + validate_conditional_assumption_pressure(graph)
-        + validate_stress_criteria(graph)
-        + validate_retracted_observation_citations(graph)
-        + validate_objective_abandonment_impact(graph)
-        + validate_load_bearing_assumption_coverage(graph)
-        + validate_supersession_chains(graph)
-        + validate_testability_regime_consistency(graph)
-        + validate_goal_objective_criteria(graph)
-        + validate_compromised_observation_basis(graph)
-        + validate_supersession_status_consistency(graph)
-        + validate_refutation_criteria(graph)
-        + validate_observed_but_pending(graph)
-        + validate_deferred_hypothesis_active_predictions(graph)
-        + validate_orphaned_predictions(graph)
-        + validate_falsified_assumption_impact(graph)
-        + validate_adjudication_has_observations(graph)
-        + validate_adjudication_rationale(graph)
-        + validate_hypothesis_refutation_criteria(graph)
-        + validate_discovery_integration_consistency(graph)
-        + validate_supersession_cycles(graph)
-        + validate_hypothesis_empirical_interface(graph)
-        + validate_disconnected_dead_ends(graph)
-        + validate_experiment_coverage(graph)
-        + validate_replicate_coherence(graph)
-        + validate_independence_of_adjudication(graph)
-        + validate_stale_analyses(graph)
-    )
-
-
 def validate_experiment_coverage(graph: EpistemicGraphPort) -> list[Finding]:
     """Validate structural completeness of experiment records.
 
@@ -1708,3 +1621,60 @@ def validate_replicate_coherence(graph: EpistemicGraphPort) -> list[Finding]:
                 f"{exp.replicate_of} — check replicate_of link",
             ))
     return findings
+
+
+VALIDATORS = (
+    validate_retracted_hypothesis_citations,
+    validate_tests_conditional_overlap,
+    validate_tier_constraints,
+    validate_evidence_consistency,
+    validate_independence_semantics,
+    validate_coverage,
+    validate_assumption_testability,
+    validate_implicit_assumption_coverage,
+    validate_foundational_hypothesis_deps,
+    validate_conditional_assumption_pressure,
+    validate_stress_criteria,
+    validate_retracted_observation_citations,
+    validate_objective_abandonment_impact,
+    validate_load_bearing_assumption_coverage,
+    validate_supersession_chains,
+    validate_testability_regime_consistency,
+    validate_goal_objective_criteria,
+    validate_compromised_observation_basis,
+    validate_supersession_status_consistency,
+    validate_refutation_criteria,
+    validate_observed_but_pending,
+    validate_deferred_hypothesis_active_predictions,
+    validate_orphaned_predictions,
+    validate_falsified_assumption_impact,
+    validate_adjudication_has_observations,
+    validate_adjudication_rationale,
+    validate_hypothesis_refutation_criteria,
+    validate_discovery_integration_consistency,
+    validate_supersession_cycles,
+    validate_hypothesis_empirical_interface,
+    validate_disconnected_dead_ends,
+    validate_experiment_coverage,
+    validate_replicate_coherence,
+    validate_independence_of_adjudication,
+    validate_stale_analyses,
+    *_invariants_adjudication.VALIDATORS,
+)
+"""Every rule ``validate_all`` applies, in the order findings are reported."""
+
+
+def validate_all(graph: EpistemicGraphPort) -> list[Finding]:
+    """Run all domain invariant validators and return the combined findings.
+
+    Structural invariants (refs exist, no cycles, bidirectional links) are
+    enforced at mutation time in ``graph.py``; this function covers the
+    on-demand semantic checks.
+
+    Args:
+        graph: The epistemic graph to validate.
+
+    Returns:
+        list[Finding]: All findings, in the order of ``VALIDATORS``.
+    """
+    return [finding for validate in VALIDATORS for finding in validate(graph)]

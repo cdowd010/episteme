@@ -36,7 +36,7 @@ Each returns a `GatewayResult` with a `status`, a `message`, `findings` and `dat
 **What the gateway does with every change:**
 1. The payload is checked: unknown fields, wrong values, missing fields, and broken references return `status="error"`.
 2. The change is made on a copy of the graph. If it breaks the structure (a cycle, a duplicate ID, a status change that is not allowed), the call returns `status="error"`.
-3. All 35 validators run. If the change *introduces* a CRITICAL finding, it returns `status="BLOCKED"`. Problems that were there already do not block, and neither does recording that something was wrong (see 2.2).
+3. All validators run. If the change *introduces* a CRITICAL finding, it returns `status="BLOCKED"`. Problems that were there already do not block, and neither does recording that something was wrong (see 2.2).
 4. Otherwise the result is `status="ok"`, and `findings` has whatever this change newly gave rise to.
 
 With `dry_run=True`, all of this happens but the graph stays as it was.

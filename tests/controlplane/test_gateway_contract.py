@@ -324,3 +324,21 @@ def test_statuses_named_in_the_catalog_exist():
         assert (spec.transition_method is not None) == (status_enum_type(resource) is not None)
         for status in spec.invalidating_statuses:
             assert isinstance(status_enum_type(resource)(status), Enum)
+
+
+# ── Dates filled in ───────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("resource, fields", [
+    ("hypothesis", {"statement": "s"}),
+    ("assumption", {"statement": "s", "type": "empirical"}),
+    ("prediction", {"observable": "o", "predicted": 1}),
+    ("objective", {"title": "t", "kind": "goal"}),
+    ("dead_end", {"title": "t", "description": "d"}),
+])
+def test_when_something_was_first_recorded_is_filled_in(resource, fields):
+    gateway = make()
+    gateway.register(resource, {"id": "X-1", **fields})
+    gateway.register(resource, {"id": "X-2", **fields, "created": "2020-01-01"})
+    created = [item["created"] for item in gateway.list(resource).data["items"]]
+    assert created == [date.today().isoformat(), "2020-01-01"]

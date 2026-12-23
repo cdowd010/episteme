@@ -1,20 +1,15 @@
 """MCP tools over the gateway.
 
 Agents get the verbs people have, under the same invariants and lifecycle
-rules. Two things are arranged differently, because an agent's account of its
-own work should not have to be taken on trust:
-
-- Running an analysis can only be recorded together with what was observed
-  (``record_run``). There is no way to log a run and leave its outcome out.
-- Who recorded or adjudicated something is filled in from the server's
-  configuration, not by the agent.
+rules, and under the stricter ones in ``controlplane/agent_rules.py``: an
+agent's account of its own work should not have to be taken on trust.
 
 Each call opens the graph, does its work, and saves. Nothing is held between
 calls, so several agents and people can work on one graph at a time.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -47,7 +42,10 @@ changed the same thing: read it again). Only "ok" was saved.
 (refuted, retracted, falsified) is never blocked by the problems it causes \
 further on.
 - Use `transition` for what turned out to be wrong, which keeps the history. \
-`remove` is only for entries made by mistake.\
+`remove` is only for entries made by mistake.
+- Evidence fixes things. Once an observation bears on a prediction, neither its \
+value nor what the prediction claimed can be changed. Write down \
+`refutation_criteria` and uncertainties before that.\
 """
 
 _WRITING_INSTRUCTIONS = """
@@ -91,11 +89,14 @@ def build_server(
     Args:
         workspace: Folder holding the project.
         agent_id: Identity recorded on everything written through the server.
+            Required unless it is read-only.
         read_only: Leave out every tool that writes.
 
     Returns:
         MCPServer: The server, ready to ``run``.
     """
+    if not read_only and not agent_id:
+        raise ValueError("A server that can write needs an agent_id")
     server = MCPServer(
         "episteme",
         version=__version__,
@@ -228,10 +229,7 @@ class _Tools:
 
         For what came out of an analysis you ran, use `record_run`.
         """
-        return self._call(
-            lambda gateway: gateway.register(resource, fields, dry_run=dry_run),
-            written=[{"verb": "register", "resource": resource, "payload": fields}],
-        )
+        return self._call(lambda gateway: gateway.register(resource, fields, dry_run=dry_run))
 
     def record_run(
         self,
@@ -257,10 +255,6 @@ class _Tools:
         Stores the result on the analysis and registers a preliminary
         observation, both or neither.
         """
-        if "status" in observation:
-            return _envelope(_refused(
-                "An observation from a run starts out as preliminary. Leave out 'status'"
-            ))
         fields = {
             "id": observation_id, "description": description, "predictions": predictions,
             **observation,
@@ -269,8 +263,7 @@ class _Tools:
             lambda gateway: gateway.record_run(
                 analysis_id, result, fields,
                 git_sha=git_sha, result_date=result_date, dry_run=dry_run,
-            ),
-            written=[{"verb": "register", "resource": "observation", "payload": fields}],
+            )
         )
 
     def set_fields(
@@ -278,13 +271,12 @@ class _Tools:
     ) -> dict[str, Any]:
         """Change fields of an entity. Fields left out stay as they are; null clears one.
 
-        To adjudicate a prediction, set `status`, `observed` and
-        `adjudication_rationale` in one call.
+        To adjudicate a prediction, set `status`, `observed`,
+        `observed_uncertainty` and `adjudication_rationale` in one call. The
+        rationale is {"text": why, "evidence_refs": [observation IDs]}. Cite
+        all of the evidence, including what speaks against your decision.
         """
-        return self._call(
-            lambda gateway: gateway.set(resource, id, fields, dry_run=dry_run),
-            written=[{"verb": "set", "resource": resource, "payload": fields}],
-        )
+        return self._call(lambda gateway: gateway.set(resource, id, fields, dry_run=dry_run))
 
     def transition(
         self, resource: Resource, id: str, status: str, dry_run: DryRun = False
@@ -315,23 +307,12 @@ class _Tools:
         For entities that are only valid together, such as an independence
         group and its pairwise separations.
         """
-        return self._call(
-            lambda gateway: gateway.apply(mutations, dry_run=dry_run), written=mutations
-        )
+        return self._call(lambda gateway: gateway.apply(mutations, dry_run=dry_run))
 
     # ── Private helpers ───────────────────────────────────────────
 
-    def _call(
-        self,
-        operation: Callable[[Gateway], GatewayResult],
-        *,
-        written: Iterable[Mapping[str, Any]] = (),
-    ) -> dict[str, Any]:
-        """Run one gateway operation, unless it writes what agents may not."""
-        for mutation in written:
-            objection = _objection(mutation)
-            if objection:
-                return _envelope(_refused(objection))
+    def _call(self, operation: Callable[[Gateway], GatewayResult]) -> dict[str, Any]:
+        """Run one gateway operation."""
         return self._session(lambda client: operation(client.gateway))
 
     def _session(
@@ -339,7 +320,11 @@ class _Tools:
     ) -> dict[str, Any]:
         """Open the graph, run one operation, and save."""
         try:
-            with connect(workspace=self._workspace, agent_id=self._agent_id) as client:
+            with connect(
+                workspace=self._workspace,
+                agent_id=self._agent_id,
+                agent_rules=self._agent_id is not None,
+            ) as client:
                 result = operation(client)
         except SaveConflictError as exc:
             result = GatewayResult(
@@ -348,25 +333,6 @@ class _Tools:
         except (OSError, ValueError) as exc:
             result = _refused(f"Could not read or write the graph: {exc}")
         return _envelope(result)
-
-
-def _objection(mutation: Mapping[str, Any]) -> str | None:
-    """Say why an agent may not write this, or ``None`` if it may."""
-    resource, payload = mutation.get("resource"), mutation.get("payload")
-    if mutation.get("verb") == "record_result":
-        return "Use record_run, which records the result together with the observation"
-    if resource not in RESOURCE_SPECS or not isinstance(payload, Mapping):
-        return None    # the gateway says what is wrong
-    if resource == "analysis" and any(name.startswith("last_result") for name in payload):
-        return "Use record_run to record a result, together with the observation it gave"
-    *parents, leaf = RESOURCE_SPECS[resource].author_path or ("",)
-    for name in parents:
-        payload = payload.get(name)
-        if not isinstance(payload, Mapping):
-            return None
-    if leaf in payload:
-        return f"Leave out {leaf!r}: it is filled in from the server's --agent-id"
-    return None
 
 
 def _refused(message: str) -> GatewayResult:

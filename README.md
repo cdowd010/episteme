@@ -61,7 +61,7 @@ But the architecture is designed from day one for a second mode of operation:
 | **Hybrid** | Human sets scope, AI executes | Human defines objectives and assumptions, AI runs N analysis cycles autonomously. Human returns to a fully versioned, queryable graph showing every reasoning step. |
 | **Autonomous** | AI agent, human supervises | AI is given an `Objective` and runs the full research cycle. The invariant logic gate prevents it from advancing its state without valid epistemic reasoning. |
 | **Inductive** | AI, data-driven | Mines existing observations for patterns and surfaces candidate hypotheses. For domains where data precedes theory. |
-| **Adversarial** | AI critic | Red-teams the current graph by finding weak assumptions, thin test coverage, and disputed evidence bases. The 35 validators are a built-in red-team toolkit. |
+| **Adversarial** | AI critic | Red-teams the current graph by finding weak assumptions, thin test coverage, and disputed evidence bases. The validators are a built-in red-team toolkit. |
 | **Archivist** | AI, retrospective | Constructs an epistemic graph from existing research (papers, logs, reports), formalizing reasoning chains that were never recorded. |
 | **Peer Reviewer** | AI, read-only | Produces a structured audit report from a completed graph. Analogous to journal peer review. |
 
@@ -69,12 +69,14 @@ But the architecture is designed from day one for a second mode of operation:
 
 **Structural constraint as a form of AI safety.** Most AI safety work operates
 at the output layer: RLHF, output filtering, guardrails on responses.
-Episteme operates at the *reasoning* layer. The gateway checks 35
+Episteme operates at the *reasoning* layer. The gateway checks its
 invariants on every write. An agent using Episteme as its world model cannot
 silently hallucinate progress; it must register a hypothesis, derive a
 prediction, obtain an observation, and feed it back through the Gateway.
 The Gateway blocks circular reasoning, references to things that do not
-exist, invalid transitions, and self-contradictory evidence claims. This
+exist, invalid transitions, and self-contradictory evidence claims. An agent
+cannot reword a prediction once its evidence is in, drop an observation it does
+not like, or confirm anything without citing evidence. This
 constrains what gets recorded as the agent's *internal state*, not just what it
 outputs.
 
@@ -262,10 +264,13 @@ pytest --cov     # with coverage
   separations, and dead ends in a typed, versioned graph
 - **Enforce** referential integrity, DAG acyclicity, bidirectional backlinks,
   tier constraints, and field-level consistency at write time
-- **Validate** the full epistemic graph on demand against 35 semantic
+- **Validate** the full epistemic graph on demand against semantic
   invariant validators covering retracted citations, circular reasoning,
   tier consistency, evidence independence, coverage gaps, staleness,
   supersession integrity, and more
+- **Check the verdicts**: confirmed although the numbers disagree, reworded or
+  made after the evidence was in, observations left out or taken away, and
+  refutations after which nothing was given up
 - **Track evidence** through prediction tiers (`FULLY_SPECIFIED`,
   `CONDITIONAL`, `FIT_CHECK`) with explicit independence-group accounting
   and three orthogonal classification axes (tier, evidence kind, measurement

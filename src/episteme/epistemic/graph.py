@@ -27,7 +27,7 @@ from .model import (
     Prediction,
     Objective,
 )
-from .evidence import parameter_snapshot, pin_evidence
+from .evidence import has_evidence, parameter_snapshot, pin_evidence, prediction_terms
 from .errors import (
     BrokenReferenceError,
     CycleError,
@@ -584,6 +584,9 @@ class EpistemicGraph:
         new = self._copy()
         stored = copy.deepcopy(prediction)
         stored.observations = set()   # backlink, owned by observation operations
+        stored.withdrawn_observations = set()
+        stored.sequence = self._next_in_sequence()
+        stored.terms_at_evidence = None
         stored.adjudication_rationale = pin_evidence(self, stored.adjudication_rationale)
         new.predictions[prediction.id] = stored
 
@@ -1148,6 +1151,13 @@ class EpistemicGraph:
         new = self._copy()
         updated = copy.deepcopy(new_prediction)
         updated.observations = old.observations.copy()   # preserve backlink
+        updated.withdrawn_observations = old.withdrawn_observations.copy()
+        updated.sequence = old.sequence
+        # Evidence that arrives together with a rewording is measured against
+        # the wording before it.
+        updated.terms_at_evidence = old.terms_at_evidence
+        if updated.terms_at_evidence is None and (has_evidence(old) or has_evidence(updated)):
+            updated.terms_at_evidence = prediction_terms(old)
         if updated.adjudication_rationale != old.adjudication_rationale:
             updated.adjudication_rationale = pin_evidence(self, updated.adjudication_rationale)
         new.predictions[new_prediction.id] = updated
@@ -1826,12 +1836,13 @@ class EpistemicGraph:
             )
 
         new = self._copy()
-        new.observations[observation.id] = copy.deepcopy(observation)
+        stored = copy.deepcopy(observation)
+        stored.sequence = self._next_in_sequence()
+        new.observations[observation.id] = stored
 
         # Maintain bidirectional: prediction.observations
         for pid in observation.predictions:
-            new.predictions[pid] = copy.deepcopy(new.predictions[pid])
-            new.predictions[pid].observations.add(observation.id)
+            new._link_observation(pid, observation.id)
 
         # Maintain bidirectional: experiment.observations
         if observation.experiment is not None:
@@ -1870,16 +1881,15 @@ class EpistemicGraph:
             )
 
         new = self._copy()
-        new.observations[new_observation.id] = copy.deepcopy(new_observation)
+        updated = copy.deepcopy(new_observation)
+        updated.sequence = old.sequence
+        new.observations[new_observation.id] = updated
 
         # Diff prediction.observations backlinks
         for pid in old.predictions - new_observation.predictions:
-            if pid in new.predictions:
-                new.predictions[pid] = copy.deepcopy(new.predictions[pid])
-                new.predictions[pid].observations.discard(new_observation.id)
+            new._withdraw_observation(pid, new_observation.id)
         for pid in new_observation.predictions - old.predictions:
-            new.predictions[pid] = copy.deepcopy(new.predictions[pid])
-            new.predictions[pid].observations.add(new_observation.id)
+            new._link_observation(pid, new_observation.id)
 
         # Diff experiment.observations backlinks
         if old.experiment != new_observation.experiment:
@@ -1895,8 +1905,8 @@ class EpistemicGraph:
     def remove_observation(self, oid: ObservationId) -> EpistemicGraph:
         """Remove an observation from the graph.
 
-        Tears down ``Prediction.observations`` backlinks. Observations
-        are provenance records. Nothing else hard-blocks their removal.
+        Tears down ``Prediction.observations`` backlinks. The predictions it
+        bore on keep a note of its ID. Nothing hard-blocks the removal.
 
         Args:
             oid: The observation ID to remove.
@@ -1914,9 +1924,7 @@ class EpistemicGraph:
         del new.observations[oid]
         # Tear down prediction.observations backlinks
         for pid in obs.predictions:
-            if pid in new.predictions:
-                new.predictions[pid] = copy.deepcopy(new.predictions[pid])
-                new.predictions[pid].observations.discard(oid)
+            new._withdraw_observation(pid, oid)
         # Tear down experiment.observations backlink
         if obs.experiment is not None and obs.experiment in new.experiments:
             new.experiments[obs.experiment] = copy.deepcopy(new.experiments[obs.experiment])
@@ -2164,6 +2172,38 @@ class EpistemicGraph:
         """
         if new.status != old.status:
             self._check_transition(old.status, new.status, table, entity_label, old.id)
+
+    def _next_in_sequence(self) -> int:
+        """Return the next place in the order of registration."""
+        places = (
+            entity.sequence or 0
+            for registry in (self.predictions, self.observations)
+            for entity in registry.values()
+        )
+        return max(places, default=0) + 1
+
+    def _link_observation(self, pid: PredictionId, oid: ObservationId) -> None:
+        """Add an observation to a prediction, in place.
+
+        The first evidence also fixes what the prediction claimed at that
+        moment. Only for use on a fresh copy inside a mutation.
+        """
+        prediction = self.predictions[pid] = copy.deepcopy(self.predictions[pid])
+        if prediction.terms_at_evidence is None:
+            prediction.terms_at_evidence = prediction_terms(prediction)
+        prediction.observations.add(oid)
+        prediction.withdrawn_observations.discard(oid)
+
+    def _withdraw_observation(self, pid: PredictionId, oid: ObservationId) -> None:
+        """Take an observation off a prediction and note that it was there, in place.
+
+        Only for use on a fresh copy inside a mutation.
+        """
+        if pid not in self.predictions:
+            return
+        prediction = self.predictions[pid] = copy.deepcopy(self.predictions[pid])
+        prediction.observations.discard(oid)
+        prediction.withdrawn_observations.add(oid)
 
     def _mark_superseded(self, pid: PredictionId) -> None:
         """Move a replaced prediction to SUPERSEDED, in place.

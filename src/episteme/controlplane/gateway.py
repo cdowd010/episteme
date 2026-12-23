@@ -30,6 +30,7 @@ from datetime import date
 
 from ._gateway_catalog import QUERY_SPECS, RESOURCE_SPECS, ResourceSpec
 from ._gateway_results import GatewayResult, Mutation
+from .agent_rules import RESULT_ALONE, objection
 from .schema import describe_queries, describe_resource
 from ..epistemic.codec import (
     build_entity,
@@ -49,6 +50,9 @@ from ..epistemic.ports import (
 )
 from ..epistemic.types import Finding, Severity
 from ..epistemic.errors import EpistemicError
+
+
+_NO_FIELD = object()
 
 
 class _Rejected(Exception):
@@ -122,6 +126,7 @@ class Gateway:
         payload_validator: PayloadValidator | None = None,
         transaction_log: TransactionLog | None = None,
         agent_id: str | None = None,
+        agent_rules: bool = False,
     ) -> None:
         """Initialize a gateway with an epistemic graph instance.
 
@@ -138,12 +143,15 @@ class Gateway:
             agent_id: Identity of the person or agent using this session.
                 Recorded in the transaction log and, where an entity has a
                 place for its author, on the entity.
+            agent_rules: Refuse changes that would mean taking an agent's
+                account of its own work on trust (see ``agent_rules.py``).
         """
         self._graph = graph
         self._validator = validator
         self._payload_validator = payload_validator
         self._transaction_log = transaction_log
         self._agent_id = agent_id
+        self._agent_rules = agent_rules
         self._unsaved: list[_Unsaved] = []
         self._known: tuple[EpistemicGraphPort, list[Finding]] | None = None
 
@@ -307,6 +315,8 @@ class Gateway:
         Returns:
             GatewayResult: ``data["resource"]`` is the updated analysis.
         """
+        if self._agent_rules:
+            return self._error_result(RESULT_ALONE)
         return self._apply_one(
             self._result_mutation(identifier, result, git_sha, result_date), dry_run
         )
@@ -344,9 +354,9 @@ class Gateway:
         recorded = self._result_mutation(analysis_id, result, git_sha, result_date)
         source = f"analysis:{analysis_id}" + (f"@{git_sha}" if git_sha else "")
         defaults = {"value": result, "date": recorded.payload["result_date"], "source": source}
-        return self.apply(
+        return self._apply_all(
             [recorded, Mutation("register", "observation", payload={**defaults, **observation})],
-            dry_run=dry_run,
+            dry_run,
         )
 
     def apply(
@@ -369,31 +379,15 @@ class Gateway:
         Returns:
             GatewayResult: ``data["items"]`` has one entry per mutation.
         """
-        steps: list[_Step] = []
-        graph = self._graph
+        parsed: list[Mutation] = []
         for number, item in enumerate(mutations, start=1):
             try:
-                mutation = item if isinstance(item, Mutation) else Mutation(**item)
+                parsed.append(item if isinstance(item, Mutation) else Mutation(**item))
             except TypeError as exc:
                 return self._error_result(f"Mutation {number} is malformed: {exc}")
-            try:
-                step = self._step(graph, mutation)
-            except _Rejected as exc:
-                name = mutation.identifier or mutation.payload.get("id", "")
-                where = f"Mutation {number} ({mutation.verb} {mutation.resource} {name!r})"
-                return self._error_result(f"{where}: {exc.message}", findings=exc.findings)
-            steps.append(step)
-            graph = step.graph
-        if not steps:
-            return self._error_result("No mutations to apply")
-
-        items = [
-            {"resource_type": step.mutation.resource, "resource": step.entity}
-            for step in steps
-        ]
-        return self._commit(
-            steps, dry_run, message=f"Applied {len(steps)} mutation(s)", data={"items": items}
-        )
+        if self._agent_rules and any(m.verb == "record_result" for m in parsed):
+            return self._error_result(RESULT_ALONE)
+        return self._apply_all(parsed, dry_run)
 
     # ── Reads ─────────────────────────────────────────────────────
 
@@ -596,6 +590,10 @@ class Gateway:
             GatewayResult: ``"ok"``, with findings that the current graph
                 does not have.
         """
+        if self._agent_rules:
+            return self._error_result(
+                "Restoring a snapshot discards what was recorded since. Leave it to a person"
+            )
         step = _Step(
             mutation=Mutation("restore", "graph", label, {"content": content_hash(graph)}),
             before={},
@@ -621,6 +619,30 @@ class Gateway:
             [step], dry_run, message=step.message, data={"resource": step.entity}
         )
 
+    def _apply_all(self, mutations: list[Mutation], dry_run: bool) -> GatewayResult:
+        """Run several mutations through the shared commit path, as one."""
+        steps: list[_Step] = []
+        graph = self._graph
+        for number, mutation in enumerate(mutations, start=1):
+            try:
+                step = self._step(graph, mutation)
+            except _Rejected as exc:
+                name = mutation.identifier or mutation.payload.get("id", "")
+                where = f"Mutation {number} ({mutation.verb} {mutation.resource} {name!r})"
+                return self._error_result(f"{where}: {exc.message}", findings=exc.findings)
+            steps.append(step)
+            graph = step.graph
+        if not steps:
+            return self._error_result("No mutations to apply")
+
+        items = [
+            {"resource_type": step.mutation.resource, "resource": step.entity}
+            for step in steps
+        ]
+        return self._commit(
+            steps, dry_run, message=f"Applied {len(steps)} mutation(s)", data={"items": items}
+        )
+
     def _step(self, graph: EpistemicGraphPort, mutation: Mutation) -> _Step:
         """Work out the effect of one mutation on a graph.
 
@@ -639,11 +661,16 @@ class Gateway:
             raise _Rejected(f"Unknown verb: {mutation.verb!r} (use one of {', '.join(handlers)})")
         try:
             self.resolve_resource(mutation.resource)
-            return handler(graph, mutation, self._resource_spec(mutation.resource))
+            step = handler(graph, mutation, self._resource_spec(mutation.resource))
         except KeyError as exc:
             raise _Rejected(str(exc.args[0])) from exc
         except EpistemicError as exc:
             raise _Rejected(str(exc)) from exc
+        if self._agent_rules:
+            refusal = objection(graph, step.graph, mutation, step.identifier)
+            if refusal:
+                raise _Rejected(refusal)
+        return step
 
     def _step_register(
         self, graph: EpistemicGraphPort, mutation: Mutation, spec: ResourceSpec
@@ -652,6 +679,8 @@ class Gateway:
         self._require_valid_payload(resource, mutation.payload)
         entity = self._build(resource, mutation.payload)
         self._stamp_author(entity, spec, mutation.payload, registering=True)
+        if getattr(entity, "created", _NO_FIELD) is None:
+            entity.created = date.today()
         return self._made_step(
             graph, mutation, getattr(graph, spec.register_method)(entity),
             operation=f"register_{resource}",

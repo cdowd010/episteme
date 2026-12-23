@@ -70,7 +70,7 @@ def test_record_run_returns_typed_entities(client):
     client.register_parameter("PAR-1", "n", 1)
     client.register_analysis("AN-1", uses_parameters=["PAR-1"])
     analysis, observation = client.record_run(
-        "AN-1", 0.14, observation_id="OBS-1", description="fit", uncertainty=0.01
+        "AN-1", 0.14, observation_id="OBS-1", description="fit", uncertainty=0.01, git_sha="abc"
     ).data
     assert (analysis.last_result, observation.value, observation.uncertainty) == (0.14, 0.14, 0.01)
     assert not client.validate()

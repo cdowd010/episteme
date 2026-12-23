@@ -53,6 +53,7 @@ def connect(
     graph: EpistemicGraphPort | None = None,
     workspace: Path | str | None = None,
     agent_id: str | None = None,
+    agent_rules: bool = False,
     raise_on_error: bool = False,
 ) -> EpistemeClient:
     """Build an ``EpistemeClient``, optionally backed by a repository.
@@ -75,6 +76,10 @@ def connect(
         agent_id: Who is making the changes, whether a person or an AI
             agent. Recorded in the transaction log, on observations, and on
             adjudications, where it makes self-attestation visible.
+        agent_rules: Refuse changes that would mean taking an agent's account
+            of its own work on trust, such as rewording a prediction once it
+            has evidence. A person gets a warning for the same thing. Always
+            on over MCP. Needs an ``agent_id``.
         raise_on_error: Raise ``EpistemeClientError`` when an operation
             fails or is blocked, instead of returning a result to check. In
             a ``with`` block, that also means nothing is saved.
@@ -84,6 +89,8 @@ def connect(
     """
     if repo is not None and graph is not None:
         raise ValueError("Cannot supply both 'repo' and 'graph' to connect()")
+    if agent_rules and not agent_id:
+        raise ValueError("agent_rules needs an agent_id, to know whose work it is")
 
     log = snapshots = None
     storage_checks = []
@@ -102,6 +109,7 @@ def connect(
         payload_validator=SchemaPayloadValidator(),
         transaction_log=log,
         agent_id=agent_id,
+        agent_rules=agent_rules,
     )
     return EpistemeClient(
         gateway,

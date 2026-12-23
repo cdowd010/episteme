@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
 import sys
 
 import pytest
@@ -90,6 +91,17 @@ def test_reading_writes_nothing(agent, tmp_path):
     agent.describe()
     agent.list(resource="hypothesis")
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("agent_id", [None, ""])
+def test_a_server_that_writes_has_to_know_who_for(tmp_path, agent_id):
+    with pytest.raises(ValueError, match="agent_id"):
+        build_server(tmp_path, agent_id=agent_id)
+    done = subprocess.run(
+        [sys.executable, "-m", "episteme.interfaces.mcp", "-w", str(tmp_path)],
+        capture_output=True, text=True,
+    )
+    assert done.returncode == 2 and "--agent-id" in done.stderr
 
 
 # ── Reading ───────────────────────────────────────────────────────
@@ -224,6 +236,22 @@ def test_there_is_no_way_to_log_a_result_alone(ran, tool, arguments):
     result = getattr(ran, tool)(**arguments)
     assert result["status"] == "error"
     assert "record_run" in result["message"]
+
+
+@pytest.mark.parametrize("tool, arguments, phrase", [
+    ("set", {"resource": "prediction", "id": "P-1", "fields": {
+        "status": "confirmed", "observed": 1.0}}, "evidence_refs"),
+    ("set", {"resource": "prediction", "id": "P-1", "fields": {"predicted": 0.2}}, "supersedes"),
+    ("remove", {"resource": "observation", "id": "O-1"}, "retracted"),
+    ("apply", {"mutations": [{"verb": "remove", "resource": "prediction", "identifier": "P-1"}]},
+     "supersedes"),
+])
+def test_the_rules_for_agents_apply(ran, tool, arguments, phrase):
+    """Their details are in tests/controlplane/test_agent_rules.py."""
+    ran.record_run(analysis_id="AN-1", result=0.2, observation_id="O-1", description="d",
+                   predictions=["P-1"])
+    result = getattr(ran, tool)(**arguments)
+    assert result["status"] == "error" and phrase in result["message"]
 
 
 def test_a_run_cannot_be_declared_validated(ran):

@@ -22,7 +22,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--agent-id",
-        help="name recorded on everything this agent writes; give each agent its own",
+        help="name recorded on everything this agent writes; give each agent its own "
+             "(required, unless --read-only)",
     )
     parser.add_argument(
         "--read-only", action="store_true",
@@ -31,6 +32,8 @@ def main() -> None:
     args = parser.parse_args()
     if not args.workspace.is_dir():
         parser.error(f"--workspace: {args.workspace} is not a folder")
+    if not args.read_only and not args.agent_id:
+        parser.error("--agent-id is required, so that the record shows who wrote what")
 
     try:
         from .server import build_server

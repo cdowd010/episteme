@@ -248,14 +248,14 @@ def test_errors_leave_standard_output_empty(tmp_path):
     assert done.stdout == "" and "--workspace" in done.stderr
 
 
-@pytest.mark.parametrize("module, missing, extra", [
-    ("episteme.interfaces.cli", "click", "episteme[cli]"),
-    ("episteme.interfaces.cli", "rich", "episteme[cli]"),
-    ("episteme.interfaces.mcp", "mcp", "episteme[mcp]"),
+@pytest.mark.parametrize("module, options, missing, extra", [
+    ("episteme.interfaces.cli", [], "click", "episteme[cli]"),
+    ("episteme.interfaces.cli", [], "rich", "episteme[cli]"),
+    ("episteme.interfaces.mcp", ["--read-only"], "mcp", "episteme[mcp]"),
 ])
-def test_missing_extras_say_what_to_install(module, missing, extra):
+def test_missing_extras_say_what_to_install(module, options, missing, extra):
     code = (
-        f"import sys; sys.modules[{missing!r}] = None; sys.argv = ['x']\n"
+        f"import sys; sys.modules[{missing!r}] = None; sys.argv = {['x', *options]}\n"
         f"import episteme\nfrom {module} import main; main()"
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
