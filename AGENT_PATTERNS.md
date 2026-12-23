@@ -28,9 +28,11 @@ episteme-mcp --workspace path/to/project --agent-id researcher-1
 
 | Tools for reading | Tools for writing |
 |---|---|
-| `describe`, `get`, `list`, `query`, `evidence`, `history`, `status`, `validate` | `register`, `record_run`, `set`, `transition`, `remove`, `apply` |
+| `describe`, `get`, `list`, `search`, `query`, `evidence`, `history`, `status`, `validate` | `register`, `record_run`, `set`, `transition`, `remove`, `apply` |
 
 Each call opens the graph, does one thing, and saves. Agents and people can work on the same project at the same time: changes to different things are combined, and changes to the same thing come back as a `conflict`, with nothing saved.
+
+Replies are kept short, because an agent has to read all of them. Fields without a value are left out, `list` says in short what each entity is about, and long lists come in parts. An entity registered without an `id` gets the next free one.
 
 ### What an agent cannot do
 
@@ -45,6 +47,7 @@ An agent's account of its own work should not have to be taken on trust. Where a
 | Log a run without its outcome | `record_run`, which records the result and its observation together |
 | Remove an analysis that has been run | Nothing: it stays on record |
 | Declare its own observation `validated` from the start | It starts out as `preliminary` |
+| Accept a finding as it is | Give its `code` and a reason to a person, who can run `episteme accept` |
 | Sign with another name, or backdate a prediction | `recorded_by`, `authored_by` and `created` are filled in. Give every agent its own ID |
 
 An agent that works through Python instead of MCP is held to the same rules with `ep.connect(agent_id="researcher-1", agent_rules=True)`.
@@ -83,7 +86,7 @@ To settle a self-attested adjudication, a second party with write access and its
 ```python
 import episteme as ep
 
-with ep.connect(agent_id="researcher-1", raise_on_error=True) as researcher:
+with ep.connect(agent_id="researcher-1") as researcher:
     researcher.register_hypothesis("H-001", "Catalyst X increases yield")
     researcher.register_prediction(
         "P-001", "yield", 0.15, predicted_uncertainty=0.01, hypothesis_ids=["H-001"],
@@ -100,12 +103,14 @@ with ep.connect(agent_id="researcher-1", raise_on_error=True) as researcher:
     )
     assert any("independent reviewer" in f.message for f in result.findings)
 
-with ep.connect(agent_id="reviewer-1", raise_on_error=True) as reviewer:
+with ep.connect(agent_id="reviewer-1") as reviewer:
     reviewer.set_prediction("P-001", adjudication_rationale={
         "text": "Recomputed from the raw data, and I agree", "evidence_refs": ["O-001"],
     })
     assert not any("independent reviewer" in f.message for f in reviewer.validate())
 ```
+
+Where there is no second party, a person can accept the finding and say so: `episteme accept CODE --reason "..."`. Which findings were accepted, and why, is itself something to review: `list` with `resource: "acceptance"`.
 
 The same check without an agent, in continuous integration or a scheduled job:
 
@@ -124,7 +129,7 @@ Predictions that share a derivation or a data source belong to one independence 
 ```python
 import episteme as ep
 
-with ep.connect(agent_id="particle", raise_on_error=True) as particle:
+with ep.connect(agent_id="particle") as particle:
     particle.register_hypothesis("H-P", "Light is a particle", refutation_criteria="No threshold")
     particle.register_independence_group("IG-P", "Photoelectric effect")
     particle.register_prediction(
@@ -198,6 +203,7 @@ A policy might read: *supersede when the prediction was badly specified; retract
 | Confirming what the numbers contradict | WARNING with the distance in combined uncertainties |
 | Rewording a prediction to fit its evidence | WARNING with the old and new wording. Refused for agents |
 | Dropping an inconvenient observation | WARNING that names it. Refused for agents |
+| Waving a finding through | The acceptance keeps the reason and who gave it. CRITICAL findings cannot be accepted. Refused for agents |
 | Counting the same evidence twice | Blocked, unless a pairwise separation gives a reason that others can judge. WARNING if both sides rest on the same observation |
 | Passing off a fit as a successful prediction | `evidence` lists it under `fitted`, not `confirmed` |
 

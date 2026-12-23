@@ -109,10 +109,19 @@ different project.
 The library itself has no dependencies. `cli` and `mcp` add what the command
 line and the MCP server need; leave out what you do not use.
 
+Set up a project in the folder of your research:
+
+```bash
+episteme init
+```
+
+It writes `episteme.toml` with the settings, and makes `project/`, where the
+record is kept. Then record what you are working on:
+
 ```python
 import episteme as ep
 
-with ep.connect(raise_on_error=True) as client:
+with ep.connect() as client:
     # Define what you're trying to explain
     client.register_objective(
         id="OBJ-001",
@@ -179,10 +188,16 @@ with ep.connect(raise_on_error=True) as client:
         print(f"{f.severity.name}: [{f.source}] {f.message}")
 ```
 
-The graph is saved when the `with` block ends without an exception, by default
-in `project/data/` under the current directory. Without `raise_on_error=True`,
-each call returns a result with a `status`, `message` and `findings` to check,
-which suits notebooks.
+The graph is saved when the `with` block ends without an exception. Each call
+returns a result with the entity in `data`, and in `findings` what the change
+newly gave rise to. A call that fails or is refused raises `EpistemeClientError`
+and says why. With `ep.connect(raise_on_error=False)` it returns a result with
+that `status` and `message` instead, which suits some notebooks.
+
+Give `None` as the ID to have the next free one assigned:
+`client.register_hypothesis(None, "Heat does it").data.id` is `"H-002"`. In a
+script that you run more than once, name your entities as above. Then a second
+run is told that they exist, rather than adding them again.
 
 [EXAMPLES.md](https://github.com/cdowd010/episteme/blob/main/EXAMPLES.md) has complete worked examples.
 
@@ -190,6 +205,9 @@ which suits notebooks.
 
 ```bash
 episteme status              # what the graph holds, and where evidence is missing
+episteme list hypotheses     # one kind of entity
+episteme search catalyst     # everything that mentions a word
+episteme show H-001          # one entity: its fields, links, evidence, and findings
 episteme health              # the overall verdict
 episteme validate            # every finding
 episteme snapshot save phase-1
@@ -197,8 +215,22 @@ episteme snapshot load phase-1
 episteme log H-001           # how a hypothesis came to say what it says
 ```
 
-Every command takes `--json` and `--workspace PATH`. `health` and `validate`
+These commands take `--json` and `--workspace PATH`. `health` and `validate`
 exit with 1 if anything is CRITICAL, so they can guard a commit or a pipeline.
+
+**Findings that are all right as they are.** Not every warning calls for a
+change. `validate` shows a code with each finding, and with that you can accept
+it and say why:
+
+```bash
+episteme accept 3f9a1c07 --reason "One lab only: no second party to review it"
+episteme list acceptances    # what was accepted, why, and by whom
+episteme reopen AC-001       # it counts as open again
+```
+
+An accepted finding no longer counts, for as long as the check says the same
+about the same entity. If, say, a number in it changes, it is open again.
+CRITICAL findings cannot be accepted, and agents cannot accept any.
 
 ### History
 
@@ -248,7 +280,7 @@ written, and unchanged research gives unchanged files, so they can be kept in
 version control.
 
 `prose` is for documents you write yourself, such as a paper draft or a lab
-notebook. List them in `episteme.toml`, in the folder that holds `project/`:
+notebook. List them in `episteme.toml`:
 
 ```toml
 [episteme]
@@ -296,6 +328,8 @@ pytest --cov     # with coverage
 - **Register** hypotheses, assumptions, predictions, observations, experiments,
   analyses, parameters, objectives, discoveries, independence groups, pairwise
   separations, and dead ends in a typed, versioned graph
+- **Find** entities by the words in them, and see one with everything it is
+  linked to
 - **Enforce** referential integrity, DAG acyclicity, bidirectional backlinks,
   tier constraints, and field-level consistency at write time
 - **Validate** the full epistemic graph on demand against semantic
@@ -321,6 +355,8 @@ pytest --cov     # with coverage
 - **Record bad news without friction.** Retracting a hypothesis or falsifying an
   assumption always goes through, and is followed by a CRITICAL finding for
   everything that still rests on it
+- **Accept a finding** that is all right as it is, with a reason that stays on
+  record, so that the list of open findings stays worth reading
 - **Verifiable adjudication**: a decision keeps a hash of the evidence it was
   based on and the name of who made it, so later edits and self-attestation show
 - **Shared use**: changes from several sessions are combined when they touch
@@ -344,7 +380,7 @@ The `EpistemicGraph` is the aggregate root. All mutations return a new
 immutable graph instance (copy-on-write). The old instance is never modified,
 so a change that fails a check leaves nothing behind.
 
-### Entities (12 types)
+### Entities (13 types)
 
 | Entity | Role |
 |--------|------|
@@ -360,6 +396,7 @@ so a change that fails a check leaves nothing behind.
 | **Dead End** | Failed approach that constrains the hypothesis space. |
 | **Independence Group** | Predictions sharing a common derivation chain. |
 | **Pairwise Separation** | Documents why two independence groups provide genuinely separate evidence. |
+| **Acceptance** | Records that a finding was accepted as it is, by whom, and why. |
 
 Every entity type with a status field has an explicit transition table with
 terminal states enforced at mutation time. The graph automatically maintains

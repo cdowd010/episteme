@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum, auto
+from hashlib import sha256
 from typing import NewType
 
 
@@ -39,6 +40,9 @@ ParameterId = NewType("ParameterId", str)
 
 DeadEndId = NewType("DeadEndId", str)
 """Nominal identifier for a :class:`~episteme.epistemic.model.DeadEnd`."""
+
+AcceptanceId = NewType("AcceptanceId", str)
+"""Nominal identifier for an :class:`~episteme.epistemic.model.Acceptance`."""
 
 PairwiseSeparationId = NewType("PairwiseSeparationId", str)
 """Nominal identifier for a :class:`~episteme.epistemic.model.PairwiseSeparation`."""
@@ -87,10 +91,18 @@ class Finding:
             detected, e.g. ``"predictions/P-001"`` or ``"payload/hypothesis"``.
         message: A human-readable description of what was found and why
             it matters.
+        accepted: Why someone has accepted it as it is (see ``Acceptance``),
+            or ``None`` while it is open.
     """
     severity: Severity
     source: str
     message: str
+    accepted: str | None = None
+
+    @property
+    def code(self) -> str:
+        """A short name to refer to the finding by. It changes with the message."""
+        return sha256(f"{self.source}\n{self.message}".encode()).hexdigest()[:8]
 
 
 # ── Query result types ────────────────────────────────────────────

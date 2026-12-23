@@ -88,10 +88,7 @@ def test_examples(code, tmp_path, monkeypatch, capsys):
 
 @pytest.mark.parametrize("code", sections("README.md", "#{2,3}"))
 def test_readme(code, tmp_path, monkeypatch, capsys):
-    """The scripts do not check results, so failures are made to raise."""
     monkeypatch.chdir(tmp_path)
-    connect = ep.connect
-    monkeypatch.setattr(ep, "connect", lambda **options: connect(**{"raise_on_error": True, **options}))
     exec(compile(code, "README.md", "exec"), {})
 
 

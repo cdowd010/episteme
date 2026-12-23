@@ -16,6 +16,7 @@ from itertools import combinations
 from . import _invariants_adjudication
 from .evidence import evidence_drift, stale_parameters
 from .types import (
+    AssumptionId,
     AssumptionStatus,
     AssumptionType,
     DiscoveryStatus,
@@ -242,28 +243,65 @@ def validate_coverage(graph: EpistemicGraphPort) -> list[Finding]:
     return findings
 
 
-def validate_assumption_testability(graph: EpistemicGraphPort) -> list[Finding]:
-    """Flag assumptions with a falsifiable consequence but no testing predictions.
+def validate_untested_assumptions(graph: EpistemicGraphPort) -> list[Finding]:
+    """Flag assumptions that need a test and have none.
 
-    If an assumption declares a ``falsifiable_consequence`` but has an empty
-    ``tested_by`` set, it means the assumption claims to be testable but
-    nothing in the graph is actually testing it. Severity: WARNING.
+    One finding per assumption, for the most serious of these reasons:
+
+    - It is LOAD_BEARING, a single point of failure. CRITICAL once an active
+      prediction rests on it. Before that it is a WARNING: an assumption has
+      to be registered before anything can test it.
+    - Its criticality is HIGH. WARNING.
+    - It has a ``falsifiable_consequence``, so it could be tested. WARNING.
+    - Predictions rest on it, if only by way of their hypotheses. INFO.
 
     Args:
         graph: The epistemic graph to validate.
 
     Returns:
-        list[Finding]: One WARNING per untested assumption with a
-            falsifiable consequence.
+        list[Finding]: At most one finding per assumption without
+            predictions in ``tested_by``. None for assumptions that have been
+            falsified, or retired with no active prediction resting on them.
     """
+    untested = {
+        aid for aid, assumption in graph.assumptions.items()
+        if not assumption.tested_by and assumption.status != AssumptionStatus.FALSIFIED
+    }
+    relied_on: set[AssumptionId] = set()
+    actively: set[AssumptionId] = set()
+    if untested:
+        for pid, pred in graph.predictions.items():
+            beneath = graph.prediction_implicit_assumptions(pid) & untested
+            relied_on |= beneath
+            if pred.status not in (PredictionStatus.REFUTED, PredictionStatus.SUPERSEDED):
+                actively |= beneath
+
     findings: list[Finding] = []
-    for aid, assumption in graph.assumptions.items():
-        if assumption.falsifiable_consequence and not assumption.tested_by:
-            findings.append(Finding(
+    for aid in sorted(untested):
+        assumption = graph.assumptions[aid]
+        if assumption.status == AssumptionStatus.RETIRED and aid not in actively:
+            continue
+        if assumption.criticality == Criticality.LOAD_BEARING:
+            severity, message = (
+                Severity.CRITICAL,
+                "Nothing tests this LOAD_BEARING assumption, and active predictions rest on it: "
+                "register a prediction that has it in tests_assumptions",
+            ) if aid in actively else (
                 Severity.WARNING,
-                f"assumptions/{aid}",
-                "Assumption has falsifiable_consequence but no predictions in tested_by",
-            ))
+                "Nothing tests this LOAD_BEARING assumption yet: "
+                "it needs a test before predictions can rest on it",
+            )
+        elif assumption.criticality == Criticality.HIGH:
+            severity, message = Severity.WARNING, "Nothing tests this assumption of HIGH criticality"
+        elif assumption.falsifiable_consequence:
+            severity, message = Severity.WARNING, (
+                "Nothing tests this assumption, although its falsifiable_consequence says how"
+            )
+        elif aid in relied_on:
+            severity, message = Severity.INFO, "Predictions rest on this assumption, and nothing tests it"
+        else:
+            continue
+        findings.append(Finding(severity, f"assumptions/{aid}", message))
     return findings
 
 
@@ -319,52 +357,6 @@ def validate_retracted_hypothesis_citations(graph: EpistemicGraphPort) -> list[F
                 f"hypotheses/{cid}",
                 f"Hypothesis depends on retracted hypothesis(s): {dep}",
             ))
-    return findings
-
-
-def validate_implicit_assumption_coverage(graph: EpistemicGraphPort) -> list[Finding]:
-    """Flag assumptions that silently underpin predictions but are never tested.
-
-    An assumption is 'silently depended on' if it appears in the implicit
-    assumption set of one or more predictions (via hypothesis lineage, depends_on
-    chains, or conditional_on) but has no ``tested_by`` coverage and is not
-    in the ``tests_assumptions`` of any prediction that depends on it.
-
-    Reports one INFO finding per uncovered assumption, not per prediction.
-    This helps researchers identify hidden structural dependencies that
-    may represent blind spots in the testing strategy.
-
-    Args:
-        graph: The epistemic graph to validate.
-
-    Returns:
-        list[Finding]: One INFO finding per uncovered implicit assumption.
-    """
-    findings: list[Finding] = []
-
-    # Build: for each assumption, which predictions implicitly depend on it
-    implicit_dependents: dict = {}
-    for pid in graph.predictions:
-        for aid in graph.prediction_implicit_assumptions(pid):
-            implicit_dependents.setdefault(aid, set()).add(pid)
-
-    for aid, pids in sorted(implicit_dependents.items()):
-        assumption = graph.assumptions.get(aid)
-        if assumption is None:
-            continue
-        # Explicit testers: predictions in the dependent set that list this assumption in tests_assumptions
-        explicit_testers = {
-            pid for pid in pids
-            if aid in graph.predictions[pid].tests_assumptions
-        }
-        if not assumption.tested_by and not explicit_testers:
-            findings.append(Finding(
-                Severity.INFO,
-                f"assumptions/{aid}",
-                f"Assumption implicitly underpins {len(pids)} prediction(s) "
-                f"but has no tested_by coverage: {sorted(pids)}",
-            ))
-
     return findings
 
 
@@ -640,60 +632,6 @@ def validate_objective_abandonment_impact(graph: EpistemicGraphPort) -> list[Fin
                 f"All motivating objectives are terminal: "
                 f"{sorted(hypothesis.objectives)}. Hypothesis has lost theoretical "
                 f"motivation.",
-            ))
-    return findings
-
-
-def validate_load_bearing_assumption_coverage(graph: EpistemicGraphPort) -> list[Finding]:
-    """Flag LOAD_BEARING or HIGH criticality assumptions with no tested_by coverage.
-
-    Load-bearing assumptions are single points of failure. If they have
-    no predictions testing them, the project has a critical blind spot.
-
-    Severity for LOAD_BEARING is CRITICAL once an active prediction rests on
-    the assumption, and WARNING before that. An assumption has to be
-    registered before anything can test it, so treating an unused one as
-    CRITICAL would make it impossible to register at all. HIGH is always
-    a WARNING.
-
-    Args:
-        graph: The epistemic graph to validate.
-
-    Returns:
-        list[Finding]: One finding per high-criticality untested assumption.
-    """
-    findings: list[Finding] = []
-    untested = {
-        aid for aid, assumption in graph.assumptions.items()
-        if assumption.criticality == Criticality.LOAD_BEARING and not assumption.tested_by
-    }
-    relied_on: set[str] = set()
-    if untested:
-        for pid, pred in graph.predictions.items():
-            if pred.status not in {PredictionStatus.REFUTED, PredictionStatus.SUPERSEDED}:
-                relied_on |= graph.prediction_implicit_assumptions(pid) & untested
-
-    for aid, assumption in graph.assumptions.items():
-        if aid in relied_on:
-            findings.append(Finding(
-                Severity.CRITICAL,
-                f"assumptions/{aid}",
-                "LOAD_BEARING assumption has no predictions in tested_by: "
-                "active predictions rest on a single point of failure that "
-                "nothing tests. Register a prediction with it in tests_assumptions",
-            ))
-        elif aid in untested:
-            findings.append(Finding(
-                Severity.WARNING,
-                f"assumptions/{aid}",
-                "LOAD_BEARING assumption has no predictions in tested_by yet: "
-                "it needs a test before predictions can rest on it",
-            ))
-        elif assumption.criticality == Criticality.HIGH and not assumption.tested_by:
-            findings.append(Finding(
-                Severity.WARNING,
-                f"assumptions/{aid}",
-                "HIGH criticality assumption has no predictions in tested_by",
             ))
     return findings
 
@@ -1658,14 +1596,12 @@ VALIDATORS = (
     validate_independence_semantics,
     validate_separated_evidence,
     validate_coverage,
-    validate_assumption_testability,
-    validate_implicit_assumption_coverage,
+    validate_untested_assumptions,
     validate_foundational_hypothesis_deps,
     validate_conditional_assumption_pressure,
     validate_stress_criteria,
     validate_retracted_observation_citations,
     validate_objective_abandonment_impact,
-    validate_load_bearing_assumption_coverage,
     validate_supersession_chains,
     validate_testability_regime_consistency,
     validate_goal_objective_criteria,

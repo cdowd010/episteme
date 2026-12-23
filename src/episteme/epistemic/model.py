@@ -17,6 +17,7 @@ from .types import (
     AssumptionId,
     AssumptionStatus,
     AssumptionType,
+    AcceptanceId,
     HypothesisCategory,
     HypothesisId,
     HypothesisStatus,
@@ -397,6 +398,31 @@ class PairwiseSeparation:
     group_a: IndependenceGroupId
     group_b: IndependenceGroupId
     basis: str
+
+
+@dataclass
+class Acceptance:
+    """Records that a finding was looked at and accepted as it is, and why.
+
+    An accepted finding is no longer counted as open. That holds for as long
+    as the check says the same, word for word, about the same entity. Removing
+    the entity removes the acceptance. A CRITICAL finding cannot be accepted,
+    only resolved.
+
+    Attributes:
+        id: Unique identifier (e.g. ``"AC-001"``).
+        source: What the finding is about, e.g. ``"predictions/P-001"``.
+        finding: What it says, word for word.
+        reason: Why it is all right as it is.
+        accepted_by: Who decided that. Filled in from the session's agent_id.
+        created: When. Defaults to today.
+    """
+    id: AcceptanceId
+    source: str
+    finding: str
+    reason: str
+    accepted_by: str | None = None
+    created: date | None = None
 
 
 @dataclass

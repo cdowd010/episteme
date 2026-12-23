@@ -7,13 +7,15 @@ from datetime import date
 import pytest
 
 from episteme.controlplane.check import check_refs
-from episteme.epistemic.errors import BrokenReferenceError, InvariantViolation
+from episteme.epistemic.errors import BrokenReferenceError, DuplicateIdError, InvariantViolation
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.invariants import (
-    validate_load_bearing_assumption_coverage,
+    validate_all,
     validate_retracted_hypothesis_citations,
+    validate_untested_assumptions,
 )
 from episteme.epistemic.model import (
+    Acceptance,
     Analysis,
     Assumption,
     AssumptionType,
@@ -26,7 +28,7 @@ from episteme.epistemic.model import (
     Prediction,
     PredictionStatus,
 )
-from episteme.epistemic.types import Criticality, Severity
+from episteme.epistemic.types import AssumptionStatus, Criticality, Severity
 
 
 def test_prediction_keeps_its_observations_through_an_update():
@@ -126,15 +128,67 @@ def test_untested_load_bearing_assumption_is_critical_only_once_relied_on():
         Assumption("A-1", "x", AssumptionType.EMPIRICAL, criticality=Criticality.LOAD_BEARING)
     )
     graph = graph.register_hypothesis(Hypothesis("H-1", "x", assumptions={"A-1"}))
-    assert [f.severity for f in validate_load_bearing_assumption_coverage(graph)] == [Severity.WARNING]
+    assert [f.severity for f in validate_untested_assumptions(graph)] == [Severity.WARNING]
 
     relying = graph.register_prediction(Prediction("P-1", "y", 1, hypothesis_ids={"H-1"}))
-    assert [f.severity for f in validate_load_bearing_assumption_coverage(relying)] == [Severity.CRITICAL]
+    assert [f.severity for f in validate_untested_assumptions(relying)] == [Severity.CRITICAL]
 
     testing = graph.register_prediction(
         Prediction("P-1", "y", 1, hypothesis_ids={"H-1"}, tests_assumptions={"A-1"})
     )
-    assert validate_load_bearing_assumption_coverage(testing) == []
+    assert validate_untested_assumptions(testing) == []
+
+    done = graph.register_prediction(
+        Prediction("P-1", "y", 1, hypothesis_ids={"H-1"}, status=PredictionStatus.REFUTED, observed=2)
+    )
+    assert [f.severity for f in validate_untested_assumptions(done)] == [Severity.WARNING]
+
+    # Neither taking it out of use nor finding it false makes it tested.
+    retired = relying.transition_assumption("A-1", AssumptionStatus.RETIRED)
+    assert [f.severity for f in validate_untested_assumptions(retired)] == [Severity.CRITICAL]
+    unused = graph.transition_assumption("A-1", AssumptionStatus.RETIRED)
+    assert validate_untested_assumptions(unused) == []
+    falsified = relying.transition_assumption("A-1", AssumptionStatus.FALSIFIED)
+    assert validate_untested_assumptions(falsified) == []
+    assert any(f.severity is Severity.CRITICAL for f in validate_all(falsified))
+
+
+@pytest.mark.parametrize("fields, severity, said", [
+    ({"criticality": Criticality.HIGH, "falsifiable_consequence": "c"}, Severity.WARNING, "HIGH"),
+    ({"falsifiable_consequence": "c"}, Severity.WARNING, "falsifiable_consequence"),
+    ({}, Severity.INFO, "rest on this"),
+])
+def test_an_untested_assumption_is_reported_once(fields, severity, said):
+    graph = EpistemicGraph().register_assumption(
+        Assumption("A-1", "x", AssumptionType.METHODOLOGICAL, **fields))
+    graph = graph.register_hypothesis(Hypothesis("H-1", "x", assumptions={"A-1"}))
+    assert len(validate_untested_assumptions(graph)) == bool(fields)
+    graph = graph.register_prediction(Prediction("P-1", "y", 1, hypothesis_ids={"H-1"}))
+    [finding] = [f for f in validate_all(graph) if f.source == "assumptions/A-1"]
+    assert finding.severity is severity and said in finding.message
+    # Another prediction does not make it a different finding.
+    more = graph.register_prediction(Prediction("P-2", "y", 1, hypothesis_ids={"H-1"}))
+    assert finding in validate_all(more)
+
+
+def test_acceptances_have_their_own_copies_and_ids():
+    acceptance = Acceptance("AC-1", "hypotheses/H-1", "m", "r")
+    graph = EpistemicGraph().register_acceptance(acceptance)
+    with pytest.raises(DuplicateIdError):
+        graph.register_acceptance(acceptance)
+    acceptance.reason = "changed outside"
+    assert graph.acceptances["AC-1"].reason == "r"
+
+    updated = graph.update_acceptance(acceptance)
+    acceptance.reason = "changed again"
+    assert updated.acceptances["AC-1"].reason == "changed outside"
+    assert graph.acceptances["AC-1"].reason == "r"
+
+    assert graph.remove_acceptance("AC-1").acceptances == {}
+    with pytest.raises(BrokenReferenceError):
+        EpistemicGraph().remove_acceptance("AC-1")
+    with pytest.raises(BrokenReferenceError):
+        EpistemicGraph().update_acceptance(acceptance)
 
 
 def test_one_finding_per_retracted_citation():

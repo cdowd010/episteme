@@ -1,20 +1,22 @@
 """The ``episteme`` command and its subcommands.
 
 Commands look at the research record, and look after the files it is kept in.
-Recording research is done through the Python API or the MCP server.
+Recording research is done through the Python API or the MCP server. The one
+exception is accepting a finding, which only a person may do.
 
 Exit codes: 0 when all is well, 1 when there are CRITICAL findings (or, for
 ``prose --check``, blocks out of date), 2 when the command could not do its work.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime
 import json
 from pathlib import Path
 import sys
+from typing import Any
 
 import click
 from rich.console import Console
@@ -26,11 +28,14 @@ from ...adapters import CsvExporter, DirectorySink, JsonExporter, MarkdownProseS
 from ...client import EpistemeClient, EpistemeClientError, Workspace, connect
 from ...config import build_context, prose_files, validate_workspace
 from ...controlplane.export import export as export_graph
-from ...controlplane.gateway import RESOURCE_SPECS
+from ...controlplane.gateway import RESOURCE_SPECS, GatewayResult
 from ...controlplane.prose import sync_prose, verify_prose_sync
 from ...controlplane.render import render_all
 from ...controlplane.validate import ProjectValidator
+from ...epistemic.codec import reference_fields, serialize_value
+from ...epistemic.ports import EpistemicGraphPort
 from ...epistemic.types import Finding
+from ...views.evidence import describe_evidence, evidence_summary
 from ...views.health import (
     HealthReport,
     format_findings,
@@ -78,6 +83,27 @@ def cli() -> None:
     """
 
 
+# ── Setting up ───────────────────────────────────────────────────
+
+
+@cli.command()
+@click.argument("directory", type=click.Path(file_okay=False, path_type=Path), default=".")
+def init(directory: Path) -> None:
+    """Set up a project in DIRECTORY, or in the current one.
+
+    Creates the settings file, the folder for the record, and what git needs to
+    know about it. What is there already stays as it is.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    with _files(directory) as stored:
+        created = stored.create()
+    here = directory.resolve()
+    for path in created:
+        click.echo(f"Created {path.relative_to(here) if path.is_relative_to(here) else path}")
+    if not created:
+        click.echo("Everything is set up already")
+
+
 # ── Inspection ───────────────────────────────────────────────────
 
 
@@ -86,7 +112,7 @@ def cli() -> None:
 def health(workspace: Path, as_json: bool) -> None:
     """Give the overall verdict, and what is CRITICAL."""
     with _session(workspace) as client:
-        report = summarize_findings(client.validate())
+        report = summarize_findings(client.validate(include_accepted=True))
     if as_json:
         _print_json(format_health_dict(report))
     else:
@@ -101,7 +127,7 @@ def health(workspace: Path, as_json: bool) -> None:
 def validate(workspace: Path, as_json: bool) -> None:
     """Run every check and list all findings."""
     with _session(workspace) as client:
-        report = summarize_findings(client.validate())
+        report = summarize_findings(client.validate(include_accepted=True))
     if as_json:
         _print_json(format_health_dict(report))
     else:
@@ -120,7 +146,7 @@ def status(workspace: Path, as_json: bool) -> None:
             client.gateway.graph,
             project_name=workspace.resolve().name,
             location=str(workspace.resolve()),
-            health_summary=summarize_findings(client.validate()).overall,
+            health_summary=summarize_findings(client.validate(include_accepted=True)).overall,
         ))
     if as_json:
         _print_json(summary)
@@ -128,13 +154,142 @@ def status(workspace: Path, as_json: bool) -> None:
         _print_status(_console(), summary)
 
 
-# ── History ──────────────────────────────────────────────────────
+_KINDS = {
+    **{resource: resource for resource in RESOURCE_SPECS},
+    **{spec.collection_attr: resource for resource, spec in RESOURCE_SPECS.items()},
+}
+
+
+def _kind(context: click.Context, parameter: click.Parameter, value: str | None) -> str | None:
+    """Accept a kind of entity in the singular or plural, with '-' or '_'."""
+    if value is None:
+        return None
+    try:
+        return _KINDS[value.lower().replace("-", "_")]
+    except KeyError:
+        known = ", ".join(spec.collection_attr for spec in RESOURCE_SPECS.values())
+        raise click.BadParameter(f"{value!r} is not one of {known}") from None
+
+
+@cli.command("list")
+@click.argument("resource", metavar="KIND", callback=_kind)
+@click.option("--status", help="Only those with this status.")
+@_common_options
+def list_(resource: str, status: str | None, workspace: Path, as_json: bool) -> None:
+    """List what is recorded of one KIND, such as hypotheses or dead-ends."""
+    with _session(workspace) as client:
+        found = _require(client.gateway.list(resource, **({"status": status} if status else {})))
+    if as_json:
+        _print_json(found)
+        return
+    names = ("id", *RESOURCE_SPECS[resource].brief)
+    _print_table(_console(), names, ([item[n] for n in names] for item in found["items"]))
+
+
+@cli.command()
+@click.argument("words", nargs=-1, required=True)
+@click.option("--kind", "resource", metavar="KIND", callback=_kind,
+              help="Only one kind of entity, such as hypotheses.")
+@_common_options
+def search(words: tuple[str, ...], resource: str | None, workspace: Path, as_json: bool) -> None:
+    """Find entities that contain all of WORDS."""
+    with _session(workspace) as client:
+        found = _require(client.gateway.search(" ".join(words), resource))
+    if as_json:
+        _print_json(found)
+        return
+    names = ("resource", "id", "status", "field", "text")
+    _print_table(
+        _console(), names, ([item.get(name) for name in names] for item in found["items"])
+    )
+
+
+@cli.command()
+@click.argument("identifier", metavar="ID")
+@_common_options
+def show(identifier: str, workspace: Path, as_json: bool) -> None:
+    """Show everything about the entity ID: its fields, links, and findings."""
+    with _session(workspace) as client:
+        graph = client.gateway.graph
+        found = [
+            resource for resource, spec in RESOURCE_SPECS.items()
+            if identifier in getattr(graph, spec.collection_attr)
+        ]
+        if not found:
+            raise ValueError(f"There is nothing with the ID {identifier!r}")
+        findings = client.validate(include_accepted=True)
+        shown = []
+        for resource in found:
+            source = f"{RESOURCE_SPECS[resource].collection_attr}/{identifier}"
+            shown.append({
+                "resource": resource,
+                "fields": _require(client.gateway.get(resource, identifier))["resource"],
+                "findings": [f for f in findings if f.source == source],
+                "evidence": evidence_summary(graph, identifier)
+                if resource == "hypothesis" else None,
+            })
+        if not as_json:
+            for number, item in enumerate(shown):
+                if number:
+                    click.echo()
+                _print_entity(_console(), graph, item)
+    if as_json:
+        _print_json({"items": [
+            {**item, "findings": format_findings(item["findings"]),
+             "evidence": serialize_value(item["evidence"])}
+            for item in shown
+        ]})
+
+
+# ── Findings that are all right as they are ──────────────────────
 
 
 _by = click.option(
     "--by", "agent_id", envvar="EPISTEME_AGENT_ID", metavar="NAME",
     help="Who is doing this, for the log. Also read from EPISTEME_AGENT_ID.",
 )
+
+
+@cli.command()
+@click.argument("code")
+@click.option("--reason", required=True, help="Why it is all right as it is.")
+@_by
+@_common_options
+def accept(
+    code: str, reason: str, agent_id: str | None, workspace: Path, as_json: bool
+) -> None:
+    """Accept the finding CODE as it is, so that it no longer counts as open.
+
+    'validate' shows the code of each finding. The finding is open again once
+    the check says something else, such as another number. A CRITICAL finding
+    cannot be accepted.
+    """
+    with _session(workspace, agent_id) as client:
+        accepted = _require(client.gateway.accept(code, reason))["resource"]
+    if as_json:
+        _print_json(accepted)
+    else:
+        click.echo(f"Accepted as {accepted['id']}: [{accepted['source']}] {accepted['finding']}")
+
+
+@cli.command()
+@click.argument("identifier", metavar="ID")
+@_by
+@_common_options
+def reopen(identifier: str, agent_id: str | None, workspace: Path, as_json: bool) -> None:
+    """Withdraw the acceptance ID, so that its finding is open again.
+
+    'episteme list acceptances' shows them.
+    """
+    with _session(workspace, agent_id) as client:
+        withdrawn = _require(client.gateway.remove("acceptance", identifier))["resource"]
+    if as_json:
+        _print_json(withdrawn)
+    else:
+        click.echo(f"Open again: [{withdrawn['source']}] {withdrawn['finding']}")
+
+
+# ── History ──────────────────────────────────────────────────────
 
 
 @cli.command("log")
@@ -153,19 +308,19 @@ def log_(
     With an ID, only what happened to that entity.
     """
     with _session(workspace) as client:
-        found = client.gateway.history(identifier, agent_id=agent_id, since=since, limit=limit)
-        if found.status != "ok":
-            raise ValueError(found.message)
+        found = _require(client.gateway.history(
+            identifier, agent_id=agent_id, since=since, limit=limit,
+        ))
     if as_json:
-        _print_json(found.data)
+        _print_json(found)
         return
     console = _console()
-    for item in found.data["items"]:
+    for item in found["items"]:
         _print_change(console, item)
-    hidden = found.data["count"] - len(found.data["items"])
+    hidden = found["count"] - len(found["items"])
     if hidden:
         console.print(Text(f"{hidden} earlier change(s): use --limit to see more", "dim"))
-    elif not found.data["count"]:
+    elif not found["count"]:
         console.print("Nothing on record")
 
 
@@ -368,7 +523,7 @@ def snapshot_list(workspace: Path, as_json: bool) -> None:
 
 
 @contextmanager
-def _session(workspace: Path) -> Iterator[EpistemeClient]:
+def _session(workspace: Path, agent_id: str | None = None) -> Iterator[EpistemeClient]:
     """Open the graph of an existing workspace, saving any change at the end.
 
     An absent project is an error here. Taking it for an empty graph would
@@ -380,9 +535,10 @@ def _session(workspace: Path) -> Iterator[EpistemeClient]:
         if missing:
             raise _CannotRun(
                 "\n".join(f.message for f in missing)
-                + "\nRun this from the project's folder, or name it with --workspace"
+                + "\nRun this from the project's folder, name it with --workspace, or start "
+                "a project with 'episteme init'"
             )
-        with connect(workspace=workspace) as client:
+        with connect(workspace=workspace, agent_id=agent_id) as client:
             yield client
     except (EpistemeClientError, OSError, ValueError) as exc:
         raise _CannotRun(str(exc)) from exc
@@ -395,6 +551,13 @@ def _files(workspace: Path) -> Iterator[Workspace]:
         yield Workspace(workspace.resolve())
     except (OSError, ValueError) as exc:
         raise _CannotRun(str(exc)) from exc
+
+
+def _require(result: GatewayResult) -> Mapping[str, Any]:
+    """Return what the gateway found or did, or say why it did not."""
+    if result.status != "ok":
+        raise ValueError(result.message)
+    return result.data
 
 
 def _exit_for(report: HealthReport) -> None:
@@ -420,13 +583,72 @@ def _print_json(data: object) -> None:
 def _print_findings(console: Console, findings: list[Finding]) -> None:
     table = Table(box=None, show_header=False, pad_edge=False)
     table.add_column(no_wrap=True)
+    table.add_column(no_wrap=True)
     table.add_column(overflow="fold")
     table.add_column(overflow="fold")
     for f in findings:
         severity = f.severity.name
-        table.add_row(Text(severity, _STYLES[severity]), Text(f.source), Text(f.message))
+        table.add_row(
+            Text(severity, _STYLES[severity]), Text(f.code, "dim"), Text(f.source), Text(f.message)
+        )
     if findings:
         console.print(table)
+
+
+def _print_table(
+    console: Console, names: Iterable[str], rows: Iterable[Iterable[object]]
+) -> None:
+    table = Table(box=None, pad_edge=False)
+    for number, name in enumerate(names):
+        table.add_column(name.replace("_", " "), overflow="fold", no_wrap=number == 0)
+    for row in rows:
+        table.add_row(*(Text("" if value is None else _shown(value)) for value in row))
+    if table.row_count:
+        console.print(table)
+    else:
+        console.print("Nothing found")
+
+
+_LEFT_OUT = {"id", "sequence", "terms_at_evidence"}
+"""Fields that ``show`` has in its heading, or that only the checks need."""
+
+
+def _print_entity(console: Console, graph: EpistemicGraphPort, item: Mapping[str, Any]) -> None:
+    resource, fields = item["resource"], item["fields"]
+    links = reference_fields(resource)
+    console.print(Text(f"{resource.replace('_', ' ')} {fields['id']}", "bold"))
+    for name, value in fields.items():
+        if name in _LEFT_OUT or value in (None, [], {}):
+            continue
+        label = name.replace("_", " ")
+        if name == "adjudication_rationale":
+            cited = [ref.partition("@")[0] for ref in value["evidence_refs"]]
+            value = f"{value['text']} (by {value['authored_by'] or 'nobody named'}, " \
+                    f"citing {', '.join(cited) or 'nothing'})"
+        if name not in links or isinstance(value, dict):
+            console.print(Text(f"  {label}: {_shown(value)}"))
+            continue
+        console.print(Text(f"  {label}:"))
+        spec = RESOURCE_SPECS[links[name]]
+        for identifier in [value] if isinstance(value, str) else value:
+            linked = getattr(graph, spec.collection_attr).get(identifier)
+            about = _shown(getattr(linked, spec.brief[0])) if linked else "(missing)"
+            console.print(Text(f"    {identifier}  {about}"))
+    if item["evidence"]:
+        console.print(Text("Evidence", "bold"))
+        console.print(Text(f"  {describe_evidence(item['evidence'])}"))
+        for prediction in item["evidence"].predictions:
+            console.print(Text(
+                f"  {prediction.id}  {prediction.status.value}: {prediction.observable}, "
+                f"predicted {_shown(serialize_value(prediction.predicted))}, "
+                f"observed {_shown(serialize_value(prediction.observed))}"
+            ))
+    if item["findings"]:
+        console.print(Text("Findings", "bold"))
+        _print_findings(console, [f for f in item["findings"] if f.accepted is None])
+        for f in item["findings"]:
+            if f.accepted is not None:
+                console.print(Text(f"  accepted: {f.message} (because: {f.accepted})", "dim"))
 
 
 def _print_change(console: Console, item: Mapping[str, object]) -> None:
@@ -468,6 +690,10 @@ def _print_verdict(console: Console, report: HealthReport) -> None:
         f"({report.critical_count} critical, {report.warning_count} warning, "
         f"{report.info_count} info)",
     )
+    if report.accepted_count:
+        console.print(Text(
+            f"{report.accepted_count} more accepted: see 'episteme list acceptances'", "dim"
+        ))
 
 
 def _print_status(console: Console, summary: dict) -> None:

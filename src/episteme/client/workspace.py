@@ -23,7 +23,7 @@ from ..adapters import (
     JsonSnapshotStore,
     exclusive_lock,
 )
-from ..config import build_context
+from ..config import CONFIG_FILENAME, build_context
 from ..controlplane.merge import MergeConflict, Side, merge_states
 from ..epistemic.history import (
     GENESIS,
@@ -35,6 +35,27 @@ from ..epistemic.history import (
     state_changes,
 )
 from ..epistemic.types import Finding, Severity
+
+_CONFIG = """\
+[episteme]
+# Where the research record is kept, relative to this file.
+project_dir = "project"
+
+# Your own Markdown documents with tables that 'episteme prose' keeps up to date.
+# prose = ["paper.md", "notes/*.md"]
+"""
+
+_GITIGNORE = """\
+.cache/
+data/.lock
+data/*.tmp
+"""
+
+_GITATTRIBUTES = """\
+# After merging a branch that changed these, run 'episteme merge'.
+data/transactions.jsonl merge=union
+data/graph.json -merge
+"""
 
 _SHOWN = 20
 """How many differences between the graph and the log to list one by one."""
@@ -69,12 +90,32 @@ class Workspace:
     """
 
     def __init__(self, root: Path | str = ".") -> None:
-        self._data = build_context(Path(root)).paths.data_dir
+        self._context = build_context(Path(root))
+        self._data = self._context.paths.data_dir
         self._graph_file = self._data / "graph.json"
         self._log_file = self._data / "transactions.jsonl"
         self.repo = JsonRepository(self._graph_file)
         self.log = HashChainedTransactionLog(self._log_file)
         self.snapshots = JsonSnapshotStore(self._data / "snapshots")
+
+    def create(self) -> list[Path]:
+        """Set up the folder for a project. Leaves alone what is there already.
+
+        Returns:
+            list[Path]: The files that were created.
+        """
+        project = self._context.paths.project_dir
+        self._data.mkdir(parents=True, exist_ok=True)
+        created = []
+        for path, text in (
+            (self._context.workspace / CONFIG_FILENAME, _CONFIG),
+            (project / ".gitignore", _GITIGNORE),
+            (project / ".gitattributes", _GITATTRIBUTES),
+        ):
+            if not path.exists():
+                path.write_text(text, encoding="utf-8")
+                created.append(path)
+        return created
 
     def exclusive(self) -> AbstractContextManager[None]:
         """Keep other sessions from saving for the duration."""

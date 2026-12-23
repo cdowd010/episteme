@@ -27,9 +27,9 @@ def listed(values: object) -> object:
 class ClientResult(Generic[ResultData]):
     """Typed wrapper over a gateway result returned by every client operation.
 
-    Callers inspect ``status`` to determine success or failure before
-    reading ``data``. No operation raises ``EpistemeClientError`` by
-    default; ``connect(raise_on_error=True)`` asks for that.
+    An operation that fails raises ``EpistemeClientError`` instead, unless
+    the client was made with ``connect(raise_on_error=False)``. Then check
+    ``status`` before reading ``data``.
 
     Attributes:
         status: Outcome of the operation. Mirrors ``GatewayResult.status``.
@@ -59,10 +59,9 @@ class ClientResult(Generic[ResultData]):
 class EpistemeClientError(Exception):
     """Raised when the gateway returns a non-success status.
 
-    Not raised by default. Callers opt in with
-    ``connect(raise_on_error=True)``.
-    When raised, the ``status``, ``message``, and ``findings`` fields
-    carry the same information that would appear in a ``ClientResult``.
+    Not raised with ``connect(raise_on_error=False)``. The ``status``,
+    ``message``, and ``findings`` fields carry the same information that
+    would then appear in a ``ClientResult``.
 
     Attributes:
         status: The gateway status string that triggered the error

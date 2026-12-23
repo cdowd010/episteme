@@ -115,6 +115,13 @@ def test_summary_lists_findings_worst_first(client):
     assert severities == sorted(severities, key=["CRITICAL", "WARNING", "INFO"].index)
 
 
+def test_summary_says_what_was_accepted_and_why(client):
+    client.register_assumption("A-1", "a", type="empirical")
+    client.accept(client.validate()[0], "a matter of definition")
+    accepted = pages(client.gateway.graph)["summary.md"].partition("## Accepted findings")[2]
+    assert "assumptions/A-1" in accepted and "a matter of definition" in accepted
+
+
 @pytest.mark.parametrize("name", ["", "prediction", "hypothesis", "hypothesis ", "hypothesis H-9", "_COLUMNS"])
 def test_unknown_blocks_are_refused(client, name):
     with pytest.raises(ValueError):

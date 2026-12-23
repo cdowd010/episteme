@@ -31,7 +31,10 @@ from datetime import date
 from ._gateway_catalog import QUERY_SPECS, RESOURCE_SPECS, ResourceSpec
 from ._gateway_results import GatewayResult, Mutation
 from .agent_rules import RESULT_ALONE, objection
+from .naming import next_id
 from .schema import describe_queries, describe_resource
+from .search import search
+from .validate import mark_accepted
 from ..epistemic.codec import (
     build_entity,
     content_hash,
@@ -218,7 +221,8 @@ class Gateway:
 
         Args:
             resource: Canonical resource key.
-            payload: Entity attributes as a primitive mapping.
+            payload: Entity attributes as a primitive mapping. Without an
+                ``id``, the next free one is assigned.
             dry_run: If ``True``, validate without mutating the graph.
 
         Returns:
@@ -349,10 +353,10 @@ class Gateway:
         Args:
             analysis_id: ID of the registered analysis that was run.
             result: The output value.
-            observation: Fields of the observation to register. ``id`` and
-                ``description`` are required. ``value`` defaults to
-                ``result``, ``date`` to the result date, and ``source`` to a
-                reference to the analysis.
+            observation: Fields of the observation to register.
+                ``description`` is required. ``value`` defaults to
+                ``result``, ``date`` to the result date, ``source`` to a
+                reference to the analysis, and ``id`` to the next free one.
             git_sha: Git SHA of the analysis code that produced it.
             result_date: When it was produced. Defaults to today.
             dry_run: If ``True``, validate without mutating the graph.
@@ -398,6 +402,32 @@ class Gateway:
         if self._agent_rules and any(m.verb == "record_result" for m in parsed):
             return self._error_result(RESULT_ALONE)
         return self._apply_all(parsed, dry_run)
+
+    def accept(self, code: str, reason: str, *, dry_run: bool = False) -> GatewayResult:
+        """Accept an open finding as it is, so that it no longer counts as open.
+
+        Args:
+            code: The finding's ``code``.
+            reason: Why it is all right as it is.
+            dry_run: If ``True``, validate without mutating the graph.
+
+        Returns:
+            GatewayResult: ``data["resource"]`` is the acceptance.
+                ``status="error"`` if there is no such finding, it is accepted
+                already, or it is CRITICAL.
+        """
+        found = next((f for f in mark_accepted(self._graph, self.validate()) if f.code == code), None)
+        if found is None:
+            return self._error_result(f"There is no finding {code!r} that can be accepted")
+        if found.severity == Severity.CRITICAL:
+            return self._error_result(
+                f"Finding {code!r} is CRITICAL: it has to be resolved, not accepted"
+            )
+        if found.accepted is not None:
+            return self._error_result(f"Finding {code!r} is accepted already: {found.accepted}")
+        return self.register("acceptance", {
+            "source": found.source, "finding": found.message, "reason": reason,
+        }, dry_run=dry_run)
 
     # ── Reads ─────────────────────────────────────────────────────
 
@@ -463,6 +493,27 @@ class Gateway:
             changed=False,
             message=f"Listed {len(items)} {resource}(s)",
             data={"items": items, "count": len(items)},
+        )
+
+    def search(self, text: str, resource: str | None = None) -> GatewayResult:
+        """Find entities by the words in them.
+
+        Args:
+            text: Words that all have to occur, in any order.
+            resource: Only this kind of entity.
+
+        Returns:
+            GatewayResult: ``data["items"]`` has the ``resource``, ``id`` and
+                ``status`` of each match, and the ``field`` and ``text`` where
+                it was found. ``data["count"]`` is how many there are.
+        """
+        if resource is not None and resource not in RESOURCE_SPECS:
+            return self._error_result(f"Unknown resource: {resource!r}")
+        if not text.strip():
+            return self._error_result("Say what to look for")
+        items = search(self._graph, text, resource)
+        return GatewayResult(
+            "ok", False, f"Found {len(items)} match(es)", data={"items": items, "count": len(items)},
         )
 
     def query(self, query_type: str, **params: object) -> GatewayResult:
@@ -736,13 +787,18 @@ class Gateway:
         self, graph: EpistemicGraphPort, mutation: Mutation, spec: ResourceSpec
     ) -> _Step:
         resource = mutation.resource
+        if mutation.payload.get("id") is None:
+            taken = getattr(graph, spec.collection_attr)
+            named = {**mutation.payload, "id": next_id(taken, spec.id_prefix)}
+            mutation = replace(mutation, payload=named)
         self._require_valid_payload(resource, mutation.payload)
         entity = self._build(resource, mutation.payload)
         self._stamp_author(entity, spec, mutation.payload, registering=True)
         if getattr(entity, "created", _NO_FIELD) is None:
             entity.created = date.today()
+        registered = getattr(graph, spec.register_method)(entity)
         return self._made_step(
-            graph, mutation, getattr(graph, spec.register_method)(entity),
+            graph, mutation, _without_acceptances(registered, spec, entity.id),
             operation=f"register_{resource}",
             identifier=entity.id,
             message=f"Registered {resource} {entity.id!r}",
@@ -813,7 +869,9 @@ class Gateway:
             mutation=mutation,
             before=removed,
             previous=graph,
-            graph=getattr(graph, spec.remove_method)(entity.id),
+            graph=_without_acceptances(
+                getattr(graph, spec.remove_method)(entity.id), spec, entity.id
+            ),
             operation=f"remove_{resource}",
             identifier=identifier,
             entity=removed,
@@ -1177,6 +1235,20 @@ def _told(
             "transaction_id": entry["transaction_id"],
         })
     return items
+
+
+def _without_acceptances(
+    graph: EpistemicGraphPort, spec: ResourceSpec, identifier: str
+) -> EpistemicGraphPort:
+    """Drop what was accepted about an entity that is gone.
+
+    Otherwise it would also count for the next entity to get that ID.
+    """
+    source = f"{spec.collection_attr}/{identifier}"
+    for acceptance in list(graph.acceptances.values()):
+        if acceptance.source == source:
+            graph = graph.remove_acceptance(acceptance.id)
+    return graph
 
 
 def _settled(mutation: Mutation, entity: Mapping[str, object]) -> Mutation:

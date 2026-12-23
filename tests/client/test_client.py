@@ -65,12 +65,12 @@ from episteme.epistemic.types import (
 # ── Helpers ────────────────────────────────────────────────────────────────────
 
 
-def _make_client(graph: EpistemicGraph | None = None) -> EpistemeClient:
+def _make_client(graph: EpistemicGraph | None = None, **options) -> EpistemeClient:
     """Build a test client backed by an in-memory graph (no repo)."""
     g = graph or EpistemicGraph()
     from episteme.adapters.payload_validator import SchemaPayloadValidator
     gw = build_gateway(g, payload_validator=SchemaPayloadValidator())
-    return EpistemeClient(gw)
+    return EpistemeClient(gw, **options)
 
 
 # ── connect() ─────────────────────────────────────────────────────────────────
@@ -167,7 +167,7 @@ class TestGenericVerbs:
         assert isinstance(result.data, Hypothesis)
 
     def test_register_duplicate_returns_error(self):
-        client = _make_client()
+        client = _make_client(raise_on_error=False)
         client.register("hypothesis", id="H-001", statement="s", type="derived", scope="g")
         result = client.register("hypothesis", id="H-001", statement="s", type="derived", scope="g")
         assert result.status == "error"
@@ -181,7 +181,7 @@ class TestGenericVerbs:
         assert isinstance(result.data, Hypothesis)
 
     def test_get_missing_entity(self):
-        client = _make_client()
+        client = _make_client(raise_on_error=False)
         result = client.get("hypothesis", "MISSING")
         assert result.status == "error"
         assert result.data is None
@@ -220,7 +220,7 @@ class TestGenericVerbs:
         assert result.status == "ok"
 
     def test_dry_run_does_not_mutate(self):
-        client = _make_client()
+        client = _make_client(raise_on_error=False)
         result = client.register(
             "hypothesis",
             dry_run=True,
@@ -642,7 +642,7 @@ class TestErrorHandling:
         """EpistemicError from the gateway is surfaced as a ClientResult, not raised."""
         from episteme.epistemic.errors import EpistemicError
 
-        client = _make_client()
+        client = _make_client(raise_on_error=False)
         with patch.object(client._gateway, "register", side_effect=EpistemicError("boom")):
             result = client.register("hypothesis", id="X", statement="s", type="DERIVED", scope="g")
         assert result.status == "error"
@@ -651,7 +651,7 @@ class TestErrorHandling:
 
     def test_unexpected_exception_returns_error_result(self):
         """Unexpected exceptions from the gateway are wrapped, not raised."""
-        client = _make_client()
+        client = _make_client(raise_on_error=False)
         with patch.object(client._gateway, "get", side_effect=RuntimeError("unexpected")):
             result = client.get("hypothesis", "H-001")
         assert result.status == "error"

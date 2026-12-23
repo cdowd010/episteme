@@ -14,10 +14,11 @@ from mcp import Client
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
 import episteme as ep
+from episteme.adapters import JsonRepository
 from episteme.interfaces.mcp.server import build_server
 
 READ_TOOLS = {
-    "describe", "get", "list", "query", "evidence", "status", "validate", "history",
+    "describe", "get", "list", "search", "query", "evidence", "status", "validate", "history",
 }
 WRITE_TOOLS = {"register", "record_run", "set", "transition", "remove", "apply"}
 
@@ -131,6 +132,8 @@ def test_list_can_be_kept_short(ran):
     listed = ran.list(resource="hypothesis", only=["id", "status"])
     assert listed["data"]["items"] == [{"id": "H-1", "status": "active"}]
     assert "nme" in ran.list(resource="hypothesis", only=["nme"])["message"]
+    listed = ran.list(resource="hypothesis", only=["id", "notes", "depends_on"])
+    assert listed["data"]["items"] == [{"id": "H-1"}]
 
 
 def test_history_shows_what_changed(ran):
@@ -231,7 +234,7 @@ def test_a_run_without_a_valid_observation_is_not_recorded(ran):
         predictions=["P-404"],
     )
     assert result["status"] == "error"
-    assert ran.get(resource="analysis", id="AN-1")["data"]["resource"]["last_result"] is None
+    assert "last_result" not in ran.get(resource="analysis", id="AN-1")["data"]["resource"]
 
 
 @pytest.mark.parametrize("tool, arguments", [
@@ -357,3 +360,97 @@ def test_served_over_stdio(tmp_path):
 
     assert asyncio.run(session()).structured_content["status"] == "ok"
     assert ep.connect(workspace=tmp_path).get_hypothesis("H-1").status == "ok"
+
+
+# ── Short replies ─────────────────────────────────────────────────
+
+
+def test_what_is_empty_is_left_out(ran):
+    fields = ran.get(resource="prediction", id="P-1")["data"]["resource"]
+    assert fields["free_params"] == 0 and "observed" not in fields and "observations" not in fields
+    assert set(ran.get(resource="hypothesis", id="H-1")) == {"status", "changed", "message", "data"}
+    evidence = ran.evidence(hypothesis_id="H-1")
+    assert "inherited" not in evidence["data"] and evidence["message"] == "1 open."
+
+
+def test_a_write_replies_with_the_ids_concerned(ran):
+    assert ran.set(resource="hypothesis", id="H-1", fields={"notes": "n"})["data"] == {"id": "H-1"}
+    assert ran.record_run(
+        analysis_id="AN-1", result=1, description="d", predictions=["P-1"],
+    )["data"] == {"ids": ["AN-1", "OBS-001"]}
+
+
+def test_long_lists_come_in_parts(agent):
+    agent.apply(mutations=[
+        {"verb": "register", "resource": "hypothesis", "payload": {"statement": f"idea {n}"}}
+        for n in range(5)
+    ])
+    first = agent.list(resource="hypothesis", limit=2)
+    assert first["data"]["count"] == 5
+    assert first["data"]["items"][0] == {"id": "H-001", "statement": "idea 0", "status": "active"}
+    assert "the next one is number 2" in first["message"]
+    last = agent.list(resource="hypothesis", limit=2, offset=4)
+    assert [i["id"] for i in last["data"]["items"]] == ["H-005"] and "next" not in last["message"]
+    assert "Showing" not in agent.list(resource="hypothesis")["message"]
+    found = agent.search(text="IDEA", limit=3)
+    assert found["data"]["count"] == 5 and len(found["data"]["items"]) == 3
+
+
+def test_findings_can_be_narrowed_down(agent):
+    for number in range(4):
+        agent.register(resource="assumption", fields={"statement": f"s{number}", "type": "empirical"})
+    everything = agent.validate(limit=3)
+    assert everything["data"]["warning"] == 4 and len(everything["data"]["findings"]) == 3
+    assert "Showing 3 of 4" in everything["message"]
+    [finding] = agent.validate(id="A-002")["data"]["findings"]
+    assert finding["source"] == "assumptions/A-002" and finding["code"]
+    assert "findings" in agent.validate(min_severity="CRITICAL")["data"]
+
+
+# ── IDs and acceptance ────────────────────────────────────────────
+
+
+def test_agents_registering_at_the_same_time_get_different_ids(tmp_path):
+    """Between reading the graph and saving, another agent takes the number."""
+    one, other = Agent(tmp_path, agent_id="one"), Agent(tmp_path, agent_id="other")
+    save, taken = JsonRepository.save_if_version, []
+
+    def interrupted(*args):
+        if len(taken) < 3:
+            taken.append(1)
+            with pytest.MonkeyPatch.context() as undisturbed:
+                undisturbed.setattr(JsonRepository, "save_if_version", save)
+                with ep.connect(workspace=tmp_path) as client:
+                    client.register_hypothesis(None, "first")
+        return save(*args)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(JsonRepository, "save_if_version", interrupted)
+        reply = one.register(resource="hypothesis", fields={"statement": "second"})
+    assert reply["status"] == "ok"
+    named = other.get(resource="hypothesis", id=reply["data"]["id"])["data"]["resource"]
+    assert named["statement"] == "second"
+    assert other.list(resource="hypothesis")["data"]["count"] == 4
+
+
+def test_a_chosen_id_that_is_taken_is_not_replaced(ran):
+    reply = ran.register(resource="hypothesis", fields={"id": "H-1", "statement": "other"})
+    assert reply["status"] == "error" and "already exists" in reply["message"]
+
+
+@pytest.mark.parametrize("tool, arguments", [
+    ("register", {"resource": "acceptance", "fields": {
+        "source": "hypotheses/H-1", "finding": "f", "reason": "r"}}),
+    ("remove", {"resource": "acceptance", "id": "AC-001"}),
+    ("set", {"resource": "acceptance", "id": "AC-001", "fields": {"reason": "better"}}),
+    ("apply", {"mutations": [{"verb": "remove", "resource": "acceptance", "identifier": "AC-001"}]}),
+])
+def test_an_agent_cannot_decide_that_a_finding_is_all_right(tmp_path, tool, arguments):
+    with ep.connect(workspace=tmp_path) as client:
+        client.register_assumption("A-1", "a")
+        client.accept(client.validate()[0], "known")
+    agent = Agent(tmp_path, agent_id="bot-1")
+    reply = getattr(agent, tool)(**arguments)
+    assert reply["status"] == "error" and "for a person to decide" in reply["message"]
+    assert agent.validate()["data"]["accepted"] == 1
+    assert agent.list(resource="acceptance")["data"]["items"][0]["reason"] == "known"

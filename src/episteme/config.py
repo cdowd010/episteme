@@ -18,7 +18,7 @@ import tomllib
 
 from .epistemic.types import Finding, Severity
 
-_CONFIG_FILENAME = "episteme.toml"
+CONFIG_FILENAME = "episteme.toml"
 
 
 # ── Configuration ────────────────────────────────────────────────
@@ -103,7 +103,7 @@ def load_config(root: Path) -> EpistemeConfig:
         ValueError: If the file is not valid TOML, or a setting has the
             wrong type.
     """
-    config_path = root / _CONFIG_FILENAME
+    config_path = root / CONFIG_FILENAME
     if not config_path.exists():
         return EpistemeConfig()
 

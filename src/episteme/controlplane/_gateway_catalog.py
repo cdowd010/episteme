@@ -18,6 +18,7 @@ class ResourceSpec:
     aggregate and to the attribute name where entities are stored.
 
     Attributes:
+        id_prefix: What IDs begin with, for entities registered without one.
         collection_attr: Name of the ``EpistemicGraphPort`` attribute that
             holds all entities of this type, e.g. ``"hypotheses"``.
         register_method: Method name on ``EpistemicGraphPort`` to call when
@@ -38,8 +39,11 @@ class ResourceSpec:
             ``agent_id``. Empty when the resource records no author.
         change_stamps: Maps a field to the date field that records when it
             last changed.
+        brief: The fields that say what an entity is about, the most telling
+            one first. For lists and search results.
     """
 
+    id_prefix: str
     collection_attr: str
     register_method: str
     update_method: str
@@ -48,6 +52,7 @@ class ResourceSpec:
     invalidating_statuses: frozenset[str] = frozenset()
     author_path: tuple[str, ...] = ()
     change_stamps: Mapping[str, str] = field(default_factory=dict)
+    brief: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -73,56 +78,73 @@ class QuerySpec:
 
 RESOURCE_SPECS: dict[str, ResourceSpec] = {
     "hypothesis": ResourceSpec(
-        "hypotheses", "register_hypothesis", "update_hypothesis", "remove_hypothesis",
+        "H", "hypotheses", "register_hypothesis", "update_hypothesis", "remove_hypothesis",
         "transition_hypothesis", invalidating_statuses=frozenset({"retracted"}),
+        brief=("statement", "status"),
     ),
     "assumption": ResourceSpec(
-        "assumptions", "register_assumption", "update_assumption", "remove_assumption",
+        "A", "assumptions", "register_assumption", "update_assumption", "remove_assumption",
         "transition_assumption", invalidating_statuses=frozenset({"falsified"}),
+        brief=("statement", "status"),
     ),
     "prediction": ResourceSpec(
-        "predictions", "register_prediction", "update_prediction", "remove_prediction",
+        "P", "predictions", "register_prediction", "update_prediction", "remove_prediction",
         "transition_prediction", author_path=("adjudication_rationale", "authored_by"),
+        brief=("observable", "predicted", "status"),
     ),
     "analysis": ResourceSpec(
-        "analyses", "register_analysis", "update_analysis", "remove_analysis",
+        "AN", "analyses", "register_analysis", "update_analysis", "remove_analysis",
+        brief=("path", "last_result_date"),
     ),
     "objective": ResourceSpec(
-        "objectives", "register_objective", "update_objective", "remove_objective",
+        "OBJ", "objectives", "register_objective", "update_objective", "remove_objective",
         "transition_objective",
+        brief=("title", "kind", "status"),
     ),
     "discovery": ResourceSpec(
-        "discoveries", "register_discovery", "update_discovery", "remove_discovery",
+        "D", "discoveries", "register_discovery", "update_discovery", "remove_discovery",
         "transition_discovery",
+        brief=("title", "status"),
     ),
     "dead_end": ResourceSpec(
-        "dead_ends", "register_dead_end", "update_dead_end", "remove_dead_end",
+        "DE", "dead_ends", "register_dead_end", "update_dead_end", "remove_dead_end",
         "transition_dead_end",
+        brief=("title", "status"),
     ),
     "parameter": ResourceSpec(
-        "parameters", "register_parameter", "update_parameter", "remove_parameter",
+        "PAR", "parameters", "register_parameter", "update_parameter", "remove_parameter",
         change_stamps={"value": "last_modified"},
+        brief=("name", "value", "unit"),
     ),
     "independence_group": ResourceSpec(
-        "independence_groups", "register_independence_group",
+        "IG", "independence_groups", "register_independence_group",
         "update_independence_group", "remove_independence_group",
+        brief=("label",),
     ),
     "pairwise_separation": ResourceSpec(
-        "pairwise_separations", "add_pairwise_separation",
+        "PS", "pairwise_separations", "add_pairwise_separation",
         "update_pairwise_separation", "remove_pairwise_separation",
+        brief=("basis", "group_a", "group_b"),
     ),
     "observation": ResourceSpec(
-        "observations", "register_observation", "update_observation", "remove_observation",
+        "OBS", "observations", "register_observation", "update_observation", "remove_observation",
         "transition_observation", author_path=("recorded_by",),
+        brief=("description", "value", "date", "status"),
     ),
     "experiment": ResourceSpec(
-        "experiments", "register_experiment", "update_experiment", "remove_experiment",
+        "EXP", "experiments", "register_experiment", "update_experiment", "remove_experiment",
         "transition_experiment",
+        brief=("title", "status"),
+    ),
+    "acceptance": ResourceSpec(
+        "AC", "acceptances", "register_acceptance", "update_acceptance", "remove_acceptance",
+        author_path=("accepted_by",),
+        brief=("finding", "source", "reason"),
     ),
 }
 """Mapping of canonical resource keys to their ``ResourceSpec`` descriptors.
 
-Covers all twelve built-in entity types. The gateway resolves operations
+Covers all built-in entity types. The gateway resolves operations
 (register, get, list, set, transition, remove) against this table.
 """
 

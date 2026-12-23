@@ -67,9 +67,9 @@ def test_log_records_who_and_what(workspace):
     assert log_of(workspace).verify() == []
 
 
-def test_raise_on_error(workspace):
+def test_a_block_with_a_failure_saves_nothing(workspace):
     with pytest.raises(ep.EpistemeClientError, match="already exists"):
-        with ep.connect(workspace=workspace, raise_on_error=True) as client:
+        with ep.connect(workspace=workspace) as client:
             client.set_hypothesis("H-1", notes="lost")
             client.register_hypothesis("H-1", "duplicate")
     assert ep.connect(workspace=workspace).get_hypothesis("H-1").data.notes is None

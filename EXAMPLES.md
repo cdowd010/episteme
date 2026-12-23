@@ -2161,7 +2161,7 @@ classDef bigText font-size:18px,color:#111111;
     PAR1["PAR-001\n0.20 → 0.30"]:::bigText
     RERUN["Re-run AN-001 with split=0.30\nnew observed = 0.87\n(Q3 seasonality not in training window)"]:::bigText
     P001_final["P-001 → STRESSED\n0.87 < threshold 0.90\nA-001 conditional basis showing strain"]:::bigText
-    GAP["Structural gaps exposed:\n1. A-001 has falsifiable_consequence\n   but tested_by=∅\n   → validate_assumption_testability: WARNING\n2. P-001 is CONDITIONAL on A-001\n   but A-001 is never formally tested\n   → the risk was always there, now visible"]:::bigText
+    GAP["Structural gaps exposed:\n1. A-001 has falsifiable_consequence\n   but tested_by=∅\n   → validate_untested_assumptions: WARNING\n2. P-001 is CONDITIONAL on A-001\n   but A-001 is never formally tested\n   → the risk was always there, now visible"]:::bigText
 
     A001 & A002 -->|"underpin"| C001 & C002
     C001 & C002 -->|"ground"| P001_init

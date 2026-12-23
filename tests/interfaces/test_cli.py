@@ -13,6 +13,7 @@ pytest.importorskip("rich")
 from click.testing import CliRunner
 
 import episteme as ep
+from episteme.epistemic.codec import ENTITY_TYPES
 from episteme.interfaces.cli.app import cli
 
 
@@ -40,7 +41,10 @@ def critical(workspace):
     return workspace
 
 
-READS = [("health",), ("validate",), ("status",), ("snapshot", "list"), ("log",)]
+READS = [
+    ("health",), ("validate",), ("status",), ("snapshot", "list"), ("log",),
+    ("list", "hypotheses"), ("search", "h"), ("show", "H-1"),
+]
 
 
 @pytest.mark.parametrize("command", READS)
@@ -185,7 +189,7 @@ def test_render_to_a_chosen_folder(workspace, tmp_path):
     assert not (workspace / "project" / "views").exists()
 
 
-@pytest.mark.parametrize("flags, expected", [([], 12), (["--format", "json"], 1)])
+@pytest.mark.parametrize("flags, expected", [([], len(ENTITY_TYPES)), (["--format", "json"], 1)])
 def test_export_names_its_files(workspace, tmp_path, flags, expected):
     result = run("export", str(tmp_path / "out"), *flags, "--json", workspace=workspace)
     listed = json.loads(result.stdout)["files"]
@@ -325,3 +329,139 @@ def test_missing_extras_say_what_to_install(module, options, missing, extra):
     assert done.returncode == 1
     assert extra in done.stderr and "Traceback" not in done.stderr
     assert "git+https" in done.stderr   # the name on PyPI belongs to someone else
+
+
+# ── Setting up ────────────────────────────────────────────────────
+
+
+def test_init_sets_up_a_project_that_works(tmp_path):
+    folder = tmp_path / "new"
+    result = run("init", str(folder))
+    assert result.exit_code == 0 and "Created episteme.toml" in result.output
+    assert run("health", workspace=folder).exit_code == 0
+    with ep.connect(workspace=folder) as client:
+        client.register_hypothesis(None, "h")
+    before = files(folder)
+    assert "already" in run("init", str(folder)).output
+    assert files(folder) == before
+
+
+def test_init_works_with_a_record_kept_elsewhere(tmp_path):
+    folder, record = tmp_path / "project", tmp_path / "record"
+    folder.mkdir()
+    (folder / "episteme.toml").write_text(f"[episteme]\nproject_dir = {json.dumps(str(record))}\n")
+    result = run("init", str(folder))
+    assert result.exit_code == 0 and str(record) in result.output.replace("\n", "")
+    assert (record / "data").is_dir()
+
+
+def test_init_keeps_the_settings_there_are(tmp_path):
+    settings = tmp_path / "episteme.toml"
+    settings.write_text('[episteme]\nproject_dir = "record"\n')
+    run("init", str(tmp_path))
+    assert settings.read_text() == '[episteme]\nproject_dir = "record"\n'
+    assert (tmp_path / "record" / "data").is_dir() and not (tmp_path / "project").exists()
+
+
+def test_a_folder_without_a_project_says_how_to_start_one(tmp_path):
+    result = run("status", workspace=tmp_path)
+    assert result.exit_code == 2 and "episteme init" in result.output
+
+
+# ── Looking things up ─────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("kind", ["hypothesis", "hypotheses", "Hypotheses"])
+def test_list_takes_either_form(workspace, kind):
+    assert "H-1" in run("list", kind, workspace=workspace).output
+
+
+def test_list_by_status(workspace):
+    with ep.connect(workspace=workspace) as client:
+        client.register_dead_end("DE-1", "no luck", "d")
+    assert "no luck" in run("list", "dead-ends", "--status", "active", workspace=workspace).output
+    assert "Nothing" in run("list", "dead_ends", "--status", "archived", workspace=workspace).output
+    assert run("list", "ideas", workspace=workspace).exit_code == 2
+
+
+def test_show_has_fields_links_evidence_and_findings(workspace):
+    with ep.connect(workspace=workspace, agent_id="ada") as client:
+        client.register_prediction("P-1", "yield [sic]", 0.0, hypothesis_ids=["H-1"])
+        client.register_observation("O-1", "30 runs", 0.0, "2026-01-01", predictions=["P-1"])
+        client.set_prediction("P-1", status="confirmed", observed=0.0, adjudication_rationale={
+            "text": "agrees", "evidence_refs": ["O-1"]})
+    text = run("show", "H-1", workspace=workspace).output
+    assert "A-1  holds" in text and "1 confirmed." in text
+    assert "P-1  confirmed: yield [sic], predicted 0.0, observed 0.0" in text
+    text = run("show", "P-1", workspace=workspace).output
+    assert "agrees (by ada, citing O-1)" in text and "terms at evidence" not in text
+    assert "independent reviewer" in text
+    assert run("show", "X-9", workspace=workspace).exit_code == 2
+    [item] = json.loads(run("show", "P-1", "--json", workspace=workspace).stdout)["items"]
+    assert item["resource"] == "prediction" and item["findings"]
+
+
+def test_show_covers_every_entity_with_the_id(workspace):
+    with ep.connect(workspace=workspace) as client:
+        client.register_parameter("H-1", "same name", 1)
+    text = run("show", "H-1", workspace=workspace).output
+    assert "hypothesis H-1" in text and "\n\nparameter H-1" in text
+
+
+def test_show_tells_open_findings_from_accepted_ones(workspace):
+    with ep.connect(workspace=workspace) as client:
+        findings = client.validate()
+    accepted = next(f for f in findings if f.source == "assumptions/A-1")
+    elsewhere = next(f for f in findings if f.source == "hypotheses/H-1")
+    assert accepted.message in (text := run("show", "A-1", workspace=workspace).output)
+    assert "accepted:" not in text and elsewhere.message not in text
+    run("accept", accepted.code, "--reason", "known", workspace=workspace)
+    text = run("show", "A-1", workspace=workspace).output
+    assert f"accepted: {accepted.message} (because: known)" in text
+    assert text.count(accepted.message) == 1
+
+
+def test_show_names_what_is_missing(workspace):
+    path = workspace / "project" / "data" / "graph.json"
+    graph = json.loads(path.read_text())
+    graph["hypotheses"][0]["assumptions"].append("A-9")
+    path.write_text(json.dumps(graph))
+    assert "A-9  (missing)" in run("show", "H-1", workspace=workspace).output
+
+
+def test_search(workspace):
+    result = run("search", "HOLDS", workspace=workspace)
+    assert "A-1" in result.output and "H-1" not in result.output
+    with ep.connect(workspace=workspace) as client:
+        client.register_dead_end("DE-1", "no status shown", description="cold")
+        client.register_parameter("PAR-1", "temperature of the cold side", 1)
+    text = run("search", "cold", workspace=workspace).output
+    assert "DE-1" in text and "PAR-1" in text and "(empty)" not in text
+    assert "Nothing found" in run("search", "holds", "not", workspace=workspace).output
+    assert "Nothing found" in run("search", "holds", "--kind", "hypotheses", workspace=workspace).output
+
+
+# ── Accepting findings ────────────────────────────────────────────
+
+
+def test_a_finding_can_be_accepted_and_opened_again(workspace):
+    before = json.loads(run("health", "--json", workspace=workspace).stdout)
+    code = next(f["code"] for f in before["findings"] if f["severity"] == "WARNING")
+    assert code in run("validate", workspace=workspace).output
+    assert run("accept", code, workspace=workspace).exit_code == 2    # without a reason
+    result = run("accept", code, "--reason", "known", "--by", "ada", workspace=workspace)
+    assert result.exit_code == 0 and "AC-001" in result.output
+    after = run("validate", workspace=workspace).output
+    assert code not in after and "1 more accepted" in after
+    assert "known" in run("list", "acceptances", workspace=workspace).output
+    assert "by ada" in run("log", "AC-001", workspace=workspace).output
+    assert run("accept", code, "--reason", "again", workspace=workspace).exit_code == 2
+    assert run("reopen", "AC-001", "--by", "eve", workspace=workspace).exit_code == 0
+    assert "by eve" in run("log", "AC-001", workspace=workspace).output
+    assert code in run("validate", workspace=workspace).output
+
+
+def test_a_critical_finding_cannot_be_accepted(critical):
+    found = json.loads(run("validate", "--json", workspace=critical).stdout)["findings"]
+    result = run("accept", found[0]["code"], "--reason", "no matter", workspace=critical)
+    assert result.exit_code == 2 and "resolved, not accepted" in result.output

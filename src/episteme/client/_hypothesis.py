@@ -37,7 +37,7 @@ class _EpistemeClientHypothesisHelpers:
 
     def register_hypothesis(
         self,
-        id: str,
+        id: str | None,
         statement: str,
         *,
         type: HypothesisType | str = HypothesisType.DERIVED,
@@ -109,7 +109,7 @@ class _EpistemeClientHypothesisHelpers:
 
     def register_assumption(
         self,
-        id: str,
+        id: str | None,
         statement: str,
         type: AssumptionType | str = AssumptionType.EMPIRICAL,
         *,
@@ -169,7 +169,7 @@ class _EpistemeClientHypothesisHelpers:
 
     def register_prediction(
         self,
-        id: str,
+        id: str | None,
         observable: str,
         predicted: object,
         *,
@@ -263,7 +263,7 @@ class _EpistemeClientHypothesisHelpers:
 
     def register_analysis(
         self,
-        id: str,
+        id: str | None,
         *,
         command: str | None = None,
         path: str | None = None,
@@ -309,7 +309,7 @@ class _EpistemeClientHypothesisHelpers:
 
     def register_observation(
         self,
-        id: str,
+        id: str | None,
         description: str,
         value: object,
         date: date | str,
@@ -377,7 +377,7 @@ class _EpistemeClientHypothesisHelpers:
 
     def register_experiment(
         self,
-        id: str,
+        id: str | None,
         title: str,
         *,
         status: ExperimentStatus | str | None = None,

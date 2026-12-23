@@ -29,7 +29,7 @@ class EpistemeClient(_EpistemeClientResourceHelpers, _EpistemeClientCore):
       snapshots) and generic gateway operations (register, get, list, set,
       transition, remove, query, apply).
     - ``_EpistemeClientResourceHelpers``: typed keyword-argument helpers for
-      all twelve entity types, delegating to the generic operations above.
+      every entity type, delegating to the generic operations above.
 
     Usage::
 
@@ -53,7 +53,7 @@ def connect(
     workspace: Path | str | None = None,
     agent_id: str | None = None,
     agent_rules: bool = False,
-    raise_on_error: bool = False,
+    raise_on_error: bool = True,
 ) -> EpistemeClient:
     """Build an ``EpistemeClient``, optionally backed by a repository.
 
@@ -79,9 +79,10 @@ def connect(
             of its own work on trust, such as rewording a prediction once it
             has evidence. A person gets a warning for the same thing. Always
             on over MCP. Needs an ``agent_id``.
-        raise_on_error: Raise ``EpistemeClientError`` when an operation
-            fails or is blocked, instead of returning a result to check. In
-            a ``with`` block, that also means nothing is saved.
+        raise_on_error: Whether to raise ``EpistemeClientError`` when an
+            operation fails or is blocked. In a ``with`` block, that also
+            means nothing is saved. With ``False``, every operation returns a
+            result, and its ``status`` has to be checked.
 
     Returns:
         EpistemeClient: A fully initialized client ready for use.

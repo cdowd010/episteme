@@ -158,6 +158,14 @@ _COLUMNS: dict[str, dict[str, Callable]] = {
         "Status": lambda d: _text(d.status),
         "What was tried": lambda d: _text(d.description),
     },
+    "acceptances": {
+        "ID": lambda a: _text(a.id),
+        "Where": lambda a: _text(a.source),
+        "Finding": lambda a: _text(a.finding),
+        "Why it is accepted": lambda a: _text(a.reason),
+        "By": lambda a: _text(a.accepted_by),
+        "Date": lambda a: _text(a.created),
+    },
 }
 
 
@@ -279,6 +287,7 @@ class MarkdownRenderer:
         """
         yield _page("summary.md", "Summary", {
             "": _summary(graph), "Open findings": self._findings(graph),
+            "Accepted findings": _collection_table(graph, "acceptances"),
         })
         yield _page("hypotheses.md", "Hypotheses", {
             _text(hid): _hypothesis(graph, h) for hid, h in sorted(graph.hypotheses.items())

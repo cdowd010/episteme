@@ -6,6 +6,7 @@ from datetime import date
 from typing import Protocol
 
 from .model import (
+    Acceptance,
     Analysis,
     Assumption,
     Experiment,
@@ -20,6 +21,7 @@ from .model import (
     Objective,
 )
 from .types import (
+    AcceptanceId,
     AnalysisId,
     AssumptionId,
     AssumptionStatus,
@@ -82,6 +84,10 @@ class EpistemicGraphPort(Protocol):
             ``ParameterId``.
         observations: Registry of all observations, keyed by
             ``ObservationId``.
+        experiments: Registry of all experiments, keyed by
+            ``ExperimentId``.
+        acceptances: Registry of findings accepted as they are, keyed by
+            ``AcceptanceId``.
     """
 
     version: int
@@ -98,6 +104,7 @@ class EpistemicGraphPort(Protocol):
     parameters: Mapping[ParameterId, Parameter]
     observations: Mapping[ObservationId, Observation]
     experiments: Mapping[ExperimentId, Experiment]
+    acceptances: Mapping[AcceptanceId, Acceptance]
 
     # ── Point lookups ─────────────────────────────────────────────
 
@@ -397,6 +404,30 @@ class EpistemicGraphPort(Protocol):
 
         Raises:
             DuplicateIdError: If ``parameter.id`` already exists.
+        """
+        ...
+
+    def register_acceptance(self, acceptance: Acceptance) -> EpistemicGraphPort:
+        """Record that a finding is accepted as it is. Returns a new graph instance.
+
+        Raises:
+            DuplicateIdError: If ``acceptance.id`` already exists.
+        """
+        ...
+
+    def update_acceptance(self, new_acceptance: Acceptance) -> EpistemicGraphPort:
+        """Replace an acceptance's fields. Returns a new graph instance.
+
+        Raises:
+            BrokenReferenceError: If the acceptance does not exist.
+        """
+        ...
+
+    def remove_acceptance(self, acid: AcceptanceId) -> EpistemicGraphPort:
+        """Remove an acceptance. Returns a new graph instance.
+
+        Raises:
+            BrokenReferenceError: If the acceptance does not exist.
         """
         ...
 

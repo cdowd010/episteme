@@ -31,12 +31,12 @@ These are execution constraints. Work that violates them should be rejected.
 
 ## Milestone 1: Epistemic Kernel -- COMPLETE
 
-> 12 entity types, 45 validators, 8 transition tables.
+> 13 entity types, 43 validators, 8 transition tables.
 
-- [x] `types.py` -- 12 typed IDs, 17 enums, 8 transition tables, Finding, 3 typed query dataclasses (RefutationImpact, AssumptionSupportStatus, ParameterImpact)
-- [x] `model.py` -- 12 entity dataclasses: Hypothesis, Assumption, Prediction, Observation, Experiment, Analysis, Parameter, Objective, Discovery, DeadEnd, IndependenceGroup, PairwiseSeparation
+- [x] `types.py` -- 13 typed IDs, 17 enums, 8 transition tables, Finding, 3 typed query dataclasses (RefutationImpact, AssumptionSupportStatus, ParameterImpact)
+- [x] `model.py` -- 13 entity dataclasses: Hypothesis, Assumption, Prediction, Observation, Experiment, Analysis, Parameter, Objective, Discovery, DeadEnd, IndependenceGroup, PairwiseSeparation, Acceptance
 - [x] `graph.py` -- EpistemicGraph aggregate root, copy-on-write, all mutations, queries, transitions, bidirectional backlink maintenance
-- [x] `invariants.py`, `_invariants_adjudication.py` -- 45 pure validator functions + validate_all + validate_prediction_transition
+- [x] `invariants.py`, `_invariants_adjudication.py` -- 43 pure validator functions + validate_all + validate_prediction_transition
 - [x] `errors.py` -- EpistemicError, DuplicateIdError, BrokenReferenceError, CycleError, InvariantViolation, VersionConflictError
 - [x] `codec.py` -- introspection-based serialization, strict about unknown fields and wrong values
 - [x] `evidence.py` -- content hashes of cited evidence, parameter values a result was computed with
@@ -133,7 +133,7 @@ These are execution constraints. Work that violates them should be rejected.
 - [x] `record_analysis_result()`, `record_run()`
 - [x] `validate(*, extra_validators)` -> `list[Finding]` -- includes the integrity of the transaction log
 - [x] `connect(*, repo, graph, workspace, agent_id, raise_on_error)` -- build gateway from graph, repo, or workspace config; return `EpistemeClient`
-- [x] `_hypothesis.py`, `_structure.py`, `_registry.py` -- typed register/get/list/set/remove, and transition where there is a lifecycle, for all 12 entity types and every writable field
+- [x] `_hypothesis.py`, `_structure.py`, `_registry.py` -- typed register/get/list/set/remove, and transition where there is a lifecycle, for all 13 entity types and every writable field
 
 ### Tests (Milestone 6)
 
@@ -251,7 +251,7 @@ kernel and architecture already support this; these are additive extensions.
 
 ---
 
-## Milestone 11: A Record That Adds Up -- IN PROGRESS
+## Milestone 11: A Record That Adds Up -- COMPLETE
 
 > requires: everything above. From a review of what the record can be relied on for.
 
@@ -277,6 +277,17 @@ kernel and architecture already support this; these are additive extensions.
 - [x] Results and decisions stay tied to the parameter values and evidence they were based on when sessions are combined
 - [x] Tests: `tests/epistemic/test_history.py`, `tests/controlplane/test_merge.py`, `tests/client/test_workspace.py`
 
+### Daily Use
+
+- [x] `Workspace.create()`, CLI `init` -- settings, folders, and what git needs to know
+- [x] `controlplane/naming.py` -- the next free ID for an entity registered without one
+- [x] `controlplane/search.py`, `client.search()`, CLI `search`, MCP `search`
+- [x] CLI `list` and `show`
+- [x] `Acceptance`, `client.accept()`, CLI `accept` and `reopen` -- a finding that is all right as it is, with a reason. Not for CRITICAL findings, and not by agents
+- [x] One finding per untested assumption, instead of up to three
+- [x] MCP replies leave out what is empty, and long lists come in parts
+- [x] Tests: `tests/controlplane/test_naming.py`, `test_search.py`, `test_acceptance.py`, and additions for the client and interfaces
+
 ---
 
 ## Possible Future Work: Dataset Entity
@@ -298,8 +309,8 @@ kernel and architecture already support this; these are additive extensions.
 Every item below is true and covered by automated tests.
 
 - [x] `client = episteme.connect()` works from a Python script in a real workspace directory
-- [x] All 12 entity types can be registered through typed keyword-argument helpers
-- [x] All 12 entity types can be updated through typed `set_*` helpers
+- [x] All 13 entity types can be registered through typed keyword-argument helpers
+- [x] All 13 entity types can be updated through typed `set_*` helpers
 - [x] All status-bearing entities can be transitioned through typed helpers
 - [x] Analysis results can be recorded programmatically via `record_analysis_result`
 - [x] All named queries return structured `ClientResult` objects suitable for notebooks
@@ -328,6 +339,13 @@ Made in the December 2026 review, and since carried over to the architecture boo
 - **Unknown fields are errors**, not silently dropped.
 - **The transaction log is written on save**, so it holds no changes that were
   abandoned.
+- **Failed calls raise by default.** A script that ignored the result used to go on as
+  if nothing had happened. `connect(raise_on_error=False)` returns the result instead.
+- **What a prediction claimed stays as it was once its evidence is in.** An agent that
+  tries to change it is refused, and has to register a replacement. For a person it
+  goes through, with a WARNING that shows the old and the new wording.
+- **Everything that changes is in the log with its old and new value**, so the graph
+  can be compared with its own history. Text that was removed can still be read there.
 - `Prediction.adjudication_rationale` is an `AdjudicationRationale`. A plain string is
   still accepted, and files that hold one still load.
 

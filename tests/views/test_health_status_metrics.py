@@ -351,16 +351,18 @@ def test_findings_from_any_source_can_be_summarized_and_serialized():
         Finding(Severity.INFO, "a", "i"),
         Finding(Severity.CRITICAL, "log:1", "c"),
         Finding(Severity.WARNING, "b", "w"),
+        Finding(Severity.WARNING, "b", "known", accepted="because"),
     ])
     assert format_health_dict(report) == {
         "overall": "CRITICAL",
         "critical": 1,
         "warning": 1,
         "info": 1,
+        "accepted": 1,
         "findings": [
-            {"severity": "CRITICAL", "source": "log:1", "message": "c"},
-            {"severity": "WARNING", "source": "b", "message": "w"},
-            {"severity": "INFO", "source": "a", "message": "i"},
+            {"code": "4f1f2869", "severity": "CRITICAL", "source": "log:1", "message": "c"},
+            {"code": "c0cb9165", "severity": "WARNING", "source": "b", "message": "w"},
+            {"code": "9a522269", "severity": "INFO", "source": "a", "message": "i"},
         ],
     }
 

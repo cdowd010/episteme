@@ -9,11 +9,12 @@ deployment, not to this generic control-plane module.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 
 from .check import check_refs
 from ..epistemic.invariants import validate_all
 from ..epistemic.ports import EpistemicGraphPort, GraphValidator
-from ..epistemic.types import Finding
+from ..epistemic.types import Finding, Severity
 
 
 class DomainValidator:
@@ -79,12 +80,33 @@ def validate_project(
             the default ones.
 
     Returns:
-        list[Finding]: Combined findings from all validators.
+        list[Finding]: Combined findings from all validators. Those that
+            someone has accepted have the reason in ``accepted``.
     """
     findings = check_refs(graph) + DomainValidator().validate(graph)
     for validator in extra_validators:
         findings.extend(validator.validate(graph))
-    return findings
+    return mark_accepted(graph, findings)
 
 
-__all__ = ["DomainValidator", "ProjectValidator", "validate_project"]
+def mark_accepted(graph: EpistemicGraphPort, findings: Iterable[Finding]) -> list[Finding]:
+    """Note on each finding why it was accepted, if it was.
+
+    A CRITICAL finding is never marked: it has to be resolved.
+
+    Args:
+        graph: The graph that holds the acceptances.
+        findings: The findings.
+
+    Returns:
+        list[Finding]: All of the findings, in the same order.
+    """
+    reasons = {(a.source, a.finding): a.reason for a in graph.acceptances.values()}
+    return [
+        replace(f, accepted=reasons.get((f.source, f.message)))
+        if f.severity != Severity.CRITICAL else f
+        for f in findings
+    ]
+
+
+__all__ = ["DomainValidator", "ProjectValidator", "mark_accepted", "validate_project"]

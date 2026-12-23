@@ -22,7 +22,13 @@ from dataclasses import dataclass, field, replace
 from typing import Literal, get_origin, get_type_hints
 
 from .check import BACKLINKS
-from ..epistemic.codec import build_entity, get_entity_class, managed_fields, reference_fields
+from ..epistemic.codec import (
+    COLLECTIONS,
+    build_entity,
+    get_entity_class,
+    managed_fields,
+    reference_fields,
+)
 from ..epistemic.evidence import changed_terms, evidence_ref
 from ..epistemic.history import Fields, State, build_graph, graph_state, same
 
@@ -225,12 +231,23 @@ def _rename(state: State, names: dict[str, str]) -> State:
                 fields = {**fields, **updated}
             else:
                 fields["terms_at_evidence"] = {**holder, **updated}
+        if resource == "acceptance":
+            fields["source"] = _rename_source(fields["source"], names)
         rationale = fields.get("adjudication_rationale")
         if rationale:
             refs = [_rename_evidence(ref, state, names) for ref in rationale["evidence_refs"]]
             fields["adjudication_rationale"] = {**rationale, "evidence_refs": refs}
         result[f"{resource}/{fields['id']}"] = fields
     return result
+
+
+def _rename_source(source: str, names: dict[str, str]) -> str:
+    """Keep an acceptance from applying to another entity of the same ID."""
+    collection, separator, identifier = source.partition("/")
+    for resource, name in COLLECTIONS.items():
+        if name == collection:
+            identifier = names.get(f"{resource}/{identifier}", identifier)
+    return f"{collection}{separator}{identifier}"
 
 
 def _rename_evidence(ref: str, state: State, names: dict[str, str]) -> str:

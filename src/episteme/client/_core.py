@@ -15,7 +15,7 @@ from ..controlplane.gateway import Gateway, GatewayResult, Mutation
 from ..controlplane.validate import validate_project
 from ..epistemic.codec import deserialize_entity
 from ..epistemic.errors import EpistemicError, VersionConflictError
-from ..epistemic.model import Analysis
+from ..epistemic.model import Acceptance, Analysis
 from ..epistemic.ports import (
     EpistemicGraphPort,
     GraphRepository,
@@ -37,9 +37,9 @@ class _EpistemeClientCore:
     ``list``, ``set``, ``transition``, ``remove``, ``query``) that typed
     helper methods delegate to.
 
-    These return a ``ClientResult`` whatever the outcome, unless the client
-    was built with ``raise_on_error=True``. Then a non-success status raises
-    ``EpistemeClientError``.
+    These return a ``ClientResult``, and raise ``EpistemeClientError`` if the
+    operation fails or is blocked. With ``raise_on_error=False`` they return a
+    result whatever the outcome.
 
     Args:
         gateway: The gateway holding the graph.
@@ -62,7 +62,7 @@ class _EpistemeClientCore:
         snapshots: SnapshotStore | None = None,
         storage_checks: Iterable[Callable[[], list[Finding]]] = (),
         exclusive: Callable[[], AbstractContextManager[object]] = nullcontext,
-        raise_on_error: bool = False,
+        raise_on_error: bool = True,
     ) -> None:
         self._gateway = gateway
         self._repo = repo
@@ -203,7 +203,9 @@ class _EpistemeClientCore:
     ) -> ClientResult[Any]:
         """Register a new resource entity using keyword arguments.
 
-        Fields given as ``None`` are treated as not given.
+        Fields given as ``None`` are treated as not given. Without an ``id``,
+        the next free one is assigned: read it from ``data.id``. A script that
+        runs more than once should name its entities, or each run adds more.
         """
         clean = {k: v for k, v in payload.items() if v is not None}
         result = self._invoke_gateway(self._gateway.register, resource, clean, dry_run=dry_run)
@@ -265,6 +267,17 @@ class _EpistemeClientCore:
         """
         result = self._invoke_gateway(self._gateway.remove, resource, identifier, dry_run=dry_run)
         return self._handle_resource_result(resource, result)
+
+    def search(
+        self, text: str, *, resource: str | None = None
+    ) -> ClientResult[list[dict[str, Any]]]:
+        """Find entities that contain every word of a text.
+
+        ``data`` has an item per match, with its ``resource``, ``id`` and
+        ``status``, and the ``field`` and ``text`` where it was found.
+        """
+        result = self._invoke_gateway(self._gateway.search, text, resource)
+        return self._client_result(result, result.data and result.data["items"])
 
     def query(self, query_type: str, **params: object) -> ClientResult[Any]:
         """Run a named read-only gateway query."""
@@ -331,7 +344,7 @@ class _EpistemeClientCore:
         analysis_id: str,
         result: object,
         *,
-        observation_id: str,
+        observation_id: str | None = None,
         description: str,
         git_sha: str | None = None,
         result_date: date | str | None = None,
@@ -352,7 +365,9 @@ class _EpistemeClientCore:
         )
         return self._handle_batch_result(outcome)
 
-    def validate(self, *, extra_validators: Iterable[GraphValidator] = ()) -> list[Finding]:
+    def validate(
+        self, *, extra_validators: Iterable[GraphValidator] = (), include_accepted: bool = False
+    ) -> list[Finding]:
         """Run full validation against the current graph.
 
         In a workspace, also checks that the transaction log has not been
@@ -361,6 +376,8 @@ class _EpistemeClientCore:
         Args:
             extra_validators: Additional ``GraphValidator`` instances to run
                 alongside the built-in ones.
+            include_accepted: Whether to return findings that were accepted
+                with ``accept`` as well. Their ``accepted`` says why.
 
         Returns:
             list[Finding]: Broken links, domain findings, storage problems,
@@ -369,7 +386,20 @@ class _EpistemeClientCore:
         findings = validate_project(self._gateway.graph, extra_validators)
         for check in self._storage_checks:
             findings.extend(check())
-        return findings
+        return findings if include_accepted else [f for f in findings if f.accepted is None]
+
+    def accept(
+        self, finding: Finding | str, reason: str, *, dry_run: bool = False
+    ) -> ClientResult[Acceptance]:
+        """Accept a finding as it is, so that ``validate`` no longer returns it.
+
+        Takes a finding from ``validate()``, or its ``code``. It is open again
+        once the check says something else, such as another number, or after
+        ``remove_acceptance``. A CRITICAL finding has to be resolved.
+        """
+        code = finding if isinstance(finding, str) else finding.code
+        result = self._invoke_gateway(self._gateway.accept, code, reason, dry_run=dry_run)
+        return self._handle_resource_result("acceptance", result)
 
     # ── Private helpers ───────────────────────────────────────────
 

@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from datetime import date
 
 from ._types import ClientResult, listed
-from ..epistemic.model import DeadEnd, Discovery, Objective
+from ..epistemic.model import Acceptance, DeadEnd, Discovery, Objective
 from ..epistemic.types import (
     DeadEndStatus,
     DiscoveryStatus,
@@ -15,13 +15,13 @@ from ..epistemic.types import (
 
 
 class _EpistemeClientRegistryHelpers:
-    """Typed helpers for objectives, discoveries, and dead ends."""
+    """Typed helpers for objectives, discoveries, dead ends, and acceptances."""
 
     # ── Objective ────────────────────────────────────────────────────
 
     def register_objective(
         self,
-        id: str,
+        id: str | None,
         title: str,
         kind: ObjectiveKind | str,
         status: ObjectiveStatus | str = ObjectiveStatus.ACTIVE,
@@ -87,7 +87,7 @@ class _EpistemeClientRegistryHelpers:
 
     def register_discovery(
         self,
-        id: str,
+        id: str | None,
         title: str,
         date: date | str,
         summary: str,
@@ -147,7 +147,7 @@ class _EpistemeClientRegistryHelpers:
 
     def register_dead_end(
         self,
-        id: str,
+        id: str | None,
         title: str,
         description: str,
         status: DeadEndStatus | str = DeadEndStatus.ACTIVE,
@@ -200,6 +200,46 @@ class _EpistemeClientRegistryHelpers:
 
     def remove_dead_end(self, identifier: str, *, dry_run: bool = False) -> ClientResult[DeadEnd]:
         return self.remove("dead_end", identifier, dry_run=dry_run)
+
+    # ── Acceptance ───────────────────────────────────────────────────
+
+    def register_acceptance(
+        self,
+        id: str | None,
+        source: str,
+        finding: str,
+        reason: str,
+        *,
+        accepted_by: str | None = None,
+        created: date | str | None = None,
+        dry_run: bool = False,
+    ) -> ClientResult[Acceptance]:
+        """Accept a finding by its source and wording. ``accept`` does this for you."""
+        return self.register(
+            "acceptance",
+            dry_run=dry_run,
+            id=id,
+            source=source,
+            finding=finding,
+            reason=reason,
+            accepted_by=accepted_by,
+            created=created,
+        )
+
+    def get_acceptance(self, identifier: str) -> ClientResult[Acceptance]:
+        return self.get("acceptance", identifier)
+
+    def list_acceptances(self, **filters: object) -> ClientResult[list[Acceptance]]:
+        return self.list("acceptance", **filters)
+
+    def set_acceptance(
+        self, identifier: str, *, dry_run: bool = False, **payload: object
+    ) -> ClientResult[Acceptance]:
+        return self.set("acceptance", identifier, dry_run=dry_run, **payload)
+
+    def remove_acceptance(self, identifier: str, *, dry_run: bool = False) -> ClientResult[Acceptance]:
+        """Withdraw an acceptance, so that the finding is open again."""
+        return self.remove("acceptance", identifier, dry_run=dry_run)
 
 
 __all__ = ["_EpistemeClientRegistryHelpers"]

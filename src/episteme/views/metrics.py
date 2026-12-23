@@ -65,6 +65,7 @@ class GraphMetrics:
         pairwise_separation_count: Number of pairwise separations.
         observation_count: Number of observations.
         experiment_count: Number of experiments.
+        acceptance_count: Number of findings accepted as they are.
         prediction_metrics: Detailed prediction aggregate stats.
         uncovered_quantitative_hypotheses: IDs of quantitative hypotheses that
             lack a covering prediction.
@@ -83,6 +84,7 @@ class GraphMetrics:
     pairwise_separation_count: int = 0
     observation_count: int = 0
     experiment_count: int = 0
+    acceptance_count: int = 0
     prediction_metrics: PredictionMetrics = field(default_factory=PredictionMetrics)
     uncovered_quantitative_hypotheses: list[str] = field(default_factory=list)
     empirical_assumptions_without_consequence: list[str] = field(default_factory=list)
@@ -191,6 +193,7 @@ def compute_metrics(graph: EpistemicGraphPort) -> GraphMetrics:
         pairwise_separation_count=pairwise_separation_count,
         observation_count=len(graph.observations),
         experiment_count=len(graph.experiments),
+        acceptance_count=len(graph.acceptances),
         prediction_metrics=pred_metrics,
         uncovered_quantitative_hypotheses=uncovered_quantitative,
         empirical_assumptions_without_consequence=empirical_without_consequence,

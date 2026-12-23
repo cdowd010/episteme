@@ -49,6 +49,7 @@ jobs:
         run: |
           pip install "$(ls dist/*.whl)[cli,mcp]"
           cd "$(mktemp -d)"
+          episteme init
           python -c "import episteme; c = episteme.connect(); c.register_hypothesis('H-1', 'It works'); c.save()"
           episteme validate
           episteme-mcp --help

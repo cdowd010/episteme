@@ -16,6 +16,7 @@ Public surface:
 """
 
 from .model import (
+    Acceptance,
     AdjudicationRationale,
     Analysis,
     Assumption,
@@ -31,6 +32,7 @@ from .model import (
     Objective,
 )
 from .types import (
+    AcceptanceId,
     AnalysisId,
     AssumptionId,
     AssumptionStatus,
@@ -79,7 +81,7 @@ __all__ = [
     # types
     "HypothesisId", "AssumptionId", "PredictionId", "ObjectiveId", "DiscoveryId",
     "AnalysisId", "IndependenceGroupId", "ParameterId", "DeadEndId",
-    "PairwiseSeparationId", "ObservationId", "ExperimentId",
+    "PairwiseSeparationId", "ObservationId", "ExperimentId", "AcceptanceId",
     "Severity", "Finding", "ConfidenceTier", "EvidenceKind", "MeasurementRegime",
     "PredictionStatus", "DeadEndStatus", "HypothesisStatus", "ObjectiveStatus", "ObjectiveKind", "DiscoveryStatus",
     "ObservationStatus", "ExperimentStatus", "Criticality", "AssumptionStatus",
@@ -88,7 +90,7 @@ __all__ = [
     # model
     "Hypothesis", "Assumption", "Prediction", "Objective", "IndependenceGroup",
     "PairwiseSeparation", "Analysis", "Discovery", "DeadEnd", "Parameter",
-    "Observation", "Experiment", "AdjudicationRationale",
+    "Observation", "Experiment", "Acceptance", "AdjudicationRationale",
     # graph
     "EpistemicGraph", "EpistemicError", "DuplicateIdError", "BrokenReferenceError",
     "CycleError", "InvariantViolation", "VersionConflictError",

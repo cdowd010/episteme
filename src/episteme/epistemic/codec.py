@@ -22,6 +22,7 @@ import types
 from typing import Any, Mapping, Union, get_args, get_origin, get_type_hints
 
 from .model import (
+    Acceptance,
     Analysis,
     Assumption,
     Experiment,
@@ -50,6 +51,7 @@ ENTITY_TYPES: dict[str, type[object]] = {
     "pairwise_separation": PairwiseSeparation,
     "observation": Observation,
     "experiment": Experiment,
+    "acceptance": Acceptance,
 }
 """Mapping of canonical resource keys to their dataclass types.
 
@@ -71,6 +73,7 @@ COLLECTIONS: dict[str, str] = {
     "discovery": "discoveries",
     "experiment": "experiments",
     "observation": "observations",
+    "acceptance": "acceptances",
 }
 """Mapping of canonical resource keys to the graph attribute that holds them.
 

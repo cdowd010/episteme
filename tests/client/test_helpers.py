@@ -55,7 +55,7 @@ def test_fields_reach_the_entity(client):
 
 
 def test_a_lone_string_is_not_split_into_characters():
-    client = ep.connect(graph=EpistemicGraph())
+    client = ep.connect(graph=EpistemicGraph(), raise_on_error=False)
     result = client.register_hypothesis("H-1", "x", assumptions="A-1")
     assert result.message == "Invalid payload: assumptions: expected a list, got 'A-1'"
 
@@ -99,8 +99,20 @@ def test_assumption_lifecycle(client):
     assert client.transition_assumption("A-1", "questioned").data.status.value == "questioned"
 
 
-def test_failed_operation_raises_only_when_asked(client):
+def test_a_failed_operation_raises_unless_asked_not_to():
     with pytest.raises(ep.EpistemeClientError) as caught:
-        client.get_hypothesis("H-9")
+        ep.connect(graph=EpistemicGraph()).get_hypothesis("H-9")
     assert caught.value.status == "error"
-    assert ep.connect(graph=EpistemicGraph()).get_hypothesis("H-9").status == "error"
+    lenient = ep.connect(graph=EpistemicGraph(), raise_on_error=False)
+    assert lenient.get_hypothesis("H-9").status == "error"
+    with pytest.raises(ep.EpistemeClientError):
+        ep.EpistemeClient(lenient.gateway).get_hypothesis("H-9")
+
+
+def test_an_id_is_assigned_if_none_is_given(client):
+    client.register_hypothesis("H-041", "x")
+    assert client.register_hypothesis(None, "y").data.id == "H-042"
+    assert client.register("hypothesis", statement="z").data.id == "H-043"
+    client.register_analysis("AN-1")
+    _, observation = client.record_run("AN-1", 1, description="d").data
+    assert observation.id == "OBS-001"

@@ -113,6 +113,7 @@ def format_status_dict(status: ProjectStatus) -> dict:
             "pairwise_separation_count": m.pairwise_separation_count,
             "observation_count": m.observation_count,
             "experiment_count": m.experiment_count,
+            "acceptance_count": m.acceptance_count,
             "predictions": {
                 "total": pm.total,
                 "by_status": pm.by_status,

@@ -16,7 +16,7 @@ class _EpistemeClientStructureHelpers:
 
     def register_parameter(
         self,
-        id: str,
+        id: str | None,
         name: str,
         value: object,
         *,
@@ -59,7 +59,7 @@ class _EpistemeClientStructureHelpers:
 
     def register_independence_group(
         self,
-        id: str,
+        id: str | None,
         label: str,
         *,
         hypothesis_lineage: Iterable[str] | None = None,
@@ -98,7 +98,7 @@ class _EpistemeClientStructureHelpers:
 
     def register_pairwise_separation(
         self,
-        id: str,
+        id: str | None,
         group_a: str,
         group_b: str,
         basis: str,

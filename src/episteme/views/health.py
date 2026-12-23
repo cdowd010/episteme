@@ -18,10 +18,12 @@ class HealthReport:
 
     Attributes:
         overall:  ``"HEALTHY"``, ``"WARNINGS"``, or ``"CRITICAL"``.
-        findings: All findings, sorted CRITICAL first.
+        findings: The open findings, sorted CRITICAL first.
+        accepted_count: How many more have been accepted as they are.
     """
     overall: str
     findings: list[Finding] = field(default_factory=list)
+    accepted_count: int = 0
 
     @property
     def critical_count(self) -> int:
@@ -62,17 +64,21 @@ def summarize_findings(findings: Iterable[Finding]) -> HealthReport:
         findings: The findings, for example from ``client.validate()``.
 
     Returns:
-        HealthReport: The overall status, and the findings sorted CRITICAL
-            first, then WARNING, then INFO.
+        HealthReport: The overall status, and the open findings sorted
+            CRITICAL first, then WARNING, then INFO.
     """
-    ordered = sorted(findings, key=lambda f: _SEVERITY_ORDER.index(f.severity))
+    findings = list(findings)
+    ordered = sorted(
+        (f for f in findings if f.accepted is None),
+        key=lambda f: _SEVERITY_ORDER.index(f.severity),
+    )
     if any(f.severity == Severity.CRITICAL for f in ordered):
         overall = "CRITICAL"
     elif any(f.severity == Severity.WARNING for f in ordered):
         overall = "WARNINGS"
     else:
         overall = "HEALTHY"
-    return HealthReport(overall=overall, findings=ordered)
+    return HealthReport(overall, ordered, len(findings) - len(ordered))
 
 
 def format_health_dict(report: HealthReport) -> dict[str, object]:
@@ -82,14 +88,15 @@ def format_health_dict(report: HealthReport) -> dict[str, object]:
         report: The report to serialize.
 
     Returns:
-        dict[str, object]: ``overall``, the ``critical``, ``warning`` and
-            ``info`` counts, and the ``findings``.
+        dict[str, object]: ``overall``, the ``critical``, ``warning``,
+            ``info`` and ``accepted`` counts, and the open ``findings``.
     """
     return {
         "overall": report.overall,
         "critical": report.critical_count,
         "warning": report.warning_count,
         "info": report.info_count,
+        "accepted": report.accepted_count,
         "findings": format_findings(report.findings),
     }
 
@@ -101,10 +108,14 @@ def format_findings(findings: Iterable[Finding]) -> list[dict[str, str]]:
         findings: The findings to serialize.
 
     Returns:
-        list[dict[str, str]]: ``severity``, ``source`` and ``message`` each.
+        list[dict[str, str]]: ``code``, ``severity``, ``source`` and
+            ``message`` each.
     """
     return [
-        {"severity": f.severity.name, "source": f.source, "message": f.message}
+        {
+            "code": f.code, "severity": f.severity.name,
+            "source": f.source, "message": f.message,
+        }
         for f in findings
     ]
 

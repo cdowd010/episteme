@@ -15,6 +15,7 @@ from datetime import date
 from enum import Enum
 
 from .model import (
+    Acceptance,
     Analysis,
     Assumption,
     Experiment,
@@ -37,6 +38,7 @@ from .errors import (
     InvariantViolation,
 )
 from .types import (
+    AcceptanceId,
     AnalysisId,
     AssumptionId,
     AssumptionSupportStatus,
@@ -107,6 +109,8 @@ class EpistemicGraph:
         parameters: Registry of all parameters, keyed by ``ParameterId``.
         observations: Registry of all observations, keyed by ``ObservationId``.
         experiments: Registry of all experiments, keyed by ``ExperimentId``.
+        acceptances: Registry of findings accepted as they are, keyed by
+            ``AcceptanceId``.
         version: Monotonically increasing integer, incremented by the
             repository on each successful save. Zero for in-memory webs.
             Used for optimistic concurrency control when multiple sessions
@@ -127,6 +131,7 @@ class EpistemicGraph:
     parameters: dict[ParameterId, Parameter] = field(default_factory=dict)
     observations: dict[ObservationId, Observation] = field(default_factory=dict)
     experiments: dict[ExperimentId, Experiment] = field(default_factory=dict)
+    acceptances: dict[AcceptanceId, Acceptance] = field(default_factory=dict)
 
     # ── Queries ───────────────────────────────────────────────────
 
@@ -799,6 +804,61 @@ class EpistemicGraph:
             raise BrokenReferenceError(f"Group {sep.group_b} does not exist")
         new = self._copy()
         new.pairwise_separations[sep.id] = copy.deepcopy(sep)
+        return new
+
+    def register_acceptance(self, acceptance: Acceptance) -> EpistemicGraph:
+        """Record that a finding is accepted as it is.
+
+        Args:
+            acceptance: The record. Must have a unique ``id``.
+
+        Returns:
+            EpistemicGraph: A new graph instance containing the acceptance.
+
+        Raises:
+            DuplicateIdError: If ``acceptance.id`` already exists.
+        """
+        if acceptance.id in self.acceptances:
+            raise DuplicateIdError(f"Acceptance {acceptance.id} already exists")
+        new = self._copy()
+        new.acceptances[acceptance.id] = copy.deepcopy(acceptance)
+        return new
+
+    def update_acceptance(self, new_acceptance: Acceptance) -> EpistemicGraph:
+        """Replace an acceptance's fields.
+
+        Args:
+            new_acceptance: The updated record. Must have the same ``id`` as
+                an existing one.
+
+        Returns:
+            EpistemicGraph: A new graph instance with the updated acceptance.
+
+        Raises:
+            BrokenReferenceError: If the acceptance does not exist.
+        """
+        if new_acceptance.id not in self.acceptances:
+            raise BrokenReferenceError(f"Acceptance {new_acceptance.id} does not exist")
+        new = self._copy()
+        new.acceptances[new_acceptance.id] = copy.deepcopy(new_acceptance)
+        return new
+
+    def remove_acceptance(self, acid: AcceptanceId) -> EpistemicGraph:
+        """Remove an acceptance, so that the finding is open again.
+
+        Args:
+            acid: The acceptance ID to remove.
+
+        Returns:
+            EpistemicGraph: A new graph instance without the acceptance.
+
+        Raises:
+            BrokenReferenceError: If the acceptance does not exist.
+        """
+        if acid not in self.acceptances:
+            raise BrokenReferenceError(f"Acceptance {acid} does not exist")
+        new = self._copy()
+        del new.acceptances[acid]
         return new
 
     def transition_prediction(
@@ -2339,6 +2399,7 @@ class EpistemicGraph:
             parameters=dict(self.parameters),
             observations=dict(self.observations),
             experiments=dict(self.experiments),
+            acceptances=dict(self.acceptances),
         )
 
 

@@ -83,10 +83,11 @@ def test_history_includes_what_a_change_elsewhere_did_to_an_entity(folder):
 
 
 def test_history_of_something_unknown_and_without_a_workspace(folder):
-    client = ep.connect(workspace=folder)
+    client = ep.connect(workspace=folder, raise_on_error=False)
     assert client.history("H-404").status == "error"
     assert client.history(resource="nope").status == "error"
-    assert ep.connect(repo=JsonRepository(folder / "x.json")).history().status == "error"
+    without = ep.connect(repo=JsonRepository(folder / "x.json"), raise_on_error=False)
+    assert without.history().status == "error"
 
 
 def test_removed_text_can_still_be_read(folder):
@@ -381,6 +382,21 @@ def test_a_merge_that_git_completed_by_itself_is_noticed(folder, git):
     assert Workspace(folder).merge().merged
     assert problems(folder) == []
     assert {h.id for h in work(folder).list_hypotheses().data} == {"H-1", "H-2", "H-3", "H-4"}
+
+
+def test_a_new_project_is_ready_for_git(folder, git):
+    Workspace(folder).create()
+    kept_out = ("project/.cache/x", "project/data/.lock", "project/data/graph.json.1.tmp")
+    git(lambda c: c.register_hypothesis("H-2", "ours"),
+        lambda c: c.register_hypothesis("H-3", "theirs"))
+    (folder / ".gitignore").unlink()    # what the other tests here rely on
+    ignored = subprocess.run(["git", "check-ignore", *kept_out, "project/data/graph.json"],
+                             cwd=folder, capture_output=True, text=True).stdout.split()
+    assert tuple(ignored) == kept_out
+    for name in ("transactions.jsonl", "graph.json"):
+        assert "<<<<<<<" not in data(folder, name).read_text()
+    assert Workspace(folder).merge().merged and problems(folder) == []
+    assert {h.id for h in work(folder).list_hypotheses().data} == {"H-1", "H-2", "H-3"}
 
 
 def test_an_entry_on_both_sides_of_a_conflict_counts_once(folder):

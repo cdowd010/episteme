@@ -22,7 +22,7 @@ from ...client import EpistemeClient, SaveConflictError, connect
 from ...controlplane.gateway import QUERY_SPECS, RESOURCE_SPECS, Gateway, GatewayResult
 from ...epistemic.codec import get_entity_class, serialize_value
 from ...epistemic.types import HypothesisId, Severity
-from ...views.evidence import evidence_summary
+from ...views.evidence import describe_evidence, evidence_summary
 from ...views.health import format_findings, format_health_dict, summarize_findings
 from ...views.status import format_status_dict, get_status
 
@@ -32,8 +32,12 @@ assumptions, predictions follow from hypotheses, and observations bear on \
 predictions. It checks every change and says what is missing or inconsistent. \
 It does not run analyses.
 
-- Call `status` and `validate` to see where a project stands.
-- Call `describe` with a resource before writing one, to learn its fields.
+- Call `status` and `validate` to see where a project stands, and `search` to \
+find what is there already.
+- Call `describe` with a resource before writing one, to learn its fields. \
+Leave out `id` to have the next free one assigned.
+- Replies leave out what is empty: a field that is not there has no value, and \
+no `findings` means there are none.
 - Every write returns `findings`: what that change newly gave rise to. Treat a \
 WARNING as a question to settle, not as noise. `status` is "ok", "error" (bad \
 input), "BLOCKED" (it would break an invariant) or "conflict" (someone else \
@@ -49,6 +53,9 @@ value nor what the prediction claimed can be changed. Write down \
 """
 
 _WRITING_INSTRUCTIONS = """
+
+A WARNING that is all right as it is can be accepted, but only by a person. \
+Give them its `code` and your reason: `episteme accept CODE --reason "..."`.
 
 When you are stuck on a CRITICAL finding, choose one: retract the hypothesis, \
 register a dead_end saying what was tried and why it failed, register a \
@@ -75,7 +82,12 @@ Query = Annotated[
 Fields = Annotated[
     dict[str, Any], Field(description="Field values by name. `describe` lists the fields.")
 ]
+Limit = Annotated[int, Field(description="At most this many", ge=1)]
 DryRun = Annotated[bool, Field(description="Check the change and report, without making it")]
+
+
+_ATTEMPTS = 10
+"""How often to look for another free ID when agents register at the same time."""
 
 
 def build_server(
@@ -113,8 +125,8 @@ def build_server(
     offer(
         _READS,
         describe=tools.describe, get=tools.get, list=tools.list_entities, query=tools.query,
-        evidence=tools.evidence, status=tools.status, validate=tools.validate,
-        history=tools.history,
+        search=tools.search, evidence=tools.evidence, status=tools.status,
+        validate=tools.validate, history=tools.history,
     )
     if not read_only:
         offer(_ADDS, register=tools.register, record_run=tools.record_run)
@@ -143,8 +155,13 @@ class _Tools:
         return self._call(lambda gateway: gateway.describe(resource))
 
     def get(self, resource: Resource, id: str) -> dict[str, Any]:
-        """Get one entity by ID."""
-        return self._call(lambda gateway: gateway.get(resource, id))
+        """Get one entity by ID, with all of its fields."""
+        def found(gateway: Gateway) -> GatewayResult:
+            result = gateway.get(resource, id)
+            if result.status == "ok":
+                result.data = {"resource": _held(result.data["resource"])}
+            return result
+        return self._call(found)
 
     def list_entities(
         self,
@@ -154,21 +171,38 @@ class _Tools:
                         "For list fields: values it must contain."
         )] = {},  # noqa: B006 (never mutated)
         only: Annotated[list[str], Field(
-            description="Fields to return, e.g. [\"id\", \"statement\"]. All when empty."
+            description="Fields to return, e.g. [\"id\", \"depends_on\"]. "
+                        "When empty, those that say what it is about."
         )] = [],  # noqa: B006
+        limit: Limit = 50,
+        offset: Annotated[int, Field(description="How many to skip", ge=0)] = 0,
     ) -> dict[str, Any]:
-        """List entities of one kind. Name the fields you need in `only` to keep it short."""
+        """List entities of one kind, in short. `get` has all there is about one."""
         def listed(gateway: Gateway) -> GatewayResult:
             result = gateway.list(resource, **filters)
-            if result.status != "ok" or not only:
+            if result.status != "ok":
                 return result
-            unknown = sorted(set(only) - set(get_entity_class(resource).__dataclass_fields__))
+            names = only or ["id", *RESOURCE_SPECS[resource].brief]
+            unknown = sorted(set(names) - set(get_entity_class(resource).__dataclass_fields__))
             if unknown:
                 return _refused(f"{resource} has no field(s) {', '.join(unknown)}")
-            items = [{name: item[name] for name in only} for item in result.data["items"]]
-            result.data = {**result.data, "items": items}
-            return result
+            items = [
+                _held({name: item[name] for name in names}) for item in result.data["items"]
+            ]
+            return _part(result, items, limit, offset)
         return self._call(listed)
+
+    def search(
+        self,
+        text: Annotated[str, Field(description="Words that all have to occur, in any order")],
+        resource: Annotated[Resource | None, Field(description="Only this kind of entity")] = None,
+        limit: Limit = 20,
+    ) -> dict[str, Any]:
+        """Find entities by the words in them, e.g. before registering something similar."""
+        def searched(gateway: Gateway) -> GatewayResult:
+            result = gateway.search(text, resource)
+            return result if result.status != "ok" else _part(result, result.data["items"], limit)
+        return self._call(searched)
 
     def query(
         self,
@@ -193,10 +227,13 @@ class _Tools:
             if found.status != "ok":
                 return found
             summary = evidence_summary(gateway.graph, HypothesisId(hypothesis_id))
-            return GatewayResult(
-                "ok", False, f"Evidence for hypothesis {hypothesis_id!r}",
-                data=serialize_value(summary),
-            )
+            data = {
+                name: _held(part) if isinstance(part, dict)
+                else [_held(item) if isinstance(item, dict) else item for item in part]
+                if isinstance(part, list) else part
+                for name, part in serialize_value(summary).items()
+            }
+            return GatewayResult("ok", False, describe_evidence(summary), data=_held(data))
         return self._call(summarized)
 
     def status(self) -> dict[str, Any]:
@@ -215,16 +252,28 @@ class _Tools:
         return self._session(summarized)
 
     def validate(
-        self, min_severity: Literal["INFO", "WARNING", "CRITICAL"] = "INFO"
+        self,
+        min_severity: Literal["INFO", "WARNING", "CRITICAL"] = "INFO",
+        id: Annotated[str | None, Field(description="Only findings about this entity")] = None,
+        limit: Limit = 30,
     ) -> dict[str, Any]:
-        """Run every check on the graph. Reports all open findings, not only recent ones."""
+        """Run every check on the graph. Reports all open findings, the worst first.
+
+        The counts are of the whole project. `accepted` findings are not
+        listed: `list` the resource `acceptance` to see them and the reasons.
+        """
         def validated(client: EpistemeClient) -> GatewayResult:
-            report = summarize_findings(client.validate())
-            data = format_health_dict(report)
-            data["findings"] = format_findings(
-                f for f in report.findings if f.severity.value >= Severity[min_severity].value
-            )
-            return GatewayResult("ok", False, f"Project is {report.overall}", data=data)
+            report = summarize_findings(client.validate(include_accepted=True))
+            wanted = [
+                f for f in report.findings
+                if f.severity.value >= Severity[min_severity].value
+                and (id is None or id == f.source.partition("/")[2])
+            ]
+            data = {**format_health_dict(report), "findings": format_findings(wanted[:limit])}
+            message = f"Project is {report.overall}"
+            if len(wanted) > limit:
+                message += f". Showing {limit} of {len(wanted)} findings"
+            return GatewayResult("ok", False, message, data=data)
         return self._session(validated)
 
     def history(
@@ -232,7 +281,7 @@ class _Tools:
         id: Annotated[str | None, Field(description="Only what happened to this entity")] = None,
         agent_id: Annotated[str | None, Field(description="Only changes by this agent")] = None,
         since: Annotated[str | None, Field(description="Only from this date on (YYYY-MM-DD)")] = None,
-        limit: Annotated[int, Field(description="At most this many", ge=1)] = 20,
+        limit: Limit = 20,
     ) -> dict[str, Any]:
         """Show what was changed, when, and by whom, latest first, with old and new values."""
         return self._call(lambda gateway: gateway.history(
@@ -244,21 +293,31 @@ class _Tools:
     def register(
         self, resource: Resource, fields: Fields, dry_run: DryRun = False
     ) -> dict[str, Any]:
-        """Register a new entity. `fields` must include `id`.
+        """Register a new entity. Without an `id` in `fields`, the next free one is assigned.
 
         For what came out of an analysis you ran, use `record_run`.
         """
-        return self._call(lambda gateway: gateway.register(resource, fields, dry_run=dry_run))
+        def registered(gateway: Gateway) -> GatewayResult:
+            return gateway.register(resource, fields, dry_run=dry_run)
+
+        reply = self._write(registered)
+        for _ in range(_ATTEMPTS):
+            if reply["status"] != "conflict":
+                break    # otherwise someone else took the same number at the same time
+            reply = self._write(registered)
+        return reply
 
     def record_run(
         self,
         analysis_id: Annotated[str, Field(description="ID of the registered analysis you ran")],
         result: Annotated[Any, Field(description="What it returned, whether expected or not")],
-        observation_id: Annotated[str, Field(description="ID for the new observation")],
         description: Annotated[str, Field(description="What was observed, in words")],
         predictions: Annotated[list[str], Field(
             description="IDs of the predictions it bears on, for or against"
         )] = [],  # noqa: B006
+        observation_id: Annotated[str | None, Field(
+            description="ID for the new observation. Without one, the next free one is assigned."
+        )] = None,
         observation: Annotated[dict[str, Any], Field(
             description="Further observation fields, such as `uncertainty`, `methodology`, "
                         "`experiment`. `value` defaults to the result."
@@ -278,7 +337,7 @@ class _Tools:
             "id": observation_id, "description": description, "predictions": predictions,
             **observation,
         }
-        return self._call(
+        return self._write(
             lambda gateway: gateway.record_run(
                 analysis_id, result, fields,
                 git_sha=git_sha, result_date=result_date, dry_run=dry_run,
@@ -295,13 +354,13 @@ class _Tools:
         rationale is {"text": why, "evidence_refs": [observation IDs]}. Cite
         all of the evidence, including what speaks against your decision.
         """
-        return self._call(lambda gateway: gateway.set(resource, id, fields, dry_run=dry_run))
+        return self._write(lambda gateway: gateway.set(resource, id, fields, dry_run=dry_run))
 
     def transition(
         self, resource: Resource, id: str, status: str, dry_run: DryRun = False
     ) -> dict[str, Any]:
         """Move an entity to a new status. `describe` lists the transitions allowed."""
-        return self._call(
+        return self._write(
             lambda gateway: gateway.transition(resource, id, status, dry_run=dry_run)
         )
 
@@ -310,7 +369,7 @@ class _Tools:
 
         For something that turned out to be wrong, use `transition`.
         """
-        return self._call(lambda gateway: gateway.remove(resource, id, dry_run=dry_run))
+        return self._write(lambda gateway: gateway.remove(resource, id, dry_run=dry_run))
 
     def apply(
         self,
@@ -324,11 +383,23 @@ class _Tools:
         """Make several changes as one: all of them, or none.
 
         For entities that are only valid together, such as an independence
-        group and its pairwise separations.
+        group and its pairwise separations. Give an `id` to those that others
+        in the list refer to.
         """
-        return self._call(lambda gateway: gateway.apply(mutations, dry_run=dry_run))
+        return self._write(lambda gateway: gateway.apply(mutations, dry_run=dry_run))
 
     # ── Private helpers ───────────────────────────────────────────
+
+    def _write(self, operation: Callable[[Gateway], GatewayResult]) -> dict[str, Any]:
+        """Run one operation that changes something, and reply with the IDs concerned."""
+        def written(gateway: Gateway) -> GatewayResult:
+            result = operation(gateway)
+            if result.status == "ok" and "items" in result.data:
+                result.data = {"ids": [item["resource"]["id"] for item in result.data["items"]]}
+            elif result.status == "ok":
+                result.data = {"id": result.data["resource"]["id"]}
+            return result
+        return self._call(written)
 
     def _call(self, operation: Callable[[Gateway], GatewayResult]) -> dict[str, Any]:
         """Run one gateway operation."""
@@ -358,15 +429,29 @@ def _refused(message: str) -> GatewayResult:
     return GatewayResult("error", False, message)
 
 
+def _held(fields: dict[str, Any]) -> dict[str, Any]:
+    """Leave out the fields that hold nothing."""
+    return {name: value for name, value in fields.items() if value not in (None, [], {})}
+
+
+def _part(
+    result: GatewayResult, items: list[Any], limit: int, offset: int = 0
+) -> GatewayResult:
+    """Return a part of a long list, and say so."""
+    shown = items[offset:offset + limit]
+    message = result.message
+    if len(shown) < len(items):
+        message += f". Showing {len(shown)}"
+        if offset + limit < len(items):
+            message += f", the next one is number {offset + limit}"
+    return GatewayResult("ok", False, message, data={"count": len(items), "items": shown})
+
+
 def _envelope(result: GatewayResult) -> dict[str, Any]:
     """Turn a gateway result into what a tool returns."""
     return {
-        "status": result.status,
-        "changed": result.changed,
-        "message": result.message,
-        "findings": format_findings(result.findings),
-        "transaction_id": result.transaction_id,
-        "data": result.data,
+        "status": result.status, "changed": result.changed, "message": result.message,
+        **_held({"findings": format_findings(result.findings), "data": result.data}),
     }
 
 

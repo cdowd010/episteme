@@ -10,6 +10,7 @@ import pytest
 import episteme as ep
 from episteme.adapters import CsvExporter, DirectorySink, JsonExporter, JsonRepository
 from episteme.controlplane.export import export
+from episteme.epistemic.codec import ENTITY_TYPES
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.ports import Artifact
 
@@ -23,7 +24,7 @@ def tables(graph):
 
 def test_csv_has_a_row_for_every_entity(base_graph):
     exported = tables(base_graph)
-    assert len(exported) == 12
+    assert len(exported) == len(ENTITY_TYPES)
     for name, rows in exported.items():
         collection = getattr(base_graph, name.removesuffix(".csv"))
         assert [row["id"] for row in rows] == sorted(collection)

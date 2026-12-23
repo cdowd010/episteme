@@ -46,6 +46,8 @@ def objection(
     Returns:
         str | None: What is wrong, and what to do instead.
     """
+    if mutation.resource == "acceptance":
+        return "Whether a finding can stay as it is, is for a person to decide. Report it to one"
     forged = _claims_authorship(mutation)
     if forged:
         return forged
