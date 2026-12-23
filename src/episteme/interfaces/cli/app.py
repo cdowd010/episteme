@@ -496,6 +496,10 @@ def _print_status(console: Console, summary: dict) -> None:
         "Fully specified predictions confirmed: "
         f"{predictions['tier_a_confirmed']} of {predictions['tier_a_total']}"
     )
+    if predictions["confirmed_fits"]:
+        console.print(
+            f"Confirmed predictions that were fitted to their data: {predictions['confirmed_fits']}"
+        )
     for label, ids in (
         ("Stressed predictions", predictions["stressed"]),
         ("Quantitative hypotheses without a prediction",

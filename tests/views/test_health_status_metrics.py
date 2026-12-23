@@ -3,7 +3,6 @@
 Coverage:
   run_health_check  -- HEALTHY / WARNINGS / CRITICAL, sort order
   compute_metrics   -- entity counts, prediction stats, coverage gaps
-  tier_a_evidence_summary -- group bucketing, confirmed counts
   get_status        -- assembles ProjectStatus from graph + metadata
   format_status_dict -- serializes to primitive dict
 """
@@ -19,7 +18,6 @@ from episteme.epistemic.model import (
     Hypothesis,
     HypothesisId,
     HypothesisType,
-    IndependenceGroup,
     Prediction,
     PredictionId,
     PredictionStatus,
@@ -30,7 +28,6 @@ from episteme.epistemic.types import (
     EvidenceKind,
     Finding,
     HypothesisCategory,
-    IndependenceGroupId,
     MeasurementRegime,
     Severity,
 )
@@ -41,7 +38,7 @@ from episteme.views.health import (
     run_health_check,
     summarize_findings,
 )
-from episteme.views.metrics import GraphMetrics, compute_metrics, tier_a_evidence_summary
+from episteme.views.metrics import GraphMetrics, compute_metrics
 from episteme.views.status import ProjectStatus, format_status_dict, get_status
 
 
@@ -190,6 +187,18 @@ class TestComputeMetrics:
         m = compute_metrics(g)
         assert "P-S" in m.prediction_metrics.stressed
 
+    def test_confirmed_fits_are_counted_apart(self):
+        g = EpistemicGraph()
+        for number, (kind, status) in enumerate((
+            (EvidenceKind.FIT_CONSISTENCY, PredictionStatus.CONFIRMED),
+            (EvidenceKind.FIT_CONSISTENCY, PredictionStatus.PENDING),
+            (EvidenceKind.NOVEL_PREDICTION, PredictionStatus.CONFIRMED),
+        )):
+            g = g.register_prediction(Prediction(
+                f"P-{number}", "x", 1.0, evidence_kind=kind, status=status,
+            ))
+        assert compute_metrics(g).prediction_metrics.confirmed_fits == 1
+
     def test_uncovered_quantitative_hypothesis_flagged(self):
         g = EpistemicGraph()
         g = g.register_hypothesis(
@@ -266,75 +275,6 @@ class TestComputeMetrics:
 
     def test_returns_graph_metrics_type(self):
         assert isinstance(compute_metrics(EpistemicGraph()), GraphMetrics)
-
-
-# ── tier_a_evidence_summary ───────────────────────────────────────────────
-
-
-class TestTierAEvidenceSummary:
-    def test_empty_graph_returns_empty_dict(self):
-        result = tier_a_evidence_summary(EpistemicGraph())
-        assert result == {}
-
-    def test_ungrouped_prediction_keyed_ungrouped(self):
-        g = EpistemicGraph()
-        g = g.register_prediction(
-            Prediction(
-                id=PredictionId("P-1"),
-                observable="x",
-                predicted=1.0,
-                tier=ConfidenceTier.FULLY_SPECIFIED,
-            )
-        )
-        result = tier_a_evidence_summary(g)
-        assert "ungrouped" in result
-        assert "P-1" in result["ungrouped"]["predictions"]
-
-    def test_non_tier_a_prediction_excluded(self):
-        g = EpistemicGraph()
-        g = g.register_prediction(
-            Prediction(
-                id=PredictionId("P-FIT"),
-                observable="x",
-                predicted=1.0,
-                tier=ConfidenceTier.FIT_CHECK,
-                evidence_kind=EvidenceKind.FIT_CONSISTENCY,
-            )
-        )
-        result = tier_a_evidence_summary(g)
-        assert result == {}
-
-    def test_confirmed_count_correct(self):
-        g = EpistemicGraph()
-        g = g.register_prediction(
-            Prediction(
-                id=PredictionId("P-C"),
-                observable="x",
-                predicted=1.0,
-                tier=ConfidenceTier.FULLY_SPECIFIED,
-                status=PredictionStatus.CONFIRMED,
-            )
-        )
-        result = tier_a_evidence_summary(g)
-        assert result["ungrouped"]["confirmed"] == 1
-
-    def test_grouped_predictions_keyed_by_group(self):
-        g = EpistemicGraph()
-        g = g.register_independence_group(
-            IndependenceGroup(id=IndependenceGroupId("IG-1"), label="Group A")
-        )
-        g = g.register_prediction(
-            Prediction(
-                id=PredictionId("P-G"),
-                observable="x",
-                predicted=1.0,
-                tier=ConfidenceTier.FULLY_SPECIFIED,
-                independence_group=IndependenceGroupId("IG-1"),
-            )
-        )
-        result = tier_a_evidence_summary(g)
-        assert "IG-1" in result
-        assert "P-G" in result["IG-1"]["predictions"]
 
 
 # ── get_status ────────────────────────────────────────────────────────────

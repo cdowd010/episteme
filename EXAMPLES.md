@@ -989,13 +989,13 @@ gateway.register("prediction", {
 # → ok | both groups are active, and PS-001 says why they are independent
 ```
 
-The validator rule: *a PairwiseSeparation is required for every pair of independence groups where **both** have at least one member prediction. Empty groups are declarations of intent — no separation is required until predictions join them.*
+The validator rule: *a PairwiseSeparation is required for every pair of independence groups that both have predictions about the **same hypothesis**, because that is where they would be counted as separate evidence. Empty groups are declarations of intent, and groups about different hypotheses are never added up. Neither needs a separation.*
 
-**The consequence of skipping the separation:** with predictions in both groups, the separation can no longer be left out.
+**The consequence of skipping the separation:** with predictions about H-001 in both groups, the separation can no longer be left out.
 
 ```python
 gateway.remove("pairwise_separation", "PS-001")
-# → BLOCKED | IG-001 and IG-002 both have predictions, and nothing says they are independent
+# → BLOCKED | IG-001 and IG-002 both bear on H-001, and nothing says they are independent
 ```
 
 If you do have the predictions first, register the last one and the separation together:
@@ -2215,7 +2215,7 @@ These are not bugs introduced by the examples. They are real design gaps that th
 | Same assumption in both `tests_assumptions` and `conditional_on` | `status="error"` |
 | Writing a field that the graph maintains, such as `tested_by` | `status="error"` |
 | New prediction that cites a retracted hypothesis | `status="BLOCKED"` |
-| Two independence groups with predictions, and no pairwise separation | `status="BLOCKED"` |
+| Two independence groups with predictions about the same hypothesis, and no pairwise separation | `status="BLOCKED"` |
 
 ### Things the gateway records without objection, and then keeps reporting
 
@@ -2226,6 +2226,7 @@ These are not bugs introduced by the examples. They are real design gaps that th
 | Parameter changed after a result was recorded with it | WARNING: the result is stale |
 | Evidence edited after a prediction was adjudicated on it | WARNING: the decision rested on something else |
 | Prediction adjudicated by whoever recorded the evidence | WARNING: someone independent should look |
+| Groups recorded as independent that rest on the same observation | WARNING for the separation |
 
 ### Things the gateway does NOT do automatically
 

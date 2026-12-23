@@ -350,7 +350,7 @@ class IndependenceGroup:
     predictions are genuinely independent pieces of evidence versus
     which share common logical roots. Two groups must be documented
     as separate via a ``PairwiseSeparation`` record once both contain
-    member predictions.
+    predictions about the same hypothesis.
 
     ``member_predictions`` is a backlink maintained by prediction
     registration/update. Callers should not set it directly.
@@ -381,9 +381,9 @@ class IndependenceGroup:
 class PairwiseSeparation:
     """Documents why two independence groups are genuinely separate.
 
-    Required once both referenced groups have at least one member
-    prediction. Without this record, validation will report a
-    CRITICAL finding for the missing separation basis.
+    Required once both groups have predictions about the same hypothesis.
+    Without this record, validation reports a CRITICAL finding for the
+    missing separation basis.
 
     Attributes:
         id: Unique identifier (e.g. ``"PS-001"``).

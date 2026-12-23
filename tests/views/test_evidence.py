@@ -14,6 +14,8 @@ from episteme.epistemic.model import (
     AssumptionType,
     Hypothesis,
     HypothesisId,
+    IndependenceGroup,
+    PairwiseSeparation,
     HypothesisType,
     Observation,
     ObservationId,
@@ -34,7 +36,7 @@ from episteme.epistemic.types import (
     HypothesisStatus,
     MeasurementRegime,
 )
-from episteme.views.evidence import evidence_summary
+from episteme.views.evidence import Standing, describe_evidence, evidence_summary
 
 
 def test_evidence_summary_basic(base_graph):
@@ -70,11 +72,8 @@ def test_evidence_summary_basic(base_graph):
     assert summary.objectives[0].id == ObjectiveId("T-001")
     assert summary.objectives[0].title == "Catalysis Objective"
 
-    # Status counts
-    assert summary.pending_count == 1
-    assert summary.confirmed_count == 0
-    assert summary.refuted_count == 0
-    assert summary.stressed_count == 0
+    assert summary.own == Standing(open=["P-001"])
+    assert summary.inherited == Standing()
 
 
 def test_evidence_summary_missing_hypothesis(base_graph):
@@ -170,10 +169,7 @@ def test_evidence_summary_status_counts():
 
     summary = evidence_summary(graph, HypothesisId("H-1"))
 
-    assert summary.confirmed_count == 1
-    assert summary.refuted_count == 1
-    assert summary.stressed_count == 1
-    assert summary.pending_count == 0
+    assert summary.own == Standing(confirmed=["P-1"], refuted=["P-2"], stressed=["P-3"])
     assert len(summary.predictions) == 3
 
 
@@ -216,3 +212,96 @@ def test_evidence_summary_transitive_assumptions():
     assert by_id[AssumptionId("A-derived")].direct is True
     assert by_id[AssumptionId("A-base")].direct is False
     assert by_id[AssumptionId("A-base")].criticality == Criticality.HIGH
+
+
+# ── Counting fairly ───────────────────────────────────────────────
+
+
+def theory(*predictions, separations=(), observations=()):
+    """A broad hypothesis, two that depend on it, and three independence groups."""
+    graph = EpistemicGraph()
+    for hid, depends_on in (("H-0", set()), ("H-1", {"H-0"}), ("H-2", {"H-1"})):
+        graph = graph.register_hypothesis(Hypothesis(hid, "h", depends_on=depends_on))
+    for gid in ("G-1", "G-2", "G-3"):
+        graph = graph.register_independence_group(IndependenceGroup(gid, gid))
+    for number, (a, b) in enumerate(separations):
+        graph = graph.add_pairwise_separation(PairwiseSeparation(f"S-{number}", a, b, "b"))
+    for number, (hypotheses, fields) in enumerate(predictions, start=1):
+        graph = graph.register_prediction(Prediction(
+            f"P-{number}", "x", 1, hypothesis_ids=hypotheses,
+            **{"status": PredictionStatus.CONFIRMED, **fields},
+        ))
+    for number, linked in enumerate(observations, start=1):
+        graph = graph.register_observation(
+            Observation(f"O-{number}", "d", 1, date(2026, 1, 1), predictions=linked))
+    return graph
+
+
+FIT = {"tier": ConfidenceTier.CONDITIONAL, "evidence_kind": EvidenceKind.FIT_CONSISTENCY}
+
+
+def test_own_evidence_is_kept_apart_from_that_of_derived_hypotheses():
+    graph = theory(
+        ({"H-0"}, {}), ({"H-0", "H-1"}, {}), ({"H-1"}, {}),
+        ({"H-2"}, {"status": PredictionStatus.REFUTED}),
+    )
+    broad = evidence_summary(graph, "H-0")
+    assert broad.own == Standing(confirmed=["P-1", "P-2"])
+    assert broad.inherited == Standing(confirmed=["P-3"], refuted=["P-4"])
+    assert [p.id for p in broad.predictions] == ["P-1", "P-2"]
+    assert evidence_summary(graph, "H-2").inherited == Standing()
+    assert describe_evidence(broad) == (
+        "2 confirmed (nothing says whether they are independent). "
+        "Hypotheses that depend on it: 1 confirmed, 1 refuted."
+    )
+
+
+def test_a_hypothesis_does_not_get_credit_for_what_was_derived_from_it():
+    summary = evidence_summary(theory(({"H-1"}, {})), "H-0")
+    assert summary.own == Standing()
+    assert describe_evidence(summary).startswith("No predictions.")
+
+
+def test_agreement_with_fitted_data_is_not_a_passed_test():
+    graph = theory(
+        ({"H-0"}, FIT), ({"H-0"}, {}), ({"H-0"}, {**FIT, "status": PredictionStatus.REFUTED}),
+        ({"H-0"}, {"tier": ConfidenceTier.FIT_CHECK, "evidence_kind": EvidenceKind.FIT_CONSISTENCY}),
+    )
+    summary = evidence_summary(graph, "H-0")
+    assert summary.own == Standing(confirmed=["P-2"], fitted=["P-1", "P-4"], refuted=["P-3"])
+    assert describe_evidence(summary) == "1 confirmed, 1 refuted, 2 fitted to the data."
+
+
+@pytest.mark.parametrize("groups, separations, observations, lines", [
+    (["G-1", "G-1"], [], [], [["P-1", "P-2"]]),
+    (["G-1", "G-2"], [("G-1", "G-2")], [], [["P-1"], ["P-2"]]),
+    (["G-1", "G-2"], [], [], [["P-1", "P-2"]]),                      # nobody says why
+    (["G-1", "G-2"], [("G-2", "G-1")], [{"P-1", "P-2"}], [["P-1", "P-2"]]),    # the same data
+    (["G-1", "G-2", None], [("G-1", "G-2")], [], [["P-1"], ["P-2"]]),
+    ([None, None], [], [], []),
+    # The first two are independent of each other, but the third is not of either.
+    (["G-1", "G-2", "G-3"], [("G-1", "G-2")], [], [["P-1", "P-2", "P-3"]]),
+    (["G-1", "G-2", "G-3"], [("G-1", "G-2"), ("G-1", "G-3")], [], [["P-1"], ["P-2", "P-3"]]),
+])
+def test_confirmations_count_separately_only_if_they_are_independent(
+    groups, separations, observations, lines
+):
+    graph = theory(
+        *(({"H-0"}, {"independence_group": group}) for group in groups),
+        separations=separations, observations=observations,
+    )
+    assert evidence_summary(graph, "H-0").independent_lines == lines
+
+
+@pytest.mark.parametrize("groups, words", [
+    (["G-1", "G-1"], "2 confirmed (one line of evidence)."),
+    (["G-1", "G-2", None],
+     "3 confirmed (2 independent lines of evidence, 1 without an independence group)."),
+    (["G-1"], "1 confirmed."),
+])
+def test_independence_is_put_into_words(groups, words):
+    graph = theory(
+        *(({"H-0"}, {"independence_group": group}) for group in groups),
+        separations=[("G-1", "G-2")],
+    )
+    assert describe_evidence(evidence_summary(graph, "H-0")) == words

@@ -206,7 +206,9 @@ def test_apply_accepts_what_is_only_valid_together():
     gw = make()
     group = lambda n: {"verb": "register", "resource": "independence_group", "payload": {"id": n, "label": n}}
     member = lambda p, g: {"verb": "register", "resource": "prediction", "payload": {
-        "id": p, "observable": "y", "predicted": 1, "independence_group": g}}
+        "id": p, "observable": "y", "predicted": 1, "independence_group": g,
+        "hypothesis_ids": ["H-1"]}}
+    ok(gw.register("hypothesis", {"id": "H-1", "statement": "h"}))
     steps = [group("G-1"), group("G-2"), member("P-1", "G-1"), member("P-2", "G-2")]
     assert gw.apply(steps).status == "BLOCKED"
     separation = {"verb": "register", "resource": "pairwise_separation", "payload": {

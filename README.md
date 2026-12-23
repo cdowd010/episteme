@@ -305,10 +305,11 @@ pytest --cov     # with coverage
 - **Check the verdicts**: confirmed although the numbers disagree, reworded or
   made after the evidence was in, observations left out or taken away, and
   refutations after which nothing was given up
-- **Track evidence** through prediction tiers (`FULLY_SPECIFIED`,
-  `CONDITIONAL`, `FIT_CHECK`) with explicit independence-group accounting
-  and three orthogonal classification axes (tier, evidence kind, measurement
-  regime)
+- **Count evidence fairly**: a hypothesis's own evidence apart from that of
+  hypotheses derived from it, passed tests apart from models that were fitted to
+  the data, and several confirmations apart from several independent ones
+- **Classify predictions** on three orthogonal axes: tier (`FULLY_SPECIFIED`,
+  `CONDITIONAL`, `FIT_CHECK`), evidence kind, and measurement regime
 - **Detect staleness** when a parameter no longer has the value a result was
   computed with, and name the predictions that affects
 - **Trace blast radius** with typed queries: `refutation_impact`,

@@ -117,41 +117,53 @@ episteme validate --json   # exit code 1 if anything is CRITICAL
 
 ## Pattern 2: Competing Investigators
 
-Several agents defend rival hypotheses in one graph. Each has its own ID and registers its own hypotheses, predictions and runs. The graph is the referee for one question in particular: is this really separate evidence?
+Several agents defend rival hypotheses in one graph. Each has its own ID and registers its own hypotheses, predictions and runs. The graph is the referee for one question in particular: when several results support a hypothesis, are they really separate evidence?
 
-Predictions that share a derivation or a data source belong to one independence group. As soon as two groups both hold predictions, a pairwise separation has to say why they are independent. Without it, the write is blocked.
+Predictions that share a derivation or a data source belong to one independence group. As soon as predictions from two groups bear on the same hypothesis, a pairwise separation has to say why the groups are independent. Without it, the write is blocked.
 
 ```python
 import episteme as ep
 
-with ep.connect(agent_id="wave", raise_on_error=True) as wave:
-    wave.register_hypothesis("H-W", "Light is a wave", refutation_criteria="No interference")
-    wave.register_independence_group("IG-W", "Double slit")
-    wave.register_prediction(
-        "P-W", "Fringes behind two slits", True,
-        hypothesis_ids=["H-W"], independence_group="IG-W",
-    )
-
-with ep.connect(agent_id="particle") as particle:
+with ep.connect(agent_id="particle", raise_on_error=True) as particle:
     particle.register_hypothesis("H-P", "Light is a particle", refutation_criteria="No threshold")
     particle.register_independence_group("IG-P", "Photoelectric effect")
-    claim = {
-        "id": "P-P", "observable": "Threshold frequency", "predicted": True,
-        "hypothesis_ids": ["H-P"], "independence_group": "IG-P",
-    }
-    assert particle.register("prediction", **claim).status == "BLOCKED"
+    particle.register_prediction(
+        "P-P", "Threshold frequency", True, hypothesis_ids=["H-P"], independence_group="IG-P",
+    )
 
-    result = particle.apply([
+with ep.connect(agent_id="wave", raise_on_error=False) as wave:
+    wave.register_hypothesis("H-W", "Light is a wave", refutation_criteria="No interference")
+    wave.register_independence_group("IG-W1", "Double slit, sodium lamp")
+    wave.register_independence_group("IG-W2", "Opaque disc, sunlight")
+    wave.register_prediction(
+        "P-W1", "Fringes behind two slits", True,
+        hypothesis_ids=["H-W"], independence_group="IG-W1",
+    )
+    claim = {
+        "id": "P-W2", "observable": "Bright spot behind the disc", "predicted": True,
+        "hypothesis_ids": ["H-W"], "independence_group": "IG-W2",
+    }
+    assert wave.register("prediction", **claim).status == "BLOCKED"
+
+    result = wave.apply([
         {"verb": "register", "resource": "prediction", "payload": claim},
         {"verb": "register", "resource": "pairwise_separation", "payload": {
-            "id": "PS-1", "group_a": "IG-W", "group_b": "IG-P",
-            "basis": "Different phenomenon, apparatus and observable",
+            "id": "PS-1", "group_a": "IG-W1", "group_b": "IG-W2",
+            "basis": "Different light source, geometry and detector",
         }},
     ])
     assert result.status == "ok"
 ```
 
-An arbiter, human or agent, compares the `evidence` summaries of the rival hypotheses. Episteme shows which one has the stronger support. It does not pick a winner: two contradicting hypotheses can both have valid evidence, and that is a scientific question.
+An arbiter, human or agent, compares the `evidence` of the rival hypotheses. It keeps apart what is easily added up:
+
+| | |
+|---|---|
+| `own` and `inherited` | Predictions made from the hypothesis itself, and those of hypotheses that depend on it |
+| `confirmed` and `fitted` | Tests that were passed, and agreement with data that the model was tuned to |
+| `independent_lines` | The confirmed predictions, divided into groups that are independent of each other. Groups that rest on the same observation count as one |
+
+Episteme does not pick a winner: two contradicting hypotheses can both have valid evidence, and that is a scientific question.
 
 ---
 
@@ -186,7 +198,8 @@ A policy might read: *supersede when the prediction was badly specified; retract
 | Confirming what the numbers contradict | WARNING with the distance in combined uncertainties |
 | Rewording a prediction to fit its evidence | WARNING with the old and new wording. Refused for agents |
 | Dropping an inconvenient observation | WARNING that names it. Refused for agents |
-| Counting the same evidence twice | Blocked, unless a pairwise separation gives a reason that others can judge |
+| Counting the same evidence twice | Blocked, unless a pairwise separation gives a reason that others can judge. WARNING if both sides rest on the same observation |
+| Passing off a fit as a successful prediction | `evidence` lists it under `fitted`, not `confirmed` |
 
 One thing is beyond the reach of these checks: someone who rewrites both the log, from the altered entry on, and the graph to match. Keeping the latest entry's hash somewhere else closes that gap. Committing the project's data folder to git does it in passing.
 

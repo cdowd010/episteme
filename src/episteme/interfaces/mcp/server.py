@@ -181,7 +181,13 @@ class _Tools:
         return self._call(lambda gateway: gateway.query(name, **params))
 
     def evidence(self, hypothesis_id: str) -> dict[str, Any]:
-        """Show how a hypothesis stands: predictions, observations, assumptions, analyses."""
+        """Show how a hypothesis stands: predictions, observations, assumptions, analyses.
+
+        `own` has the predictions made from it, and `inherited` those of
+        hypotheses that depend on it. `fitted` predictions agree with data
+        they were tuned to, so do not count them as tests that were passed.
+        Only the groups in `independent_lines` are independent of each other.
+        """
         def summarized(gateway: Gateway) -> GatewayResult:
             found = gateway.get("hypothesis", hypothesis_id)
             if found.status != "ok":

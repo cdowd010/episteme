@@ -11,6 +11,7 @@ from ..epistemic.ports import EpistemicGraphPort
 from ..epistemic.types import (
     AssumptionType,
     ConfidenceTier,
+    EvidenceKind,
     HypothesisCategory,
     PredictionStatus,
     AssumptionStatus,
@@ -31,6 +32,8 @@ class PredictionMetrics:
         tier_a_confirmed: Number of Tier-A predictions with
             ``CONFIRMED`` status.
         tier_a_total: Total number of Tier-A predictions.
+        confirmed_fits: How many of the confirmed predictions only agree with
+            data they were fitted to.
         stressed: IDs of predictions with ``STRESSED`` status.
     """
 
@@ -39,6 +42,7 @@ class PredictionMetrics:
     by_tier: dict[str, int] = field(default_factory=dict)
     tier_a_confirmed: int = 0
     tier_a_total: int = 0
+    confirmed_fits: int = 0
     stressed: list[str] = field(default_factory=list)
 
 
@@ -119,6 +123,7 @@ def compute_metrics(graph: EpistemicGraphPort) -> GraphMetrics:
     by_tier: dict[str, int] = {}
     tier_a_confirmed = 0
     tier_a_total = 0
+    confirmed_fits = 0
     stressed: list[str] = []
 
     for pred in predictions:
@@ -133,6 +138,11 @@ def compute_metrics(graph: EpistemicGraphPort) -> GraphMetrics:
             if pred.status == PredictionStatus.CONFIRMED:
                 tier_a_confirmed += 1
 
+        if (pred.status, pred.evidence_kind) == (
+            PredictionStatus.CONFIRMED, EvidenceKind.FIT_CONSISTENCY
+        ):
+            confirmed_fits += 1
+
         if pred.status == PredictionStatus.STRESSED:
             stressed.append(str(pred.id))
 
@@ -142,6 +152,7 @@ def compute_metrics(graph: EpistemicGraphPort) -> GraphMetrics:
         by_tier=by_tier,
         tier_a_confirmed=tier_a_confirmed,
         tier_a_total=tier_a_total,
+        confirmed_fits=confirmed_fits,
         stressed=stressed,
     )
 
@@ -186,61 +197,8 @@ def compute_metrics(graph: EpistemicGraphPort) -> GraphMetrics:
     )
 
 
-def tier_a_evidence_summary(graph: EpistemicGraphPort) -> dict[str, object]:
-    """Summarize Tier-A prediction evidence, flagging correlated groups.
-
-    Identifies which Tier-A predictions share independence groups and
-    flags groups where all confirmed predictions share a single group
-    (i.e. no genuinely independent confirmation exists).
-
-    Args:
-        graph: The epistemic graph to analyze.
-
-    Returns:
-        dict[str, object]: Keys are independence group IDs (or
-        ``"ungrouped"`` for Tier-A predictions with no group). Each
-        value is a dict with ``predictions`` (list of IDs),
-        ``confirmed`` (how many of them are CONFIRMED), and
-        ``all_correlated`` (bool, True when every confirmed Tier-A
-        prediction in the graph sits in this one group, so none of the
-        confirmations is independent of the others).
-    """
-    tier_a = [
-        pred
-        for pred in graph.predictions.values()
-        if pred.tier == ConfidenceTier.FULLY_SPECIFIED
-    ]
-
-    groups: dict[str, list[str]] = {}
-    for pred in tier_a:
-        key = str(pred.independence_group) if pred.independence_group is not None else "ungrouped"
-        groups.setdefault(key, []).append(str(pred.id))
-
-    total_confirmed = sum(1 for p in tier_a if p.status == PredictionStatus.CONFIRMED)
-
-    result: dict[str, object] = {}
-    for group_key, pred_ids in groups.items():
-        confirmed_in_group = sum(
-            1
-            for p in tier_a
-            if str(p.id) in pred_ids and p.status == PredictionStatus.CONFIRMED
-        )
-        result[group_key] = {
-            "predictions": pred_ids,
-            "confirmed": confirmed_in_group,
-            "all_correlated": (
-                group_key != "ungrouped"
-                and confirmed_in_group > 0
-                and confirmed_in_group == total_confirmed
-            ),
-        }
-
-    return result
-
-
 __all__ = [
     "PredictionMetrics",
     "GraphMetrics",
     "compute_metrics",
-    "tier_a_evidence_summary",
 ]

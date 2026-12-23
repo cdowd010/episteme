@@ -31,12 +31,12 @@ These are execution constraints. Work that violates them should be rejected.
 
 ## Milestone 1: Epistemic Kernel -- COMPLETE
 
-> 12 entity types, 44 validators, 8 transition tables.
+> 12 entity types, 45 validators, 8 transition tables.
 
 - [x] `types.py` -- 12 typed IDs, 17 enums, 8 transition tables, Finding, 3 typed query dataclasses (RefutationImpact, AssumptionSupportStatus, ParameterImpact)
 - [x] `model.py` -- 12 entity dataclasses: Hypothesis, Assumption, Prediction, Observation, Experiment, Analysis, Parameter, Objective, Discovery, DeadEnd, IndependenceGroup, PairwiseSeparation
 - [x] `graph.py` -- EpistemicGraph aggregate root, copy-on-write, all mutations, queries, transitions, bidirectional backlink maintenance
-- [x] `invariants.py`, `_invariants_adjudication.py` -- 44 pure validator functions + validate_all + validate_prediction_transition
+- [x] `invariants.py`, `_invariants_adjudication.py` -- 45 pure validator functions + validate_all + validate_prediction_transition
 - [x] `errors.py` -- EpistemicError, DuplicateIdError, BrokenReferenceError, CycleError, InvariantViolation, VersionConflictError
 - [x] `codec.py` -- introspection-based serialization, strict about unknown fields and wrong values
 - [x] `evidence.py` -- content hashes of cited evidence, parameter values a result was computed with
@@ -166,7 +166,6 @@ the kernel, but health in particular is needed for the target.
 ### Metrics
 
 - [x] `compute_metrics(graph)` in `views/metrics.py` -- prediction outcomes, coverage ratios → `PredictionMetrics`, `GraphMetrics`
-- [x] `tier_a_evidence_summary(graph)` -- summary of fully-specified evidence
 - [x] Tests: metrics correct for known graph states
 
 ---
@@ -261,6 +260,12 @@ kernel and architecture already support this; these are additive extensions.
 - [x] `_invariants_adjudication.py` -- verdicts that contradict the numbers, claims changed or made after the evidence was in, evidence left out or taken away, refutations without consequences
 - [x] `controlplane/agent_rules.py` -- what is a warning for people is refused for agents: `connect(agent_rules=True)`, and always over MCP
 - [x] Tests: `tests/epistemic/test_adjudication_invariants.py`, `tests/controlplane/test_agent_rules.py`
+
+### Counting
+
+- [x] `views/evidence.py` -- own and inherited evidence, passed tests and fits, and independent lines of evidence are kept apart
+- [x] A pairwise separation is required only where two groups bear on the same hypothesis, and questioned if they share an observation
+- [x] Tests: `tests/views/test_evidence.py`, `tests/epistemic/test_independence.py`
 
 ### History
 

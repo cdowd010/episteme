@@ -123,7 +123,7 @@ def test_reads(ran):
     assert ran.list(resource="prediction", filters={"status": "refuted"})["data"]["count"] == 0
     assert ran.query(name="refutation_impact", params={"pid": "P-1"})["data"]["result"][
         "hypothesis_ids"] == ["H-1"]
-    assert ran.evidence(hypothesis_id="H-1")["data"]["pending_count"] == 1
+    assert ran.evidence(hypothesis_id="H-1")["data"]["own"]["open"] == ["P-1"]
     assert ran.status()["data"]["metrics"]["predictions"]["total"] == 1
 
 

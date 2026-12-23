@@ -11,6 +11,8 @@ how predictions were judged are in ``_invariants_adjudication.py``.
 """
 from __future__ import annotations
 
+from itertools import combinations
+
 from . import _invariants_adjudication
 from .evidence import evidence_drift, stale_parameters
 from .types import (
@@ -25,8 +27,11 @@ from .types import (
     Criticality,
     EvidenceKind,
     Finding,
+    HypothesisId,
+    IndependenceGroupId,
     MeasurementRegime,
     ObjectiveKind,
+    ObservationId,
     ObservationStatus,
     PredictionStatus,
     Severity,
@@ -106,7 +111,7 @@ def validate_tier_constraints(graph: EpistemicGraphPort) -> list[Finding]:
 
 
 def validate_independence_semantics(graph: EpistemicGraphPort) -> list[Finding]:
-    """Validate independence group membership consistency and separation completeness.
+    """Validate independence group membership and that separations are justified.
 
     Checks two distinct properties:
 
@@ -114,10 +119,11 @@ def validate_independence_semantics(graph: EpistemicGraphPort) -> list[Finding]:
        a group's ``member_predictions`` must have its ``independence_group``
        field pointing back to that group.
 
-    2. **Pairwise separation completeness** (CRITICAL): Every pair of groups
-       that both have at least one member prediction must have a corresponding
-       ``PairwiseSeparation`` record. Empty groups (declarations of intent)
-       are exempt to avoid registration deadlocks.
+    2. **Separation completeness** (CRITICAL): Where predictions about the
+       same hypothesis belong to different groups, they are about to be
+       counted as separate evidence for it, so each pair of these groups must
+       have a ``PairwiseSeparation`` that says why. Groups that never bear on
+       the same hypothesis need none, and superseded predictions do not count.
 
     Args:
         graph: The epistemic graph to validate.
@@ -127,7 +133,6 @@ def validate_independence_semantics(graph: EpistemicGraphPort) -> list[Finding]:
     """
     findings: list[Finding] = []
 
-    # Check group membership consistency
     for gid, group in graph.independence_groups.items():
         for pid in sorted(group.member_predictions):
             pred = graph.predictions.get(pid)
@@ -140,31 +145,53 @@ def validate_independence_semantics(graph: EpistemicGraphPort) -> list[Finding]:
                     f"Prediction {pid} listed but doesn't back-reference this group",
                 ))
 
-    # Check pairwise separation completeness.
-    # A separation is only required once BOTH groups have at least one member
-    # prediction. An empty group is a declaration of intent. Requiring a
-    # separation before any predictions exist creates an unresolvable
-    # registration deadlock (the separation needs both groups, the second
-    # group needs the separation to pass validation).
-    group_ids = sorted(graph.independence_groups.keys())
-    seen_pairs: set[tuple[str, str]] = set()
-    for ps in graph.pairwise_separations.values():
-        pair = (min(ps.group_a, ps.group_b), max(ps.group_a, ps.group_b))
-        seen_pairs.add(pair)
-
-    for i, a in enumerate(group_ids):
-        for b in group_ids[i + 1:]:
-            if (not graph.independence_groups[a].member_predictions
-                    or not graph.independence_groups[b].member_predictions):
-                continue
-            pair = (min(a, b), max(a, b))
-            if pair not in seen_pairs:
+    separated = {
+        frozenset((ps.group_a, ps.group_b)) for ps in graph.pairwise_separations.values()
+    }
+    groups_by_hypothesis: dict[HypothesisId, set[IndependenceGroupId]] = {}
+    for pred in graph.predictions.values():
+        if pred.independence_group is not None and pred.status != PredictionStatus.SUPERSEDED:
+            for hid in pred.hypothesis_ids:
+                groups_by_hypothesis.setdefault(hid, set()).add(pred.independence_group)
+    for hid, groups in sorted(groups_by_hypothesis.items()):
+        for a, b in combinations(sorted(groups), 2):
+            if frozenset((a, b)) not in separated:
                 findings.append(Finding(
                     Severity.CRITICAL,
-                    "independence_groups/pairwise_separation_basis",
-                    f"Missing pairwise separation for ({a}, {b})",
+                    f"hypotheses/{hid}",
+                    f"Predictions in {a} and {b} both bear on this hypothesis, and nothing says "
+                    f"why they are independent: a pairwise_separation of {a} and {b} is missing",
                 ))
 
+    return findings
+
+
+def validate_separated_evidence(graph: EpistemicGraphPort) -> list[Finding]:
+    """Check that groups said to be independent do not rest on the same data.
+
+    Args:
+        graph: The epistemic graph to validate.
+
+    Returns:
+        list[Finding]: WARNING for each ``PairwiseSeparation`` between groups
+            whose predictions share an observation.
+    """
+    observations: dict[IndependenceGroupId | None, set[ObservationId]] = {}
+    for pred in graph.predictions.values():
+        observations.setdefault(pred.independence_group, set()).update(pred.observations)
+    findings: list[Finding] = []
+    for psid, separation in graph.pairwise_separations.items():
+        shared = sorted(
+            observations.get(separation.group_a, set())
+            & observations.get(separation.group_b, set())
+        )
+        if shared:
+            findings.append(Finding(
+                Severity.WARNING,
+                f"pairwise_separations/{psid}",
+                f"{separation.group_a} and {separation.group_b} are recorded as independent, "
+                f"but {', '.join(shared)} bears on predictions in both",
+            ))
     return findings
 
 
@@ -1629,6 +1656,7 @@ VALIDATORS = (
     validate_tier_constraints,
     validate_evidence_consistency,
     validate_independence_semantics,
+    validate_separated_evidence,
     validate_coverage,
     validate_assumption_testability,
     validate_implicit_assumption_coverage,

@@ -119,6 +119,7 @@ def format_status_dict(status: ProjectStatus) -> dict:
                 "by_tier": pm.by_tier,
                 "tier_a_confirmed": pm.tier_a_confirmed,
                 "tier_a_total": pm.tier_a_total,
+                "confirmed_fits": pm.confirmed_fits,
                 "stressed": pm.stressed,
             },
             "uncovered_quantitative_hypotheses": m.uncovered_quantitative_hypotheses,

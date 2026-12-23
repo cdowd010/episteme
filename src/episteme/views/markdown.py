@@ -15,7 +15,7 @@ from ..epistemic.codec import serialize_value
 from ..epistemic.model import Hypothesis
 from ..epistemic.ports import Artifact, EpistemicGraphPort, GraphValidator
 from ..epistemic.types import HypothesisId
-from .evidence import evidence_summary
+from .evidence import describe_evidence, evidence_summary
 from .health import run_health_check
 from .metrics import compute_metrics
 
@@ -184,6 +184,10 @@ def _summary(graph: EpistemicGraphPort) -> str:
         f"- Fully specified predictions confirmed: "
         f"{predictions.tier_a_confirmed} of {predictions.tier_a_total}"
     )
+    if predictions.confirmed_fits:
+        lines.append(
+            f"- Confirmed predictions that were fitted to their data: {predictions.confirmed_fits}"
+        )
     for label, ids in (
         ("Quantitative hypotheses without a prediction",
          metrics.uncovered_quantitative_hypotheses),
@@ -206,6 +210,7 @@ def _hypothesis(graph: EpistemicGraphPort, hypothesis: Hypothesis) -> str:
         "Depends on": hypothesis.depends_on or None,
         "Superseded by": hypothesis.superseded_by,
         "Objectives": [o.id for o in evidence.objectives] or None,
+        "Evidence": describe_evidence(evidence),
     }
     parts = [
         _text(hypothesis.statement),
