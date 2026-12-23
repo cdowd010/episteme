@@ -8,6 +8,7 @@ eliminates state corruption.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 import copy
 from dataclasses import dataclass, field
 from datetime import date
@@ -971,6 +972,7 @@ class EpistemicGraph:
         *,
         git_sha: str | None = None,
         result_date: date | None = None,
+        parameters: Mapping[ParameterId, object] | None = None,
     ) -> EpistemicGraph:
         """Record the output of a completed analysis run.
 
@@ -989,6 +991,8 @@ class EpistemicGraph:
             result: The output value of the analysis run.
             git_sha: Optional git SHA of the analysis code at run time.
             result_date: Optional date when the result was recorded.
+            parameters: State of the parameters it was computed with, as kept
+                in ``last_result_parameters``. Defaults to their current one.
 
         Returns:
             EpistemicGraph: A new graph instance with the analysis result recorded.
@@ -1003,7 +1007,9 @@ class EpistemicGraph:
         analysis.last_result = copy.deepcopy(result)
         analysis.last_result_sha = git_sha
         analysis.last_result_date = result_date
-        analysis.last_result_parameters = parameter_snapshot(self, analysis)
+        analysis.last_result_parameters = (
+            parameter_snapshot(self, analysis) if parameters is None else dict(parameters)
+        )
         new.analyses[anid] = analysis
         return new
 

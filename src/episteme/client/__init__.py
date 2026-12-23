@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from ._client import EpistemeClient, connect
 from ._types import ClientResult, EpistemeClientError, SaveConflictError
+from .workspace import HistoryError, MergeReport, Workspace
 from ..controlplane.gateway import Mutation
 
 
@@ -15,8 +16,11 @@ __all__ = [
     "ClientResult",
     "EpistemeClient",
     "EpistemeClientError",
+    "HistoryError",
+    "MergeReport",
     "Mutation",
     "SaveConflictError",
+    "Workspace",
     "connect",
 ]
 

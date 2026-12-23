@@ -252,6 +252,28 @@ kernel and architecture already support this; these are additive extensions.
 
 ---
 
+## Milestone 11: A Record That Adds Up -- IN PROGRESS
+
+> requires: everything above. From a review of what the record can be relied on for.
+
+### Verdicts and Evidence
+
+- [x] `_invariants_adjudication.py` -- verdicts that contradict the numbers, claims changed or made after the evidence was in, evidence left out or taken away, refutations without consequences
+- [x] `controlplane/agent_rules.py` -- what is a warning for people is refused for agents: `connect(agent_rules=True)`, and always over MCP
+- [x] Tests: `tests/epistemic/test_adjudication_invariants.py`, `tests/controlplane/test_agent_rules.py`
+
+### History
+
+- [x] `epistemic/history.py` -- complete changes with old and new values, and the graph they add up to
+- [x] Transaction log keeps the changes, and starts with the whole graph if it starts late
+- [x] `client/workspace.py` -- `Workspace.check()` compares graph and log, `reconcile()` settles a difference
+- [x] `controlplane/merge.py`, `Workspace.merge()` -- three-way merge after a git merge
+- [x] `client.history()`, CLI `log`, `reconcile`, `merge`, MCP `history`
+- [x] Results and decisions stay tied to the parameter values and evidence they were based on when sessions are combined
+- [x] Tests: `tests/epistemic/test_history.py`, `tests/controlplane/test_merge.py`, `tests/client/test_workspace.py`
+
+---
+
 ## Possible Future Work: Dataset Entity
 
 > Evaluate whether Dataset is needed or if recording analysis provenance (script path, SHA, date) is sufficient.
@@ -311,7 +333,7 @@ Made in the December 2026 review, and since carried over to the architecture boo
 Not needed for the targets above. Each slots into a future milestone when the
 need is proven. No stubs for them exist in the codebase.
 
-- Event sourcing or result-history model
+- Event sourcing: storing only the log, and deriving the graph from it
 - Query-performance indexing
 - Rich interactive CLI (completions, dashboards)
 - REST API

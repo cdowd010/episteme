@@ -6,14 +6,13 @@ bases and exposes the ``connect`` factory used by callers.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from ._core import _EpistemeClientCore
 from ._resources import _EpistemeClientResourceHelpers
-from ..adapters.json_repository import JsonRepository
+from .workspace import Workspace
 from ..adapters.payload_validator import SchemaPayloadValidator
-from ..adapters.snapshots import JsonSnapshotStore
-from ..adapters.transaction_log import BufferedTransactionLog, HashChainedTransactionLog
-from ..config import build_context
+from ..adapters.transaction_log import BufferedTransactionLog
 from ..controlplane.factory import build_gateway
 from ..epistemic.graph import EpistemicGraph
 from ..epistemic.ports import EpistemicGraphPort, GraphRepository
@@ -92,16 +91,18 @@ def connect(
     if agent_rules and not agent_id:
         raise ValueError("agent_rules needs an agent_id, to know whose work it is")
 
-    log = snapshots = None
-    storage_checks = []
+    log = None
+    storage: dict[str, Any] = {}
     if graph is None:
         if repo is None:
-            data_dir = build_context(Path(workspace or Path.cwd())).paths.data_dir
-            repo = JsonRepository(data_dir / "graph.json")
-            chained = HashChainedTransactionLog(data_dir / "transactions.jsonl")
-            log = BufferedTransactionLog(chained)
-            storage_checks.append(chained.verify)
-            snapshots = JsonSnapshotStore(data_dir / "snapshots")
+            files = Workspace(workspace or Path.cwd())
+            repo = files.repo
+            log = BufferedTransactionLog(files.log)
+            storage = {
+                "snapshots": files.snapshots,
+                "storage_checks": (files.log.verify, files.check),
+                "exclusive": files.exclusive,
+            }
         graph = repo.load()
 
     gateway = build_gateway(
@@ -115,9 +116,8 @@ def connect(
         gateway,
         repo=repo,
         transaction_log=log,
-        snapshots=snapshots,
-        storage_checks=storage_checks,
         raise_on_error=raise_on_error,
+        **storage,
     )
 
 

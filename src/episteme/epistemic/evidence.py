@@ -217,7 +217,8 @@ def changed_terms(prediction: Prediction) -> dict[str, tuple[object, object]]:
     return {
         name: (then[name], now[name])
         for name in _TERMS
-        if name in then and content_hash(then[name]) != content_hash(now[name])
+        if name in then and then[name] != now[name]
+        and content_hash(then[name]) != content_hash(now[name])
         and not _is_more_modest(name, then[name], now[name])
     }
 

@@ -10,18 +10,21 @@ Public surface::
 Dependency rule: adapters → epistemic only.
 """
 
+from ._locking import exclusive_lock
 from .exporters import CsvExporter, DirectorySink, JsonExporter
 from .json_repository import JsonRepository
 from .payload_validator import SchemaPayloadValidator
 from .prose import MarkdownProseSync
 from .snapshots import JsonSnapshotStore
 from .transaction_log import (
+    CONFLICT_MARKER,
     BufferedTransactionLog,
     HashChainedTransactionLog,
     JsonlTransactionLog,
 )
 
 __all__ = [
+    "CONFLICT_MARKER",
     "BufferedTransactionLog",
     "CsvExporter",
     "DirectorySink",
@@ -32,4 +35,5 @@ __all__ = [
     "JsonlTransactionLog",
     "MarkdownProseSync",
     "SchemaPayloadValidator",
+    "exclusive_lock",
 ]

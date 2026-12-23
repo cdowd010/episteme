@@ -114,6 +114,7 @@ def build_server(
         _READS,
         describe=tools.describe, get=tools.get, list=tools.list_entities, query=tools.query,
         evidence=tools.evidence, status=tools.status, validate=tools.validate,
+        history=tools.history,
     )
     if not read_only:
         offer(_ADDS, register=tools.register, record_run=tools.record_run)
@@ -219,6 +220,18 @@ class _Tools:
             )
             return GatewayResult("ok", False, f"Project is {report.overall}", data=data)
         return self._session(validated)
+
+    def history(
+        self,
+        id: Annotated[str | None, Field(description="Only what happened to this entity")] = None,
+        agent_id: Annotated[str | None, Field(description="Only changes by this agent")] = None,
+        since: Annotated[str | None, Field(description="Only from this date on (YYYY-MM-DD)")] = None,
+        limit: Annotated[int, Field(description="At most this many", ge=1)] = 20,
+    ) -> dict[str, Any]:
+        """Show what was changed, when, and by whom, latest first, with old and new values."""
+        return self._call(lambda gateway: gateway.history(
+            id, agent_id=agent_id, since=since, limit=limit,
+        ))
 
     # ── Writing ───────────────────────────────────────────────────
 

@@ -6,6 +6,8 @@ a filesystem collaborator) live in ``prose.py``.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from ..epistemic.codec import ENTITY_TYPES, reference_fields
 from ..epistemic.invariants import validate_stale_analyses
 from ..epistemic.ports import EpistemicGraphPort
@@ -13,7 +15,7 @@ from ..epistemic.types import Finding, Severity
 from ._gateway_catalog import RESOURCE_SPECS
 
 # (owning resource, forward field, linked resource, backlink field)
-_BACKLINKS = (
+BACKLINKS = (
     ("hypothesis", "assumptions", "assumption", "used_in_hypotheses"),
     ("hypothesis", "analyses", "analysis", "hypotheses_covered"),
     ("hypothesis", "objectives", "objective", "motivates_hypotheses"),
@@ -32,9 +34,10 @@ def check_refs(graph: EpistemicGraphPort) -> list[Finding]:
     """Verify all cross-references in the epistemic graph are consistent.
 
     Checks that every ID reference points to an existing entity, and that
-    every two-way link is recorded on both ends. The graph's own mutations
-    guarantee both, so findings here mean the data was changed some other
-    way, typically by editing the stored file or resolving a merge by hand.
+    every two-way link is recorded on both ends, and that nothing depends on
+    itself. The graph's own mutations guarantee this, so findings here mean
+    the data was changed some other way, by editing the stored file or merging
+    two versions for example.
 
     Args:
         graph: The epistemic graph to check.
@@ -56,7 +59,7 @@ def check_refs(graph: EpistemicGraphPort) -> list[Finding]:
                         f"{field} references {target} {ref!r}, which does not exist",
                     ))
 
-    for owner, forward, target, backward in _BACKLINKS:
+    for owner, forward, target, backward in BACKLINKS:
         owner_attr = RESOURCE_SPECS[owner].collection_attr
         target_attr = RESOURCE_SPECS[target].collection_attr
         owners, targets = getattr(graph, owner_attr), getattr(graph, target_attr)
@@ -79,6 +82,15 @@ def check_refs(graph: EpistemicGraphPort) -> list[Finding]:
                 Severity.CRITICAL,
                 f"{target_attr}/{tid}",
                 f"{backward} lists {oid!r}, whose {forward} does not link here",
+            ))
+
+    for resource in ("hypothesis", "assumption"):
+        collection = RESOURCE_SPECS[resource].collection_attr
+        for identifier in _in_a_circle(getattr(graph, collection)):
+            findings.append(Finding(
+                Severity.CRITICAL,
+                f"{collection}/{identifier}",
+                "depends_on leads back to itself: circular reasoning",
             ))
 
     return findings
@@ -119,6 +131,23 @@ def check_stale(graph: EpistemicGraphPort) -> list[Finding]:
     return findings
 
 
+def _in_a_circle(entities: Mapping[str, object]) -> list[str]:
+    """Return the entities that depend on themselves, directly or not."""
+    # Take away what depends on nothing, over and over. Circles remain, with
+    # whatever depends on them. The same from the other end leaves only circles.
+    links = {i: {d for d in e.depends_on if d in entities} for i, e in entities.items()}
+    while True:
+        needed = set().union(*links.values())
+        remaining = {
+            i: {d for d in targets if d in links}
+            for i, targets in links.items() if targets and i in needed
+        }
+        remaining = {i: targets & remaining.keys() for i, targets in remaining.items()}
+        if remaining == links:
+            return sorted(links)
+        links = remaining
+
+
 def _ids(value: object) -> set[str]:
     """Return the IDs held by a single-ID, set, or ID-keyed mapping field."""
     if value is None:
@@ -128,4 +157,4 @@ def _ids(value: object) -> set[str]:
     return set(value)
 
 
-__all__ = ["check_refs", "check_stale"]
+__all__ = ["BACKLINKS", "check_refs", "check_stale"]

@@ -796,6 +796,7 @@ class EpistemicGraphPort(Protocol):
         *,
         git_sha: str | None = None,
         result_date: date | None = None,
+        parameters: Mapping[ParameterId, object] | None = None,
     ) -> EpistemicGraphPort:
         """Record the output of a completed analysis run. Returns a new graph instance.
 
@@ -807,6 +808,8 @@ class EpistemicGraphPort(Protocol):
             result: The output value of the analysis run.
             git_sha: Optional git SHA of the analysis code at run time.
             result_date: Optional date when the result was recorded.
+            parameters: State of the parameters it was computed with, as kept
+                in ``last_result_parameters``. Defaults to their current one.
 
         Returns:
             EpistemicGraphPort: New graph with the analysis result recorded.

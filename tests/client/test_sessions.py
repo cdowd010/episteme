@@ -196,6 +196,6 @@ def test_snapshots_need_a_workspace():
 def test_validate_reports_a_log_that_was_tampered_with(workspace):
     assert not [f for f in ep.connect(workspace=workspace).validate() if "jsonl" in f.source]
     path = workspace / "project" / "data" / "transactions.jsonl"
-    path.write_text(path.read_text().replace("H-1", "H-7"))
+    path.write_text(path.read_text().replace("H-1", "H-7", 1))
     assert [f.source for f in ep.connect(workspace=workspace).validate()
             if "jsonl" in f.source] == ["transactions.jsonl:1"]

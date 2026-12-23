@@ -1,7 +1,7 @@
 """The ``episteme`` command and its subcommands.
 
-No command changes the research record, except for ``snapshot load``. Recording
-research is done through the Python API or the MCP server.
+Commands look at the research record, and look after the files it is kept in.
+Recording research is done through the Python API or the MCP server.
 
 Exit codes: 0 when all is well, 1 when there are CRITICAL findings (or, for
 ``prose --check``, blocks out of date), 2 when the command could not do its work.
@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import asdict
+from datetime import datetime
 import json
 from pathlib import Path
 import sys
@@ -21,7 +23,7 @@ from rich.text import Text
 
 from ... import __version__
 from ...adapters import CsvExporter, DirectorySink, JsonExporter, MarkdownProseSync
-from ...client import EpistemeClient, EpistemeClientError, connect
+from ...client import EpistemeClient, EpistemeClientError, Workspace, connect
 from ...config import build_context, prose_files, validate_workspace
 from ...controlplane.export import export as export_graph
 from ...controlplane.gateway import RESOURCE_SPECS
@@ -124,6 +126,109 @@ def status(workspace: Path, as_json: bool) -> None:
         _print_json(summary)
     else:
         _print_status(_console(), summary)
+
+
+# ── History ──────────────────────────────────────────────────────
+
+
+_by = click.option(
+    "--by", "agent_id", envvar="EPISTEME_AGENT_ID", metavar="NAME",
+    help="Who is doing this, for the log. Also read from EPISTEME_AGENT_ID.",
+)
+
+
+@cli.command("log")
+@click.argument("identifier", metavar="[ID]", required=False)
+@click.option("--limit", "-n", type=click.IntRange(min=1), default=20, show_default=True,
+              help="Show at most this many changes.")
+@click.option("--by", "agent_id", metavar="NAME", help="Only changes by this person or agent.")
+@click.option("--since", metavar="DATE", help="Only changes from this date on (YYYY-MM-DD).")
+@_common_options
+def log_(
+    identifier: str | None, limit: int, agent_id: str | None, since: str | None,
+    workspace: Path, as_json: bool,
+) -> None:
+    """Show what was changed, when, and by whom, latest first.
+
+    With an ID, only what happened to that entity.
+    """
+    with _session(workspace) as client:
+        found = client.gateway.history(identifier, agent_id=agent_id, since=since, limit=limit)
+        if found.status != "ok":
+            raise ValueError(found.message)
+    if as_json:
+        _print_json(found.data)
+        return
+    console = _console()
+    for item in found.data["items"]:
+        _print_change(console, item)
+    hidden = found.data["count"] - len(found.data["items"])
+    if hidden:
+        console.print(Text(f"{hidden} earlier change(s): use --limit to see more", "dim"))
+    elif not found.data["count"]:
+        console.print("Nothing on record")
+
+
+@cli.command()
+@click.option("--prefer", type=click.Choice(["ours", "theirs"]),
+              help="Which side to follow where both changed the same field.")
+@_by
+@_common_options
+def merge(prefer: str | None, agent_id: str | None, workspace: Path, as_json: bool) -> None:
+    """Combine two versions of a project after a git merge.
+
+    Run this when git reports a conflict in the project's data folder, or when
+    'validate' says that separate histories were brought together. Then add the
+    files and commit. 'ours' is the branch you merged into.
+
+    Exits with 1, and changes nothing, if a field needs a decision.
+    """
+    with _files(workspace) as stored:
+        report = stored.merge(prefer=prefer, agent_id=agent_id)
+    if as_json:
+        _print_json(asdict(report))
+    elif report.merged:
+        click.echo("Merged")
+        for key, new in report.renamed.items():
+            click.echo(f"  {key.replace('/', ' ', 1)} was registered on both sides: "
+                       f"theirs is now {new}")
+        for key in report.kept:
+            click.echo(f"  kept {key.replace('/', ' ', 1)}, which one side removed "
+                       f"and the other still uses")
+        click.echo("Run 'episteme validate' to see whether the two fit together")
+    else:
+        console = _console()
+        console.print("Both sides changed these fields. Choose with --prefer, or change one side")
+        for conflict in report.conflicts:
+            console.print(Text(f"{conflict.entity.replace('/', ' ', 1)}, {conflict.field}", "bold"))
+            console.print(Text(f"  ours:   {_shown(conflict.ours)}"))
+            console.print(Text(f"  theirs: {_shown(conflict.theirs)}"))
+    if not report.merged:
+        sys.exit(1)
+
+
+@cli.command()
+@click.option("--keep", type=click.Choice(["graph", "log"]), required=True,
+              help="'graph' accepts the changes and logs them, 'log' undoes them.")
+@click.option("--reason", default="", help="Why the changes are right. Needed to accept them.")
+@_by
+@_common_options
+def reconcile(
+    keep: str, reason: str, agent_id: str | None, workspace: Path, as_json: bool
+) -> None:
+    """Settle a difference between the graph file and the log.
+
+    'validate' reports one when graph.json was changed outside Episteme.
+    """
+    with _files(workspace) as stored:
+        changed = stored.reconcile(keep, reason=reason, agent_id=agent_id)
+    if as_json:
+        _print_json({"changed": changed})
+    elif changed:
+        done = "Accepted and logged the changes to" if keep == "graph" else "Undid the changes to"
+        click.echo(f"{done} {len(changed)} entities")
+    else:
+        click.echo("The graph and the log already agree")
 
 
 # ── Documents ────────────────────────────────────────────────────
@@ -283,6 +388,15 @@ def _session(workspace: Path) -> Iterator[EpistemeClient]:
         raise _CannotRun(str(exc)) from exc
 
 
+@contextmanager
+def _files(workspace: Path) -> Iterator[Workspace]:
+    """Work on the stored files, which may be in no state to be opened."""
+    try:
+        yield Workspace(workspace.resolve())
+    except (OSError, ValueError) as exc:
+        raise _CannotRun(str(exc)) from exc
+
+
 def _exit_for(report: HealthReport) -> None:
     if report.critical_count:
         sys.exit(1)
@@ -313,6 +427,26 @@ def _print_findings(console: Console, findings: list[Finding]) -> None:
         table.add_row(Text(severity, _STYLES[severity]), Text(f.source), Text(f.message))
     if findings:
         console.print(table)
+
+
+def _print_change(console: Console, item: Mapping[str, object]) -> None:
+    when = datetime.fromisoformat(item["when"]).astimezone()
+    what = item["operation"].replace("_", " ")
+    console.print(
+        Text(f"{when:%Y-%m-%d %H:%M}", "dim"), Text(f"{what} {item['id']}", "bold"),
+        Text(f"by {item['who']}" if item["who"] else "", "dim"),
+    )
+    if item.get("reason"):
+        console.print(Text(f"    reason: {item['reason']}"))
+    for name, (old, new) in item["changes"].items():
+        value = _shown(new) if old is None else f"{_shown(old)} → {_shown(new)}"
+        console.print(Text(f"    {name}: {value}"))
+
+
+def _shown(value: object) -> str:
+    if value is None:
+        return "(empty)"
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
 
 
 def _print_changes(

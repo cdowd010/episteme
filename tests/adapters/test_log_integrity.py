@@ -91,6 +91,13 @@ def test_long_entries_are_chained_correctly(tmp_path):
     assert log.verify() == []
 
 
+def test_an_entry_cut_short_by_a_crash_does_not_spoil_the_next(log):
+    log._path.write_text(log._path.read_text()[:-30])
+    log.append("op", "X", "r")
+    assert [f.message for f in log.verify()] == ["Entry is not readable"]
+    assert log.last_entry()["identifier"] == "X"
+
+
 def test_buffered_entries_are_written_on_flush_under_the_promised_id(tmp_path):
     path = tmp_path / "log.jsonl"
     buffered = BufferedTransactionLog(JsonlTransactionLog(path))

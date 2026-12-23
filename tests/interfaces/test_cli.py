@@ -40,7 +40,7 @@ def critical(workspace):
     return workspace
 
 
-READS = [("health",), ("validate",), ("status",), ("snapshot", "list")]
+READS = [("health",), ("validate",), ("status",), ("snapshot", "list"), ("log",)]
 
 
 @pytest.mark.parametrize("command", READS)
@@ -236,6 +236,69 @@ def test_runs_as_a_module(workspace):
         capture_output=True, text=True,
     )
     assert done.returncode == 0 and "WARNINGS" in done.stdout
+
+
+# ── History ───────────────────────────────────────────────────────
+
+
+def graph_file(workspace):
+    return workspace / "project" / "data" / "graph.json"
+
+
+def test_log_shows_old_and_new_values(workspace):
+    with ep.connect(workspace=workspace, agent_id="ada") as client:
+        client.set_hypothesis("H-1", statement="better", notes="n")
+    shown = run("log", "H-1", workspace=workspace).output
+    assert "update hypothesis H-1 by ada" in shown
+    assert "statement: h → better" in shown and "notes: n" in shown
+    assert "A-1" not in run("log", "--by", "ada", workspace=workspace).output
+    assert "1 earlier change(s)" in run("log", "H-1", "-n", "1", workspace=workspace).output
+    assert "Nothing on record" in run("log", "--since", "2999-01-01", workspace=workspace).output
+    assert run("log", "H-404", workspace=workspace).exit_code == 2
+
+
+def test_reconcile_accepts_or_undoes_outside_changes(workspace):
+    def doctor():
+        text = graph_file(workspace).read_text()
+        graph_file(workspace).write_text(text.replace('"statement": "h"', '"statement": "x"'))
+
+    doctor()
+    assert run("validate", workspace=workspace).exit_code == 1
+    assert run("reconcile", "--keep", "graph", workspace=workspace).exit_code == 2   # no reason
+    assert "Undid" in run("reconcile", "--keep", "log", workspace=workspace).output
+    assert ep.connect(workspace=workspace).get_hypothesis("H-1").data.statement == "h"
+
+    doctor()
+    accepted = CliRunner(env={"EPISTEME_AGENT_ID": "ada"}).invoke(
+        cli, ["reconcile", "--keep", "graph", "--reason", "typo", "-w", str(workspace)])
+    assert "Accepted" in accepted.output
+    shown = run("log", "H-1", workspace=workspace).output
+    assert "by ada" in shown and "reason: typo" in shown and "h → x" in shown
+    assert "already agree" in run("reconcile", "--keep", "log", workspace=workspace).output
+    assert run("validate", workspace=workspace).exit_code == 0
+
+
+def test_merge_asks_reports_and_exits_accordingly(workspace):
+    log = workspace / "project" / "data" / "transactions.jsonl"
+    common, stored, sides = log.read_text(), graph_file(workspace).read_text(), []
+    for name in ("first", "second"):
+        log.write_text(common)
+        graph_file(workspace).write_text(stored)
+        with ep.connect(workspace=workspace, raise_on_error=True) as client:
+            client.set_hypothesis("H-1", statement=name)
+            client.register_hypothesis("H-2", name)
+        sides.append(log.read_text().removeprefix(common))
+    log.write_text(f"{common}<<<<<<< HEAD\n{sides[0]}=======\n{sides[1]}>>>>>>> other\n")
+
+    undecided = run("merge", workspace=workspace)
+    assert undecided.exit_code == 1
+    assert "hypothesis H-1, statement" in undecided.output
+    assert "ours:   first" in undecided.output and "theirs: second" in undecided.output
+    merged = run("merge", "--prefer", "theirs", "--by", "ada", workspace=workspace)
+    assert merged.exit_code == 0 and "theirs is now H-2-2" in merged.output
+    assert run("merge", workspace=workspace).exit_code == 2     # nothing left to merge
+    assert "merge graph by ada" in run("log", workspace=workspace).output
+    assert run("validate", workspace=workspace).exit_code == 0
 
 
 def test_errors_leave_standard_output_empty(tmp_path):

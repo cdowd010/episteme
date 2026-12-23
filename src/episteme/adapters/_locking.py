@@ -5,7 +5,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import threading
 import time
+
+_held = threading.local()
 
 
 @contextmanager
@@ -15,17 +18,24 @@ def exclusive_lock(path: Path) -> Iterator[None]:
     Waits for any other holder. The operating system releases the lock if
     the process dies, so a crash cannot leave the file locked. The lock is
     taken on one hidden file per directory, because ``path`` itself gets
-    replaced. Locks on two files in the same directory must not be nested.
+    replaced. A thread that holds it may take it again.
 
     Args:
         path: The file being protected. Its directory is created if needed.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(path.parent / ".lock", os.O_RDWR | os.O_CREAT, 0o644)
+    directory = path.parent.resolve()
+    mine: set[Path] = _held.__dict__.setdefault("directories", set())
+    if directory in mine:
+        yield
+        return
+    descriptor = os.open(directory / ".lock", os.O_RDWR | os.O_CREAT, 0o644)
     try:
         _acquire(descriptor)
+        mine.add(directory)
         yield
     finally:
+        mine.discard(directory)
         os.close(descriptor)   # releases the lock
 
 

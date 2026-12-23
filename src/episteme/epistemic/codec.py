@@ -58,6 +58,26 @@ names to model classes.
 """
 
 
+COLLECTIONS: dict[str, str] = {
+    "parameter": "parameters",
+    "assumption": "assumptions",
+    "analysis": "analyses",
+    "objective": "objectives",
+    "hypothesis": "hypotheses",
+    "prediction": "predictions",
+    "dead_end": "dead_ends",
+    "independence_group": "independence_groups",
+    "pairwise_separation": "pairwise_separations",
+    "discovery": "discoveries",
+    "experiment": "experiments",
+    "observation": "observations",
+}
+"""Mapping of canonical resource keys to the graph attribute that holds them.
+
+The order is the one entities are stored in.
+"""
+
+
 def get_entity_class(resource: str) -> type[object]:
     """Return the model dataclass for a canonical resource name.
 
@@ -257,6 +277,10 @@ def deserialize_entity(resource: str, payload: Mapping[str, object]) -> object:
     return build_entity(resource, payload)
 
 
+_PLAIN = frozenset({str, int, float, bool, type(None)})
+"""Types that need no conversion. Not their subclasses: ``np.float64`` is a ``float``."""
+
+
 def serialize_value(value: object) -> object:
     """Recursively serialize a Python value to primitive transport values.
 
@@ -272,6 +296,9 @@ def serialize_value(value: object) -> object:
         object: A transport-friendly primitive (str, int, float, bool,
             None, list, or dict).
     """
+    if type(value) in _PLAIN:
+        return value
+
     if is_dataclass(value) and not isinstance(value, type):
         return entity_to_dict(value)
 
@@ -295,12 +322,10 @@ def serialize_value(value: object) -> object:
             for key, item_value in items
         }
 
-    # Duck-typed so the kernel keeps zero dependencies. np.float64 is a float
-    # subclass, so primitives are excluded only by exact type.
-    if type(value) not in (str, int, float, bool, type(None)):
-        to_builtin = getattr(value, "tolist", None)
-        if callable(to_builtin):
-            return serialize_value(to_builtin())
+    # Duck-typed so the kernel keeps zero dependencies.
+    to_builtin = getattr(value, "tolist", None)
+    if callable(to_builtin):
+        return serialize_value(to_builtin())
 
     return value
 

@@ -1,7 +1,7 @@
 """Service protocols that act on an epistemic graph."""
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from typing import Protocol
 
 from ._ports_graph import EpistemicGraphPort
@@ -88,6 +88,8 @@ class TransactionLog(Protocol):
         agent_id: str | None = None,
         transaction_id: str | None = None,
         timestamp: str | None = None,
+        changes: Mapping[str, object] | None = None,
+        reason: str | None = None,
     ) -> str:
         """Record a completed operation and return its transaction ID.
 
@@ -104,11 +106,18 @@ class TransactionLog(Protocol):
             transaction_id: ID to use instead of generating one. For
                 implementations that hand entries on to another log.
             timestamp: ISO 8601 time to use instead of now. As above.
+            changes: Everything the operation changed, with the old and new
+                values, in the form described in ``history.py``.
+            reason: Why it was done, where that is asked for.
 
         Returns:
             str: A unique transaction ID for this log entry (e.g. a
                 UUID or monotonic counter string).
         """
+        ...
+
+    def entries(self) -> Iterator[Mapping[str, object]]:
+        """Return the entries recorded so far, oldest first."""
         ...
 
 

@@ -16,7 +16,9 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 import episteme as ep
 from episteme.interfaces.mcp.server import build_server
 
-READ_TOOLS = {"describe", "get", "list", "query", "evidence", "status", "validate"}
+READ_TOOLS = {
+    "describe", "get", "list", "query", "evidence", "status", "validate", "history",
+}
 WRITE_TOOLS = {"register", "record_run", "set", "transition", "remove", "apply"}
 
 PREDICTION = {
@@ -129,6 +131,15 @@ def test_list_can_be_kept_short(ran):
     listed = ran.list(resource="hypothesis", only=["id", "status"])
     assert listed["data"]["items"] == [{"id": "H-1", "status": "active"}]
     assert "nme" in ran.list(resource="hypothesis", only=["nme"])["message"]
+
+
+def test_history_shows_what_changed(ran):
+    ran.set(resource="hypothesis", id="H-1", fields={"statement": "better"})
+    latest = ran.history(id="H-1", limit=1)["data"]["items"]
+    assert latest[0]["changes"] == {"statement": ["h", "better"]}
+    assert latest[0]["who"] == "bot-1"
+    assert ran.history(agent_id="nobody")["data"]["count"] == 0
+    assert ran.history(id="nope")["status"] == "error"
 
 
 def test_validate_filters_by_severity_but_counts_everything(ran):

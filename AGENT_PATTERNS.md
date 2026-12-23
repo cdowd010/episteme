@@ -28,7 +28,7 @@ episteme-mcp --workspace path/to/project --agent-id researcher-1
 
 | Tools for reading | Tools for writing |
 |---|---|
-| `describe`, `get`, `list`, `query`, `evidence`, `status`, `validate` | `register`, `record_run`, `set`, `transition`, `remove`, `apply` |
+| `describe`, `get`, `list`, `query`, `evidence`, `history`, `status`, `validate` | `register`, `record_run`, `set`, `transition`, `remove`, `apply` |
 
 Each call opens the graph, does one thing, and saves. Agents and people can work on the same project at the same time: changes to different things are combined, and changes to the same thing come back as a `conflict`, with nothing saved.
 
@@ -75,7 +75,8 @@ A read-only server does not have the writing tools at all. What the reviewer sho
 | Which results are stale? | `validate`: "Analysis result is stale" |
 | Which analyses were never reported on? | `list` with `resource: "analysis"` and `only: ["id", "last_result"]` |
 | What would fall if this prediction were refuted? | `query` with `refutation_impact` |
-| Has the history been altered? | `validate`, findings whose source is `transactions.jsonl` |
+| What did this say before, and who changed it? | `history` with the entity's ID |
+| Has the record been altered? | `validate`, findings whose source is `transactions.jsonl` or `graph.json` |
 
 To settle a self-attested adjudication, a second party with write access and its own ID records a rationale of its own:
 
@@ -177,7 +178,9 @@ A policy might read: *supersede when the prediction was badly specified; retract
 
 | Attempt | What shows it |
 |---|---|
+| Changing an entity | The log keeps the old and the new value, the time, and who did it. `history` shows them |
 | Editing or deleting an entry in the transaction log | The hash chain breaks, and `validate` names the line |
+| Editing the graph file directly, or cutting entries off the end of the log | The two no longer agree, and `validate` names each difference |
 | Editing evidence after a decision was based on it | The rationale holds a hash of the evidence as it was |
 | Confirming your own results | WARNING that asks for an independent reviewer |
 | Confirming what the numbers contradict | WARNING with the distance in combined uncertainties |
@@ -185,4 +188,8 @@ A policy might read: *supersede when the prediction was badly specified; retract
 | Dropping an inconvenient observation | WARNING that names it. Refused for agents |
 | Counting the same evidence twice | Blocked, unless a pairwise separation gives a reason that others can judge |
 
-Two things are beyond the log's reach on its own: entries cut off at the end, and someone rewriting the whole file from the altered entry on. Keeping the latest entry's hash somewhere else closes that gap. Committing the project's data folder to git does it in passing.
+One thing is beyond the reach of these checks: someone who rewrites both the log, from the altered entry on, and the graph to match. Keeping the latest entry's hash somewhere else closes that gap. Committing the project's data folder to git does it in passing.
+
+An agent with access to the files could go around the gateway and edit them. That is noticed, but not prevented. To prevent it, run the agent where it reaches only the MCP server.
+
+An agent cannot settle such a difference, or merge branches, over MCP: `episteme reconcile` and `episteme merge` are commands for a person.

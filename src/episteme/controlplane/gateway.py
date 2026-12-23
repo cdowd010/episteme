@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 
 from ._gateway_catalog import QUERY_SPECS, RESOURCE_SPECS, ResourceSpec
@@ -42,6 +42,7 @@ from ..epistemic.codec import (
     serialize_value,
     status_enum_type,
 )
+from ..epistemic.history import Changes, changes_between, visible_changes
 from ..epistemic.ports import (
     EpistemicGraphPort,
     PayloadValidator,
@@ -100,10 +101,12 @@ class _Unsaved:
     mutation: Mutation
     before: Mapping[str, object]
     identifier: str
+    transaction_id: str | None
+    changes: Changes
 
     @classmethod
-    def of(cls, step: _Step) -> _Unsaved:
-        return cls(step.mutation, step.before, step.identifier)
+    def of(cls, step: _Step, transaction_id: str | None, changes: Changes) -> _Unsaved:
+        return cls(step.mutation, step.before, step.identifier, transaction_id, changes)
 
 
 class Gateway:
@@ -164,6 +167,13 @@ class Gateway:
     def unsaved(self) -> list[Mutation]:
         """Mutations committed since the graph was last loaded or saved."""
         return [entry.mutation for entry in self._unsaved]
+
+    @property
+    def unsaved_changes(self) -> dict[str, Changes]:
+        """What each unsaved mutation changed, by its transaction ID."""
+        return {
+            entry.transaction_id: entry.changes for entry in self._unsaved if entry.transaction_id
+        }
 
     def validate(self) -> list[Finding]:
         """Run domain validation against the current in-memory graph.
@@ -515,6 +525,53 @@ class Gateway:
             "ok", False, f"Described {resource}", data=describe_resource(resource)
         )
 
+    def history(
+        self,
+        identifier: str | None = None,
+        *,
+        resource: str | None = None,
+        agent_id: str | None = None,
+        since: date | str | None = None,
+        limit: int | None = None,
+    ) -> GatewayResult:
+        """Show what was changed, when, and by whom.
+
+        Changes that were made before the log kept old and new values are
+        listed without them.
+
+        Args:
+            identifier: Only changes that affected the entity with this ID.
+            resource: Only changes to this kind of entity.
+            agent_id: Only changes by this person or agent.
+            since: Only changes from this date on.
+            limit: At most this many, the latest ones.
+
+        Returns:
+            GatewayResult: ``data["items"]`` is the changes, latest first.
+                Each has ``when``, ``who``, ``operation``, ``resource``,
+                ``id``, and ``changes``: old and new value by field. For an
+                ``identifier``, they are those of that entity, also when the
+                operation was on another one.
+        """
+        if self._transaction_log is None:
+            return self._error_result("There is no log here: it is kept in a workspace")
+        if resource is not None and resource not in RESOURCE_SPECS:
+            return self._error_result(f"Unknown resource: {resource!r}")
+        items = []
+        for entry in self._transaction_log.entries():
+            if agent_id is not None and entry.get("agent_id") != agent_id:
+                continue
+            if since is not None and str(entry["timestamp"])[:10] < str(since)[:10]:
+                continue
+            items.extend(_told(entry, resource, identifier))
+        if identifier is not None and not items:
+            return self._error_result(f"No change to {identifier!r} is on record")
+        items.reverse()
+        return GatewayResult(
+            "ok", False, f"Found {len(items)} change(s)",
+            data={"items": items[:limit], "count": len(items)},
+        )
+
     # ── Working with stored graphs ────────────────────────────────
 
     def adopt(self, graph: EpistemicGraphPort) -> None:
@@ -573,7 +630,10 @@ class Gateway:
             return self._blocked_result(blocking, introduced)
         self._graph = current
         self._known = (current, after)
-        self._unsaved = [_Unsaved.of(step) for step in steps]
+        self._unsaved = [
+            _Unsaved.of(step, original.transaction_id, changes_between(step.previous, step.graph))
+            for step, original in zip(steps, self._unsaved)
+        ]
         return GatewayResult("ok", bool(steps), f"Rebased {len(steps)} mutation(s)", introduced)
 
     def restore(self, graph: EpistemicGraphPort, label: str) -> GatewayResult:
@@ -784,6 +844,7 @@ class Gateway:
                 parsed.last_result,
                 git_sha=parsed.last_result_sha,
                 result_date=parsed.last_result_date,
+                parameters=mutation.payload.get("parameters"),
             ),
             operation="record_analysis_result",
             identifier=identifier,
@@ -808,7 +869,7 @@ class Gateway:
         status = entity.get("status")
         invalidating = self._resource_spec(mutation.resource).invalidating_statuses
         return _Step(
-            mutation=mutation,
+            mutation=_settled(mutation, entity),
             before=before,
             previous=previous,
             graph=graph,
@@ -847,21 +908,25 @@ class Gateway:
             return GatewayResult("ok", False, message, introduced, data=data)
 
         transaction_id: str | None = None
-        if self._transaction_log is not None:
-            try:
-                for step in steps:
+        unsaved = []
+        for step in steps:
+            changes = changes_between(step.previous, step.graph)
+            if self._transaction_log is not None:
+                try:
                     transaction_id = self._transaction_log.append(
                         step.operation,
                         step.identifier,
                         step.mutation.resource,
                         payload_hash=content_hash(step.mutation.payload),
                         agent_id=self._agent_id,
+                        changes=changes,
                     )
-            except OSError as exc:
-                return self._error_result(f"Could not write the transaction log: {exc}")
+                except OSError as exc:
+                    return self._error_result(f"Could not write the transaction log: {exc}")
+            unsaved.append(_Unsaved.of(step, transaction_id, changes))
         self._graph = steps[-1].graph
         self._known = (self._graph, after)
-        self._unsaved.extend(_Unsaved.of(step) for step in steps)
+        self._unsaved.extend(unsaved)
         return GatewayResult("ok", True, message, introduced, transaction_id, data)
 
     def _check(
@@ -1078,6 +1143,62 @@ class Gateway:
             message=message,
             findings=findings or [],
         )
+
+
+def _told(
+    entry: Mapping[str, object], resource: str | None, identifier: str | None
+) -> list[dict[str, object]]:
+    """Return what a log entry says about the entities asked for.
+
+    Without an ID, that is one item for what the operation was about. With
+    one, it is an item if that entity was affected in any way.
+    """
+    changes = entry.get("changes") or {}
+    about = f"{entry['resource_type']}/{entry['identifier']}"
+    wanted = [about]
+    if identifier is not None:
+        wanted = [key for key in {about: None, **changes} if key.partition("/")[2] == identifier]
+    items = []
+    for key in wanted:
+        kind = key.partition("/")[0]
+        if resource is not None and kind != resource:
+            continue
+        visible = visible_changes(key, changes[key]) if key in changes else {}
+        if key != about and not visible:
+            continue    # only its links to other entities were kept up
+        items.append({
+            "when": entry["timestamp"],
+            "who": entry.get("agent_id"),
+            "operation": entry["operation"],
+            "resource": entry["resource_type"],
+            "id": entry["identifier"],
+            **({"reason": entry["reason"]} if entry.get("reason") else {}),
+            "changes": {name: list(pair) for name, pair in visible.items()},
+            "transaction_id": entry["transaction_id"],
+        })
+    return items
+
+
+def _settled(mutation: Mutation, entity: Mapping[str, object]) -> Mutation:
+    """Fix what a mutation rests on to what that was when it was made.
+
+    Replayed on a newer graph, a result would otherwise be taken to be
+    computed with parameter values that came later, and a decision to be based
+    on evidence as it was edited since.
+    """
+    payload = dict(mutation.payload)
+    if mutation.verb == "record_result":
+        payload["parameters"] = entity["last_result_parameters"]
+    elif payload.get("adjudication_rationale") is not None:
+        payload["adjudication_rationale"] = {
+            "text": entity["adjudication_rationale"]["text"],
+            **(payload["adjudication_rationale"]
+               if isinstance(payload["adjudication_rationale"], Mapping) else {}),
+            "evidence_refs": entity["adjudication_rationale"]["evidence_refs"],
+        }
+    else:
+        return mutation
+    return replace(mutation, payload=payload)
 
 
 def _finding_key(finding: Finding) -> tuple[Severity, str, str]:

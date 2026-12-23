@@ -22,31 +22,14 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 from typing import Any
 
 from ._locking import exclusive_lock
-from ..epistemic.codec import build_entity, entity_to_dict
+from ..epistemic.codec import COLLECTIONS, build_entity, entity_to_dict
 from ..epistemic.errors import VersionConflictError
 from ..epistemic.graph import EpistemicGraph
 from ..epistemic.ports import EpistemicGraphPort
-
-# Resource key and the collection it is stored under. Entities are written and
-# read directly rather than through register_*, so the order is only cosmetic.
-COLLECTIONS = {
-    "parameter": "parameters",
-    "assumption": "assumptions",
-    "analysis": "analyses",
-    "objective": "objectives",
-    "hypothesis": "hypotheses",
-    "prediction": "predictions",
-    "dead_end": "dead_ends",
-    "independence_group": "independence_groups",
-    "pairwise_separation": "pairwise_separations",
-    "discovery": "discoveries",
-    "experiment": "experiments",
-    "observation": "observations",
-}
-
 
 def graph_to_dict(graph: EpistemicGraphPort, version: int) -> dict[str, Any]:
     """Return the graph in the form in which it is stored.
@@ -105,9 +88,14 @@ class JsonRepository:
         if not self._path.exists():
             return EpistemicGraph()
 
+        text = self._path.read_text(encoding="utf-8")
         try:
-            raw: dict[str, Any] = json.loads(self._path.read_text(encoding="utf-8"))
+            raw: dict[str, Any] = json.loads(text)
         except json.JSONDecodeError as exc:
+            if re.search(r"^<{7} ", text, re.M):
+                raise ValueError(
+                    f"{self._path} has conflicts from a git merge: run 'episteme merge'"
+                ) from exc
             raise ValueError(f"{self._path} is not valid JSON: {exc}") from exc
 
         # Entities are placed directly rather than through register_* so that
@@ -123,7 +111,10 @@ class JsonRepository:
                     name = entry.get("id") if isinstance(entry, dict) else entry
                     raise ValueError(f"{self._path}: cannot read {resource} {name!r}: {exc}") from exc
                 if entity.id in entities:
-                    raise ValueError(f"{self._path}: {resource} {entity.id!r} appears twice")
+                    raise ValueError(
+                        f"{self._path}: {resource} {entity.id!r} appears twice. "
+                        f"If this is from a git merge, run 'episteme merge'"
+                    )
                 entities[entity.id] = entity
 
         return EpistemicGraph(version=int(raw.get("version", 0)), **collections)

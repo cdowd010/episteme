@@ -194,10 +194,44 @@ episteme health              # the overall verdict
 episteme validate            # every finding
 episteme snapshot save phase-1
 episteme snapshot load phase-1
+episteme log H-001           # how a hypothesis came to say what it says
 ```
 
 Every command takes `--json` and `--workspace PATH`. `health` and `validate`
 exit with 1 if anything is CRITICAL, so they can guard a commit or a pipeline.
+
+### History
+
+Every saved change goes into a log next to the graph, with the old and the new
+value of each field, the time, and who made it. `episteme log` shows it, and so
+does `client.history()`:
+
+```
+2026-03-02 14:10 update hypothesis H-001 by ada
+    statement: Catalyst X increases yield by 15% → Catalyst X increases yield by 10-20%
+```
+
+The entries are chained by hashes, and all of them together add up to the
+graph. `episteme validate` checks both, so it notices an altered log as well as
+a graph file that was edited by hand. `episteme reconcile` then accepts the
+edit, with a reason, or undoes it.
+
+Text that you change or remove can still be read in the log. Do not put
+anything into the graph that must not stay there, such as names of patients.
+
+**Branches.** Commit `project/data/` to git along with your code. When two
+branches both changed the graph, git reports a conflict in these files, and one
+command combines them:
+
+```bash
+git merge other-branch
+episteme merge
+git add project/data && git commit
+```
+
+It merges what the changes mean, not lines of text. It asks only about a field
+that both branches gave a different value, keeps both of two entities that were
+given the same ID, and logs the result.
 
 ### Documents
 
@@ -290,7 +324,9 @@ pytest --cov     # with coverage
   based on and the name of who made it, so later edits and self-attestation show
 - **Shared use**: changes from several sessions are combined when they touch
   different things, and refused when they conflict
-- **Tamper-evident history**: every saved change goes into a hash-chained log
+- **Tamper-evident history**: who changed what and when, with old and new values,
+  in a hash-chained log. Edits that went around Episteme are noticed
+- **Branches**: combine two versions of a graph after a git merge
 - **Snapshots**: keep a named copy of the graph and go back to it
 - **Documents**: generated Markdown pages, tables inside your own documents that
   stay in step with the graph, and exports to CSV and JSON
@@ -346,15 +382,15 @@ the center:
 +-------------v-----------+  +--v--------------------------+
 |  Client                 |  |  View Services              |
 |  EpistemeClient,        |  |  health . status . metrics  |
-|  persistence, typed     |  |  evidence . markdown        |
-|  helpers                |  |  (read-only, kernel only)   |
+|  Workspace, persistence,|  |  evidence . markdown        |
+|  typed helpers          |  |  (read-only, kernel only)   |
 +-------------+-----------+  +--+--------------------------+
               |                  |
 +-------------v-----------+     |
 |  Control Plane          |     |
 |  gateway . validate .   |     |
-|  check . export .       |     |
-|  prose . render         |     |
+|  check . merge .        |     |
+|  export . prose . render|     |
 +-------------+-----------+     |
               |                 |
 +-------------v-----------------v---------+

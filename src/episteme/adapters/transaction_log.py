@@ -8,23 +8,32 @@ File format, one JSON object per line::
 
     {"transaction_id": "...", "operation": "register_hypothesis", "resource_type": "hypothesis",
      "identifier": "H-001", "timestamp": "2026-01-15T10:30:00+00:00", "payload_hash": "9f86d0...",
-     "agent_id": "alice"}
+     "agent_id": "alice", "changes": {"hypothesis/H-001": [null, {"id": "H-001", "statement": "..."}]}}
 
-``HashChainedTransactionLog`` adds ``prev_hash`` and ``entry_hash``, which
+``changes`` holds the old and new values of everything that changed (see
+``epistemic/history.py``). Text that has been replaced or removed can therefore
+still be read in the log. ``HashChainedTransactionLog`` adds ``prev_hash`` and ``entry_hash``, which
 make later edits to the file detectable.
 """
 from __future__ import annotations
 
+from collections.abc import Iterator, Mapping
 import json
 import os
+import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
 from ._locking import exclusive_lock
 from ..epistemic.codec import content_hash
-from ..epistemic.ports import TransactionLog
+from ..epistemic.history import BASELINE, GENESIS, graph_state, state_changes
+from ..epistemic.ports import EpistemicGraphPort
 from ..epistemic.types import Finding, Severity
+
+
+CONFLICT_MARKER = re.compile(r"(<{7}|\|{7}|={7}|>{7})( |$)")
+"""A line that git adds to a file it could not merge."""
 
 
 class JsonlTransactionLog:
@@ -55,6 +64,8 @@ class JsonlTransactionLog:
         agent_id: str | None = None,
         transaction_id: str | None = None,
         timestamp: str | None = None,
+        changes: Mapping[str, object] | None = None,
+        reason: str | None = None,
     ) -> str:
         """Record a completed operation and return its transaction ID.
 
@@ -68,6 +79,8 @@ class JsonlTransactionLog:
             agent_id: Identity of the person or agent responsible.
             transaction_id: ID to use. Defaults to a new UUID4.
             timestamp: ISO 8601 time to use. Defaults to now, in UTC.
+            changes: Everything the operation changed, with old and new values.
+            reason: Why it was done.
 
         Returns:
             str: The transaction ID of this log entry.
@@ -77,86 +90,32 @@ class JsonlTransactionLog:
             "operation": operation,
             "resource_type": resource_type,
             "identifier": identifier,
-            "timestamp": timestamp or datetime.now(timezone.utc).isoformat(),
+            "timestamp": timestamp or _now(),
             "payload_hash": payload_hash,
             "agent_id": agent_id,
         }
+        optional = {"changes": changes, "reason": reason}
+        entry.update({name: value for name, value in optional.items() if value is not None})
         self._write(entry)
         return entry["transaction_id"]
 
-    def _write(self, entry: dict[str, object]) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        with self._path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(entry) + "\n")
+    def entries(self) -> Iterator[dict[str, object]]:
+        """Return the entries, oldest first, without lines that cannot be read."""
+        for _, _, entry in self._lines():
+            if entry is not None:
+                yield entry
 
+    def last_entry(self) -> dict[str, object] | None:
+        """Return the latest entry without reading the rest of the file."""
+        return _parse(self._last_line())
 
-class HashChainedTransactionLog(JsonlTransactionLog):
-    """A transaction log in which past entries cannot be altered unnoticed.
-
-    Every entry carries the hash of the one before it, so changing, removing,
-    or reordering any entry breaks the chain from there on. ``verify`` finds
-    the break.
-
-    What this cannot detect on its own is entries cut off the end, or someone
-    rewriting the whole file from the altered entry onwards. Keeping the
-    latest ``head`` somewhere else, a commit for example, closes that gap.
-
-    Entries written before chaining was in use are tolerated at the start of
-    the file, and are covered by the chain from the first chained entry on.
-    """
-
-    @property
-    def head(self) -> str:
-        """Hash of the latest entry, or 64 zeros for an empty log."""
-        return self._hash_of(self._last_line())
-
-    def verify(self) -> list[Finding]:
-        """Check the chain from start to end.
-
-        Returns:
-            list[Finding]: One CRITICAL finding per break. Empty means that
-                no entry has been altered since it was written.
-        """
+    def _lines(self) -> Iterator[tuple[int, str, dict[str, object] | None]]:
+        """Return each line's number and text, and its entry if it holds one."""
         if not self._path.exists():
-            return []
-        findings: list[Finding] = []
-        previous: str | None = None
-        chained = False
+            return
         with self._path.open(encoding="utf-8") as fh:
             for number, line in enumerate(fh, start=1):
-                source = f"{self._path.name}:{number}"
-                try:
-                    entry = json.loads(line)
-                    recorded = entry.pop("entry_hash", None)
-                except (ValueError, TypeError, AttributeError):
-                    findings.append(Finding(Severity.CRITICAL, source, "Entry is not readable"))
-                    previous = self._hash_of(line)
-                    continue
-                if recorded is None:
-                    if chained:
-                        findings.append(Finding(
-                            Severity.CRITICAL, source, "Entry has been added outside the chain"
-                        ))
-                else:
-                    chained = True
-                    if recorded != content_hash(entry):
-                        findings.append(Finding(
-                            Severity.CRITICAL, source, "Entry has been altered since it was written"
-                        ))
-                    if entry.get("prev_hash") != (previous or _GENESIS):
-                        findings.append(Finding(
-                            Severity.CRITICAL, source,
-                            "Entry does not follow on from the one before it: "
-                            "something was altered, removed, or reordered",
-                        ))
-                previous = self._hash_of(line)
-        return findings
-
-    def _write(self, entry: dict[str, object]) -> None:
-        with exclusive_lock(self._path):
-            entry["prev_hash"] = self.head
-            entry["entry_hash"] = content_hash(entry)
-            super()._write(entry)
+                yield number, line, _parse(line)
 
     def _last_line(self) -> str:
         """Read the last line without reading the rest of the file."""
@@ -173,16 +132,146 @@ class HashChainedTransactionLog(JsonlTransactionLog):
         lines = tail.rstrip(b"\n").splitlines()
         return lines[-1].decode("utf-8") if lines else ""
 
-    @staticmethod
-    def _hash_of(line: str) -> str:
-        """Return a line's own hash, or a hash of its text if it has none."""
-        line = line.strip()
-        if not line:
-            return _GENESIS
-        try:
-            return json.loads(line)["entry_hash"]
-        except (ValueError, KeyError, TypeError):
-            return content_hash(line)
+    def require_no_conflicts(self) -> None:
+        """Refuse to go on if git has left a merge conflict in the file.
+
+        Raises:
+            ValueError: If it has. Entries added now would follow on from
+                lines that are about to be deleted.
+        """
+        if CONFLICT_MARKER.match(self._last_line()):
+            raise ValueError(f"{self._path} has conflicts from a git merge: run 'episteme merge'")
+
+    def _write(self, entry: dict[str, object]) -> None:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        with self._path.open("a+b") as fh:
+            if fh.tell():
+                fh.seek(-1, os.SEEK_END)
+                if fh.read(1) != b"\n":
+                    fh.write(b"\n")    # an entry that a crash cut short
+            fh.write(json.dumps(entry).encode("utf-8") + b"\n")
+
+
+class HashChainedTransactionLog(JsonlTransactionLog):
+    """A transaction log in which past entries cannot be altered unnoticed.
+
+    Every entry carries the hash of the one before it, so changing, removing,
+    or reordering any entry breaks the chain from there on. ``verify`` finds
+    the break.
+
+    When two copies of a log went separate ways, both continue from the same
+    entry. ``join`` adds one that follows on from both.
+
+    What this cannot detect on its own is entries cut off the end, or someone
+    rewriting the whole file from the altered entry onwards. Entries cut off
+    show when the log is compared with the graph. Keeping the latest ``head``
+    somewhere else, a commit for example, closes the other gap.
+
+    Entries written before chaining was in use are tolerated at the start of
+    the file, and are covered by the chain from the first chained entry on.
+    """
+
+    @property
+    def head(self) -> str:
+        """Hash of the latest entry, or 64 zeros for an empty log."""
+        line = self._last_line()
+        return _own_hash(line, _parse(line)) if line else GENESIS
+
+    def entries(self) -> Iterator[dict[str, object]]:
+        """Return the entries, oldest first, each with its place in the chain."""
+        previous = GENESIS
+        for _, line, entry in self._lines():
+            own = _own_hash(line, entry)
+            if entry is not None:
+                yield {"prev_hash": previous, **entry, "entry_hash": own}
+            previous = own
+
+    def join(
+        self,
+        main: str,
+        merged: str,
+        *,
+        changes: Mapping[str, object],
+        agent_id: str | None = None,
+    ) -> str:
+        """Add an entry that follows on from two others, ending their separation.
+
+        Args:
+            main: Hash of the last entry of one history.
+            merged: Hash of the last entry of the other.
+            changes: What turns the state after ``main`` into the joint one.
+            agent_id: Identity of the person or agent responsible.
+
+        Returns:
+            str: Hash of the new entry.
+        """
+        entry = {
+            "transaction_id": str(uuid.uuid4()),
+            "operation": "merge",
+            "resource_type": "graph",
+            "identifier": "graph",
+            "timestamp": _now(),
+            "agent_id": agent_id,
+            "changes": changes,
+            "prev_hash": main,
+            "merged_hash": merged,
+        }
+        self._write(entry)
+        return entry["entry_hash"]
+
+    def verify(self) -> list[Finding]:
+        """Check the chain from start to end.
+
+        Returns:
+            list[Finding]: One CRITICAL finding per break, or one if separate
+                histories were brought together without being joined. Empty
+                means that no entry has been altered since it was written.
+        """
+        findings: list[Finding] = []
+
+        def report(number: int, message: str) -> None:
+            findings.append(Finding(Severity.CRITICAL, f"{self._path.name}:{number}", message))
+
+        previous = GENESIS
+        known, ends = {GENESIS}, {GENESIS}
+        chained = False
+        for number, line, entry in self._lines():
+            own = _own_hash(line, entry)
+            follows = {previous}
+            if CONFLICT_MARKER.match(line):
+                report(number, "There is a conflict from a git merge: run 'episteme merge'")
+            elif entry is None:
+                report(number, "Entry is not readable")
+            elif "entry_hash" not in entry:
+                if chained:
+                    report(number, "Entry has been added outside the chain")
+            else:
+                chained = True
+                recorded = entry.pop("entry_hash")
+                follows = {entry.get("prev_hash"), entry.get("merged_hash")} - {None}
+                if recorded != content_hash(entry):
+                    report(number, "Entry has been altered since it was written")
+                if not follows or not follows <= known:
+                    report(
+                        number, "Entry does not follow on from the one before it: "
+                        "something was altered, removed, or reordered",
+                    )
+            known.add(own)
+            ends = ends - follows | {own}
+            previous = own
+        if len(ends) > 1 and not findings:
+            findings.append(Finding(
+                Severity.CRITICAL, self._path.name,
+                f"{len(ends)} separate histories have been brought together, by a git merge "
+                f"for example. Run 'episteme merge' to combine them",
+            ))
+        return findings
+
+    def _write(self, entry: dict[str, object]) -> None:
+        with exclusive_lock(self._path):
+            entry.setdefault("prev_hash", self.head)
+            entry["entry_hash"] = content_hash(entry)
+            super()._write(entry)
 
 
 class BufferedTransactionLog:
@@ -196,7 +285,7 @@ class BufferedTransactionLog:
         log: The log that entries go to on ``flush``.
     """
 
-    def __init__(self, log: TransactionLog) -> None:
+    def __init__(self, log: JsonlTransactionLog) -> None:
         self._log = log
         self._pending: list[dict[str, object]] = []
 
@@ -210,6 +299,8 @@ class BufferedTransactionLog:
         agent_id: str | None = None,
         transaction_id: str | None = None,
         timestamp: str | None = None,
+        changes: Mapping[str, object] | None = None,
+        reason: str | None = None,
     ) -> str:
         """Hold an entry back, returning the ID it will be logged under."""
         transaction_id = transaction_id or str(uuid.uuid4())
@@ -220,12 +311,58 @@ class BufferedTransactionLog:
             "payload_hash": payload_hash,
             "agent_id": agent_id,
             "transaction_id": transaction_id,
-            "timestamp": timestamp or datetime.now(timezone.utc).isoformat(),
+            "timestamp": timestamp or _now(),
+            "changes": changes,
+            "reason": reason,
         })
         return transaction_id
 
-    def flush(self) -> None:
-        """Write the held entries to the underlying log."""
+    def entries(self) -> Iterator[Mapping[str, object]]:
+        """Return the entries in the underlying log, then the held ones."""
+        yield from self._log.entries()
+        yield from self._pending
+
+    @property
+    def pending(self) -> bool:
+        """Whether any entries are held."""
+        return bool(self._pending)
+
+    def require_no_conflicts(self) -> None:
+        """Refuse to go on if git has left a merge conflict in the log."""
+        self._log.require_no_conflicts()
+
+    def amend(self, changes: Mapping[str, Mapping[str, object]]) -> None:
+        """Replace what held entries say has changed.
+
+        For when they turn out to apply to a newer graph than the one they
+        were made on.
+
+        Args:
+            changes: The new ``changes`` by transaction ID.
+        """
+        for entry in self._pending:
+            entry["changes"] = changes.get(entry["transaction_id"], entry["changes"])
+
+    def flush(self, before: EpistemicGraphPort | None = None) -> None:
+        """Write the held entries to the underlying log.
+
+        If the log does not account for the graph so far, because it was
+        started later or is from an older version, an entry with the whole
+        graph comes first.
+
+        Args:
+            before: The graph that the held entries were applied to.
+        """
+        if not self._pending:
+            return
+        if before is not None:
+            last = self._log.last_entry() or {}
+            state = {} if "changes" in last else graph_state(before)
+            if last and "changes" not in last or state:
+                self._log.append(
+                    BASELINE, "graph", "graph", agent_id=self._pending[0]["agent_id"],
+                    timestamp=self._pending[0]["timestamp"], changes=state_changes({}, state),
+                )
         while self._pending:
             self._log.append(**self._pending[0])
             self._pending.pop(0)
@@ -235,6 +372,22 @@ class BufferedTransactionLog:
         self._pending.clear()
 
 
-_GENESIS = "0" * 64
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _parse(line: str) -> dict[str, object] | None:
+    """Return the entry a line holds, or ``None`` if it does not hold one."""
+    try:
+        entry = json.loads(line)
+    except ValueError:
+        return None
+    return entry if isinstance(entry, dict) else None
+
+
+def _own_hash(line: str, entry: dict[str, object] | None) -> str:
+    """Return an entry's own hash, or a hash of its line if it has none."""
+    return (entry or {}).get("entry_hash") or content_hash(line.strip())
+
 
 __all__ = ["BufferedTransactionLog", "HashChainedTransactionLog", "JsonlTransactionLog"]
