@@ -6,10 +6,9 @@
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Status: Early Development](https://img.shields.io/badge/status-early%20development-orange.svg)](TRACKER.md)
 
-> **Early development.** The epistemic kernel is implemented and tested
-> (11 entity types, 31 validators, 112 tests). The Python API, persistence,
-> and interface layers are in progress.
-> See [TRACKER.md](TRACKER.md) for current build status.
+> **Early development.** The Python API, persistence, command line, and MCP
+> server work and are tested. Interfaces and the file format may still change.
+> See [TRACKER.md](TRACKER.md) for what is done and what is planned.
 
 ---
 
@@ -32,7 +31,7 @@ and project management software all sidestep it.
 
 Episteme fills that gap. It is a versioned, graph-structured registry of your
 **epistemic chain**: every hypothesis, assumption, prediction, observation,
-analysis, parameter, objective, discovery, and dead end. Hard invariants keep
+experiment, analysis, parameter, objective, discovery, and dead end. Hard invariants keep
 the graph consistent as research evolves. Validators surface structural facts
 about the graph (missing links, untested assumptions, stale analyses,
 compromised observation bases, supersession inconsistencies) so you can act on
@@ -58,11 +57,11 @@ But the architecture is designed from day one for a second mode of operation:
 | Mode | Who drives | What it does |
 |------|-----------|-------------|
 | **Manual** | Human researcher | Episteme is a library. Register entities, run validators, query the graph. No AI required. |
-| **Assistant** | Human, AI helps | The AI acts as an epistemic bookkeeper: registers hypotheses, surfaces validator findings as a Socratic checklist, blocks changes that would create cycles or orphan evidence. |
+| **Assistant** | Human, AI helps | The AI acts as an epistemic bookkeeper: registers hypotheses, surfaces validator findings as a Socratic checklist, and raises what would create cycles or orphan evidence. |
 | **Hybrid** | Human sets scope, AI executes | Human defines objectives and assumptions, AI runs N analysis cycles autonomously. Human returns to a fully versioned, queryable graph showing every reasoning step. |
 | **Autonomous** | AI agent, human supervises | AI is given an `Objective` and runs the full research cycle. The invariant logic gate prevents it from advancing its state without valid epistemic reasoning. |
 | **Inductive** | AI, data-driven | Mines existing observations for patterns and surfaces candidate hypotheses. For domains where data precedes theory. |
-| **Adversarial** | AI critic | Red-teams the current graph by finding weak assumptions, thin test coverage, and disputed evidence bases. The 31 validators are a built-in red-team toolkit. |
+| **Adversarial** | AI critic | Red-teams the current graph by finding weak assumptions, thin test coverage, and disputed evidence bases. The 35 validators are a built-in red-team toolkit. |
 | **Archivist** | AI, retrospective | Constructs an epistemic graph from existing research (papers, logs, reports), formalizing reasoning chains that were never recorded. |
 | **Peer Reviewer** | AI, read-only | Produces a structured audit report from a completed graph. Analogous to journal peer review. |
 
@@ -70,13 +69,14 @@ But the architecture is designed from day one for a second mode of operation:
 
 **Structural constraint as a form of AI safety.** Most AI safety work operates
 at the output layer: RLHF, output filtering, guardrails on responses.
-Episteme operates at the *reasoning* layer. The kernel enforces 31+
+Episteme operates at the *reasoning* layer. The gateway checks 35
 invariants on every write. An agent using Episteme as its world model cannot
 silently hallucinate progress; it must register a hypothesis, derive a
 prediction, obtain an observation, and feed it back through the Gateway.
-The Gateway blocks circular reasoning, orphaned predictions, invalid
-transitions, and self-contradictory evidence claims. This constrains what
-gets recorded as the agent's *internal state*, not just what it outputs.
+The Gateway blocks circular reasoning, references to things that do not
+exist, invalid transitions, and self-contradictory evidence claims. This
+constrains what gets recorded as the agent's *internal state*, not just what it
+outputs.
 
 **Queryable long-term memory.** A large research graph (200 hypotheses, 800
 predictions, 2000 observations) does not fit in a context window. But the
@@ -91,6 +91,8 @@ swarms: a primary researcher agent, a QC agent running validators against the
 primary's graph (structural peer review), and domain-specialized agents
 querying specific graph slices, all sharing one source of truth.
 
+[AGENT_PATTERNS.md](AGENT_PATTERNS.md) shows how to set these up.
+
 ---
 
 ## Quick Start
@@ -98,13 +100,16 @@ querying specific graph slices, all sharing one source of truth.
 ```bash
 git clone https://github.com/cdowd010/episteme
 cd episteme
-pip install -e ".[dev]"
+pip install -e ".[cli,mcp]"
 ```
+
+The library itself has no dependencies. `cli` and `mcp` add what the command
+line and the MCP server need; leave out what you do not use.
 
 ```python
 import episteme as ep
 
-with ep.connect() as client:
+with ep.connect(raise_on_error=True) as client:
     # Define what you're trying to explain
     client.register_objective(
         id="OBJ-001",
@@ -128,6 +133,7 @@ with ep.connect() as client:
         type="foundational",
         refutation_criteria="Replicated null result",
         assumptions=["A-001"],
+        objectives=["OBJ-001"],
     )
 
     # Derive a testable consequence
@@ -142,14 +148,26 @@ with ep.connect() as client:
         refutation_criteria="Yield increase < 5%",
     )
 
-    # Record what you measured
-    client.register_observation(
-        id="OBS-001",
-        description="Controlled experiment result",
-        value=0.148,
+    # Run the analysis with your own tools, then record what came out
+    client.register_analysis(id="AN-001", path="analyses/yield.py")
+    client.record_run(
+        "AN-001",
+        0.148,
+        observation_id="OBS-001",
+        description="Yield increase over 30 controlled runs",
         uncertainty=0.012,
-        date="2026-04-15",
         predictions=["P-001"],
+    )
+
+    # Decide what it means, and on what grounds
+    client.set_prediction(
+        "P-001",
+        status="confirmed",
+        observed=0.148,
+        adjudication_rationale={
+            "text": "Within one standard error of the predicted 0.15",
+            "evidence_refs": ["OBS-001"],
+        },
     )
 
     # Check for structural problems
@@ -158,27 +176,90 @@ with ep.connect() as client:
         print(f"{f.severity.name}: [{f.source}] {f.message}")
 ```
 
-> **Note:** `connect()` and the client helpers are in progress (Milestone 3).
-> The epistemic kernel is complete and usable directly; see
-> [EXAMPLES.md](EXAMPLES.md) for gateway-level usage.
+The graph is saved when the `with` block ends without an exception, by default
+in `project/data/` under the current directory. Without `raise_on_error=True`,
+each call returns a result with a `status`, `message` and `findings` to check,
+which suits notebooks.
+
+[EXAMPLES.md](EXAMPLES.md) has complete worked examples.
+
+### From the Command Line
+
+```bash
+episteme status              # what the graph holds, and where evidence is missing
+episteme health              # the overall verdict
+episteme validate            # every finding
+episteme snapshot save phase-1
+episteme snapshot load phase-1
+```
+
+Every command takes `--json` and `--workspace PATH`. `health` and `validate`
+exit with 1 if anything is CRITICAL, so they can guard a commit or a pipeline.
+
+### Documents
+
+```bash
+episteme render                   # Markdown pages, in project/views/
+episteme export out/              # one CSV table per kind of entity
+episteme export out/ --format json
+episteme prose                    # update the blocks in your own documents
+```
+
+`render` writes a summary with the open findings, a page of hypotheses with
+their evidence, and tables of everything else. Only pages that differ are
+written, and unchanged research gives unchanged files, so they can be kept in
+version control.
+
+`prose` is for documents you write yourself, such as a paper draft or a lab
+notebook. List them in `episteme.toml`, in the folder that holds `project/`:
+
+```toml
+[episteme]
+prose = ["paper.md", "notes/*.md"]
+```
+
+Then mark where a table should go. Everything between the marks is replaced,
+and nothing else is touched:
+
+```markdown
+<!-- episteme: predictions -->
+<!-- /episteme -->
+
+<!-- episteme: hypothesis H-001 -->
+<!-- /episteme -->
+```
+
+A block can be `summary`, `hypothesis <ID>`, or a kind of entity in the plural,
+such as `assumptions` or `dead_ends`. `episteme prose --check` changes nothing
+and exits with 1 if a block is out of date.
+
+### From an AI Agent
+
+```bash
+episteme-mcp --workspace path/to/project --agent-id researcher-1
+```
+
+This serves the gateway over MCP (stdio), under the same rules that people work
+under. Add `--read-only` for an agent that reviews the work of others.
 
 ### Running Tests
 
 ```bash
-pytest                    # 112 tests
-pytest --cov              # with coverage
+pip install -e ".[dev]"
+pytest
+pytest --cov     # with coverage
 ```
 
 ---
 
 ## Core Capabilities
 
-- **Register** hypotheses, assumptions, predictions, observations, analyses,
-  parameters, objectives, discoveries, independence groups, pairwise
+- **Register** hypotheses, assumptions, predictions, observations, experiments,
+  analyses, parameters, objectives, discoveries, independence groups, pairwise
   separations, and dead ends in a typed, versioned graph
 - **Enforce** referential integrity, DAG acyclicity, bidirectional backlinks,
   tier constraints, and field-level consistency at write time
-- **Validate** the full epistemic graph on demand against 31 semantic
+- **Validate** the full epistemic graph on demand against 35 semantic
   invariant validators covering retracted citations, circular reasoning,
   tier consistency, evidence independence, coverage gaps, staleness,
   supersession integrity, and more
@@ -186,14 +267,25 @@ pytest --cov              # with coverage
   `CONDITIONAL`, `FIT_CHECK`) with explicit independence-group accounting
   and three orthogonal classification axes (tier, evidence kind, measurement
   regime)
-- **Detect staleness** when a parameter changes and propagate impact through
-  analyses, hypotheses, and predictions
+- **Detect staleness** when a parameter no longer has the value a result was
+  computed with, and name the predictions that affects
 - **Trace blast radius** with typed queries: `refutation_impact`,
   `assumption_support_status`, `parameter_impact`
-- **Lifecycle management** with guarded status transitions for seven entity
+- **Lifecycle management** with guarded status transitions for eight entity
   types, each with an explicit transition table and terminal states
 - **Supersession chains** across predictions, hypotheses, and objectives with
   automatic predecessor transition and cycle detection
+- **Record bad news without friction.** Retracting a hypothesis or falsifying an
+  assumption always goes through, and is followed by a CRITICAL finding for
+  everything that still rests on it
+- **Verifiable adjudication**: a decision keeps a hash of the evidence it was
+  based on and the name of who made it, so later edits and self-attestation show
+- **Shared use**: changes from several sessions are combined when they touch
+  different things, and refused when they conflict
+- **Tamper-evident history**: every saved change goes into a hash-chained log
+- **Snapshots**: keep a named copy of the graph and go back to it
+- **Documents**: generated Markdown pages, tables inside your own documents that
+  stay in step with the graph, and exports to CSV and JSON
 
 Episteme never executes analyses. Researchers run their own tools (Python, R,
 SageMath, Jupyter) and record outcomes. Episteme records provenance, enforces
@@ -207,7 +299,7 @@ The `EpistemicGraph` is the aggregate root. All mutations return a new
 immutable graph instance (copy-on-write). The old instance is never modified,
 giving free undo/redo semantics.
 
-### Entities (11 types)
+### Entities (12 types)
 
 | Entity | Role |
 |--------|------|
@@ -215,7 +307,8 @@ giving free undo/redo semantics.
 | **Assumption** | Premise taken as given. `EMPIRICAL` or `METHODOLOGICAL`. Criticality from `LOW` to `LOAD_BEARING`. |
 | **Prediction** | Testable consequence of hypotheses. Three orthogonal axes: confidence tier, evidence kind, measurement regime. |
 | **Observation** | Raw empirical data. Tracks statistical and systematic uncertainty separately. |
-| **Analysis** | Provenance pointer to researcher-run code. Tracks result hash and date for staleness detection. |
+| **Experiment** | A planned or completed experiment, linking the design to the observations it produced. |
+| **Analysis** | Provenance pointer to researcher-run code. Keeps the latest result with its code version and the parameter values it was computed with. |
 | **Parameter** | Physical or mathematical constant. Changes propagate to dependent analyses. |
 | **Objective** | Research motivation. `EXPLANATORY`, `GOAL`, or `EXPLORATORY`. Hub entity linking hypotheses, predictions, and discoveries. |
 | **Discovery** | Significant finding. Soft links to hypotheses and predictions. |
@@ -225,9 +318,8 @@ giving free undo/redo semantics.
 
 Every entity type with a status field has an explicit transition table with
 terminal states enforced at mutation time. The graph automatically maintains
-bidirectional backlinks (e.g., registering a prediction that cites a hypothesis
-updates both the prediction's `hypothesis_ids` and the hypothesis's
-`predictions` backlink).
+bidirectional backlinks (e.g., registering a prediction with
+`tests_assumptions=["A-001"]` adds it to that assumption's `tested_by`).
 
 ---
 
@@ -245,8 +337,8 @@ the center:
               |                  |
 +-------------v-----------+  +--v--------------------------+
 |  Client                 |  |  View Services              |
-|  EpistemeClient,        |  |  health . status .          |
-|  persistence, typed     |  |  metrics . evidence         |
+|  EpistemeClient,        |  |  health . status . metrics  |
+|  persistence, typed     |  |  evidence . markdown        |
 |  helpers                |  |  (read-only, kernel only)   |
 +-------------+-----------+  +--+--------------------------+
               |                  |
@@ -287,15 +379,17 @@ Episteme supports any STEM research or engineering methodology:
 
 ## Development Status
 
-| Milestone | Scope | Status |
-|-----------|-------|--------|
-| 1 | Epistemic kernel: entity model, aggregate root, invariant validators, typed queries | **Complete** |
-| 2 | Views: EvidenceSummary per-hypothesis report | **Complete** |
-| 3 | Python API: `connect()`, entity register/get/list/transition helpers | In progress |
-| 4 | Control plane: gateway, staleness detection, export, render | In progress |
-| 5 | Interface layer: CLI and MCP server as thin delegates over the gateway | Planned |
-| 6 | Documentation: worked examples, terminology guide | Planned |
-| 7 | AI agency foundations: structured adjudication, provenance tracking, atomic tooling, concurrent writes | Planned |
+| Scope | Status |
+|-------|--------|
+| Epistemic kernel: entity model, aggregate root, validators, typed queries | **Complete** |
+| Gateway, persistence, transaction log, snapshots | **Complete** |
+| Python API: `connect()` and typed helpers for every entity | **Complete** |
+| Views: health, status, metrics, evidence per hypothesis | **Complete** |
+| Interfaces: command line and MCP server | **Complete** |
+| AI agency foundations: structured adjudication, provenance, atomic tooling, concurrent writes | **Complete** |
+| Documents: Markdown pages, managed blocks, CSV and JSON export | **Complete** |
+
+Details are in [TRACKER.md](TRACKER.md).
 
 ---
 

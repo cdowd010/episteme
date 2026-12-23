@@ -1,0 +1,168 @@
+# Working with AI Agents
+
+An agent uses the same gateway, invariants and lifecycle rules as a person. This guide shows how to connect one, and three patterns for when more than one party is involved: a reviewer, competing investigators, and an agent that is stuck.
+
+Episteme supplies the operations and the checks. Which of them to use, and when, is the agent's policy.
+
+---
+
+## Connecting an Agent
+
+```bash
+pip install "episteme[mcp]"
+episteme-mcp --workspace path/to/project --agent-id researcher-1
+```
+
+`episteme-mcp` speaks MCP over stdio, so it is started by the agent's own client. For most clients the configuration looks like this:
+
+```json
+{
+  "mcpServers": {
+    "episteme": {
+      "command": "episteme-mcp",
+      "args": ["--workspace", "/path/to/project", "--agent-id", "researcher-1"]
+    }
+  }
+}
+```
+
+| Tools for reading | Tools for writing |
+|---|---|
+| `describe`, `get`, `list`, `query`, `evidence`, `status`, `validate` | `register`, `record_run`, `set`, `transition`, `remove`, `apply` |
+
+Each call opens the graph, does one thing, and saves. Agents and people can work on the same project at the same time: changes to different things are combined, and changes to the same thing come back as a `conflict`, with nothing saved.
+
+### What an agent cannot do
+
+Two things differ from the Python API, because an agent's account of its own work should not have to be taken on trust.
+
+- **Log a run without its outcome.** `record_run` is the only way to record an analysis result, and it needs the observation too. Setting `last_result` by any other route is refused. The observation always starts out as `preliminary`.
+- **Sign with another name.** `recorded_by` and `authored_by` are filled in from `--agent-id`, and refused in a payload. Give every agent its own ID.
+
+What remains possible is not to mention a run at all. Episteme cannot see that. It can show an analysis that has no result, which is a good question for a reviewer to ask.
+
+---
+
+## Pattern 1: An Independent Reviewer
+
+One agent does the research. Another has read-only access, and looks for what the first one has missed.
+
+```bash
+episteme-mcp --workspace path/to/project --read-only
+```
+
+A read-only server does not have the writing tools at all. What the reviewer should look for:
+
+| Question | Where the answer is |
+|---|---|
+| Does any conclusion rest on something retracted or falsified? | `validate`, CRITICAL findings |
+| Was a prediction adjudicated by whoever recorded the evidence? | `validate`: "an independent reviewer should confirm the adjudication" |
+| Has the evidence changed since the decision? | `validate`: evidence differs from what the rationale cites |
+| Which results are stale? | `validate`: "Analysis result is stale" |
+| Which analyses were never reported on? | `list` with `resource: "analysis"` and `only: ["id", "last_result"]` |
+| What would fall if this prediction were refuted? | `query` with `refutation_impact` |
+| Has the history been altered? | `validate`, findings whose source is `transactions.jsonl` |
+
+To settle a self-attested adjudication, a second party with write access and its own ID records a rationale of its own:
+
+```python
+import episteme as ep
+
+with ep.connect(agent_id="researcher-1", raise_on_error=True) as researcher:
+    researcher.register_hypothesis("H-001", "Catalyst X increases yield")
+    researcher.register_prediction("P-001", "yield", 0.15, hypothesis_ids=["H-001"])
+    researcher.register_analysis("AN-001", path="fit.py")
+    researcher.record_run(
+        "AN-001", 0.148, observation_id="O-001",
+        description="Yield over 30 runs", predictions=["P-001"],
+    )
+    result = researcher.set_prediction(
+        "P-001", status="confirmed", observed=0.148,
+        adjudication_rationale={"text": "Within error", "evidence_refs": ["O-001"]},
+    )
+    assert any("independent reviewer" in f.message for f in result.findings)
+
+with ep.connect(agent_id="reviewer-1", raise_on_error=True) as reviewer:
+    reviewer.set_prediction("P-001", adjudication_rationale={
+        "text": "Recomputed from the raw data, and I agree", "evidence_refs": ["O-001"],
+    })
+    assert not any("independent reviewer" in f.message for f in reviewer.validate())
+```
+
+The same check without an agent, in continuous integration or a scheduled job:
+
+```bash
+episteme validate --json   # exit code 1 if anything is CRITICAL
+```
+
+---
+
+## Pattern 2: Competing Investigators
+
+Several agents defend rival hypotheses in one graph. Each has its own ID and registers its own hypotheses, predictions and runs. The graph is the referee for one question in particular: is this really separate evidence?
+
+Predictions that share a derivation or a data source belong to one independence group. As soon as two groups both hold predictions, a pairwise separation has to say why they are independent. Without it, the write is blocked.
+
+```python
+import episteme as ep
+
+with ep.connect(agent_id="wave", raise_on_error=True) as wave:
+    wave.register_hypothesis("H-W", "Light is a wave", refutation_criteria="No interference")
+    wave.register_independence_group("IG-W", "Double slit")
+    wave.register_prediction(
+        "P-W", "Fringes behind two slits", True,
+        hypothesis_ids=["H-W"], independence_group="IG-W",
+    )
+
+with ep.connect(agent_id="particle") as particle:
+    particle.register_hypothesis("H-P", "Light is a particle", refutation_criteria="No threshold")
+    particle.register_independence_group("IG-P", "Photoelectric effect")
+    claim = {
+        "id": "P-P", "observable": "Threshold frequency", "predicted": True,
+        "hypothesis_ids": ["H-P"], "independence_group": "IG-P",
+    }
+    assert particle.register("prediction", **claim).status == "BLOCKED"
+
+    result = particle.apply([
+        {"verb": "register", "resource": "prediction", "payload": claim},
+        {"verb": "register", "resource": "pairwise_separation", "payload": {
+            "id": "PS-1", "group_a": "IG-W", "group_b": "IG-P",
+            "basis": "Different phenomenon, apparatus and observable",
+        }},
+    ])
+    assert result.status == "ok"
+```
+
+An arbiter, human or agent, compares the `evidence` summaries of the rival hypotheses. Episteme shows which one has the stronger support. It does not pick a winner: two contradicting hypotheses can both have valid evidence, and that is a scientific question.
+
+---
+
+## Pattern 3: When an Agent Is Stuck
+
+An agent that meets a CRITICAL finding it cannot resolve needs a way to give up in good order. There are four:
+
+| | When | How | What the graph then says |
+|---|---|---|---|
+| **Retract** | The hypothesis is wrong | `transition` the hypothesis to `retracted` | CRITICAL for everything that still rests on it, until that has been dealt with too |
+| **Dead end** | The approach failed, and others should not repeat it | `register` a `dead_end` saying what was tried and why it failed | The record remains, linked to the hypotheses and predictions concerned |
+| **Supersede** | A better version exists | `register` a prediction with `supersedes` set to the old one | The old one moves to `superseded`, and the chain stays traceable |
+| **Escalate** | The decision is not the agent's to make | Leave the graph as it is, and report the finding to a person | It keeps being reported, and `episteme validate` keeps exiting with 1 |
+
+Recording bad news is never blocked by the CRITICAL findings it causes downstream. Building on what has been retracted is.
+
+A policy might read: *supersede when the prediction was badly specified; retract when two independent groups refute it; file a dead end after three failed attempts at the same approach; escalate everything that touches a load-bearing assumption.* That is for whoever deploys the agent to decide.
+
+`remove` is not on this list. It is for entries made by mistake, it is refused while anything depends on the entity, and it appears in the transaction log.
+
+---
+
+## What the Record Guarantees
+
+| Attempt | What shows it |
+|---|---|
+| Editing or deleting an entry in the transaction log | The hash chain breaks, and `validate` names the line |
+| Editing evidence after a decision was based on it | The rationale holds a hash of the evidence as it was |
+| Confirming your own results | WARNING that asks for an independent reviewer |
+| Counting the same evidence twice | Blocked, unless a pairwise separation gives a reason that others can judge |
+
+Two things are beyond the log's reach on its own: entries cut off at the end, and someone rewriting the whole file from the altered entry on. Keeping the latest entry's hash somewhere else closes that gap. Committing the project's data folder to git does it in passing.

@@ -5,9 +5,11 @@ Status: `[ ]` pending · `[~]` in progress · `[x]` done
 **Target:** a researcher can `episteme.connect()` from a Python script or
 notebook, register and update all entity types, record analysis results, run
 queries, validate the graph, and get a health report -- all without touching
-raw dicts or JSON files. The architecture also supports AI agents as
-first-class users through the same Gateway and invariant system, but the
-Python API is the first shipping interface.
+raw dicts or JSON files. AI agents are first-class users through the same
+Gateway and invariant system.
+
+The target is met, and so are the milestones that followed it: interfaces,
+agency and documents. What is left is under [Deferred](#deferred).
 
 ---
 
@@ -22,37 +24,40 @@ These are execution constraints. Work that violates them should be rejected.
 - Views depend only on kernel protocols (`EpistemicGraphPort`, `GraphValidator`). No imports from controlplane or client.
 - Payload validation stays behind the `PayloadValidator` port. No inline validation in the Gateway.
 - Fail fast: schema errors, broken references, and invariant failures surface before persistence.
-- YAGNI: no concurrency control, indexing, CLI, or MCP until this target ships.
+- Interfaces parse, call and format. Logic that two of them need goes into a lower layer.
+- YAGNI: nothing under Deferred until the need is proven.
 
 ---
 
 ## Milestone 1: Epistemic Kernel -- COMPLETE
 
-> 12 entity types, 33 validators, 8 transition tables, 133 tests.
+> 12 entity types, 35 validators, 8 transition tables.
 
-- [x] `types.py` -- 11 typed IDs, 19 enums, 7 transition tables, Finding, 3 typed query dataclasses (RefutationImpact, AssumptionSupportStatus, ParameterImpact)
-- [x] `model.py` -- 11 entity dataclasses: Hypothesis, Assumption, Prediction, Observation, Analysis, Parameter, Objective, Discovery, DeadEnd, IndependenceGroup, PairwiseSeparation
+- [x] `types.py` -- 12 typed IDs, 17 enums, 8 transition tables, Finding, 3 typed query dataclasses (RefutationImpact, AssumptionSupportStatus, ParameterImpact)
+- [x] `model.py` -- 12 entity dataclasses: Hypothesis, Assumption, Prediction, Observation, Experiment, Analysis, Parameter, Objective, Discovery, DeadEnd, IndependenceGroup, PairwiseSeparation
 - [x] `graph.py` -- EpistemicGraph aggregate root, copy-on-write, all mutations, queries, transitions, bidirectional backlink maintenance
-- [x] `invariants.py` -- 31 pure validator functions + validate_all + validate_prediction_transition
-- [x] `errors.py` -- EpistemicError, DuplicateIdError, BrokenReferenceError, CycleError, InvariantViolation
-- [x] `codec.py` -- introspection-based serialization
+- [x] `invariants.py` -- 35 pure validator functions + validate_all + validate_prediction_transition
+- [x] `errors.py` -- EpistemicError, DuplicateIdError, BrokenReferenceError, CycleError, InvariantViolation, VersionConflictError
+- [x] `codec.py` -- introspection-based serialization, strict about unknown fields and wrong values
+- [x] `evidence.py` -- content hashes of cited evidence, parameter values a result was computed with
 - [x] `ports.py` -- Protocol re-exports
-- [x] `_ports_graph.py` -- EpistemicGraphPort, GraphRepository
+- [x] `_ports_graph.py` -- EpistemicGraphPort, GraphRepository, SnapshotStore
 - [x] `_ports_services.py` -- GraphValidator, ProseSync, TransactionLog, PayloadValidator
 - [x] `_ports_artifacts.py` -- Artifact, ArtifactSink, GraphExporter, GraphRenderer
 
 ### Tests (Milestone 1)
 
-- [x] `tests/epistemic/test_graph.py` -- 65 tests: register/update/remove round-trips for all entity types, transitions, backlinks, cycle detection, broken refs, duplicate IDs
-- [x] `tests/epistemic/test_invariants.py` -- 67 tests: one or more tests for each of the 31 validators
-- [x] `tests/controlplane/test_check.py` -- 1 test
+- [x] `tests/epistemic/test_graph.py` -- register/update/remove round-trips for all entity types, transitions, backlinks, cycle detection, broken refs, duplicate IDs
+- [x] `tests/epistemic/test_invariants.py` -- one or more tests for each validator
+- [x] `tests/epistemic/test_codec.py`, `test_evidence.py`, `test_graph_integrity.py`
+- [x] `tests/controlplane/test_check.py`
 
 ---
 
 ## Milestone 2: Evidence View -- COMPLETE
 
 - [x] `views/evidence.py` -- `evidence_summary()` builds EvidenceSummary per hypothesis with ObservationDetail, PredictionDetail, AssumptionDetail, AnalysisDetail, ObjectiveDetail
-- [x] `tests/views/test_evidence.py` -- 5 tests
+- [x] `tests/views/test_evidence.py`
 
 > Remaining views (health, status, metrics) tracked in Milestone 7.
 
@@ -68,23 +73,22 @@ These are execution constraints. Work that violates them should be rejected.
 - [x] `Gateway.graph` property -- return current in-memory graph
 - [x] `Gateway.resolve_resource` -- validate and return canonical resource key
 - [x] `Gateway._resource_spec` -- look up ResourceSpec by resource key
-- [x] `Gateway._typed_identifier` -- coerce string ID to NewType
-- [x] `Gateway._lookup_entity` -- find entity by resource key and ID
-- [x] `Gateway._validate_payload` -- delegate to PayloadValidator if configured
-- [x] `Gateway._matches_filters` -- test serialized entity dict against filter predicates
-- [x] `Gateway._error_result` -- construct error GatewayResult
-- [x] `Gateway._finalize_mutation` -- run validators on new graph; CRITICAL blocks; swap on success; hydrate entity data; support `dry_run`
-- [x] `Gateway.register(resource, payload, *, dry_run)` -- validate payload, build entity, call kernel, finalize
-- [x] `Gateway.get` -- look up entity, serialize, return
-- [x] `Gateway.list` -- collect all entities of type, filter, serialize, return
-- [x] `Gateway.set(resource, identifier, payload, *, dry_run)` -- fetch existing, merge payload, rebuild entity, call kernel, finalize
-- [x] `Gateway.transition(resource, identifier, new_status, *, dry_run)` -- fetch existing, call kernel transition, finalize
-- [x] `Gateway.query` -- resolve QuerySpec, coerce params, call graph method, serialize, return
-- [x] `build_gateway(graph, *, payload_validator)` -- instantiate `DomainValidator`, construct and return `Gateway`
+- [x] One path for every change: `_step` (validate payload, build entity, call kernel) → `_check` (what does this newly break?) → `_commit` (log, swap the graph)
+- [x] `Gateway.register / set / transition / remove` -- all with `dry_run`
+- [x] `Gateway.record_analysis_result / record_run` -- the latter with its observation, atomically
+- [x] `Gateway.apply` -- several mutations, all or none
+- [x] `Gateway.get / list / query / describe / validate`
+- [x] `Gateway.adopt / rebase / restore` -- for the persistence layer
+- [x] `controlplane/schema.py` -- descriptions of resources, derived from the model
+- [x] `controlplane/check.py` -- `check_refs()` and `check_stale()`
+- [x] `validate_project()` -- link integrity, all invariants, and any extra validators
+- [x] `build_gateway(graph, *, payload_validator, transaction_log, agent_id)` -- instantiate `DomainValidator`, construct and return `Gateway`
 
 ### Tests (Milestone 3)
 
-- [x] `tests/controlplane/test_gateway.py` -- 64 tests: register/get/list/set/transition/query round-trips; CRITICAL blocks; dry_run; broken refs; duplicate IDs; payload validation; filter matching
+- [x] `tests/controlplane/test_gateway_contract.py` -- what callers can rely on: what blocks and what does not, batches, runs, attribution, rebasing
+- [x] `tests/controlplane/test_reproducible.py` -- reports do not depend on set order
+- [x] `tests/controlplane/test_gateway.py` -- register/get/list/set/transition/query round-trips; CRITICAL blocks; dry_run; broken refs; duplicate IDs; payload validation; filter matching
 
 ---
 
@@ -93,21 +97,24 @@ These are execution constraints. Work that violates them should be rejected.
 > requires: Epistemic Kernel, ports.py protocols
 
 - [x] `adapters/json_repository.py` -- load/save EpistemicGraph to JSON via `GraphRepository` protocol
-- [x] `adapters/transaction_log.py` -- append-only JSONL mutation journal via `TransactionLog` protocol
+- [x] `adapters/transaction_log.py` -- append-only JSONL mutation journal via `TransactionLog` protocol, hash-chained, written when the changes are saved
+- [x] `adapters/snapshots.py` -- named copies of the graph via `SnapshotStore` protocol
+- [x] `adapters/_locking.py` -- exclusive lock between processes
 - [x] `adapters/payload_validator.py` -- schema validation against payload specs via `PayloadValidator` protocol
 
 ### Tests (Milestone 4)
 
-- [x] `tests/adapters/test_json_repository.py` -- 14 tests
-- [x] `tests/adapters/test_payload_validator.py` -- 13 tests
-- [x] `tests/adapters/test_transaction_log.py` -- 12 tests
+- [x] `tests/adapters/test_json_repository.py`
+- [x] `tests/adapters/test_payload_validator.py`
+- [x] `tests/adapters/test_transaction_log.py`, `test_log_integrity.py`
+- [x] `tests/adapters/test_snapshots.py`
 
 ---
 
 ## Milestone 5: Config -- COMPLETE
 
 - [x] Config dataclasses: `EpistemeConfig`, `ProjectPaths`, `ProjectContext`
-- [x] `load_config(workspace: Path) -> EpistemeConfig` -- parse `episteme.toml`; return defaults if absent
+- [x] `load_config(workspace: Path) -> EpistemeConfig` -- parse `episteme.toml`; return defaults if absent, name the file if it is wrong
 - [x] `build_context(workspace: Path, config: EpistemeConfig) -> ProjectContext` -- derive all paths
 - [x] `validate_workspace(context: ProjectContext) -> list[Finding]` -- sanity-check workspace paths
 
@@ -119,19 +126,20 @@ These are execution constraints. Work that violates them should be rejected.
 
 - [x] `_EpistemeClientCore.__init__(gateway, *, repo)` -- store gateway and repo
 - [x] `_EpistemeClientCore.gateway` property
-- [x] `_EpistemeClientCore.save()` -- call `repo.save(gateway.graph)` if repo present
-- [x] `_EpistemeClientCore.__enter__` / `__exit__` -- context manager; auto-save on exit
-- [x] `_EpistemeClientCore.register / get / list / set / transition / query` -- generic verbs returning `ClientResult`
-- [x] `_EpistemeClientCore.validate(*, extra_validators)` -> `list[Finding]`
-- [x] `_EpistemeClientCore._invoke_gateway` / `_handle_resource_result` / `_handle_resource_list_result` / `_handle_query_result`
-- [x] `connect(*, repo, graph, workspace)` -- build gateway from graph, repo, or workspace config; return `EpistemeClient`
-- [x] `_hypothesis.py` -- register/get/list/set/transition for hypothesis, assumption, prediction, analysis, observation
-- [x] `_structure.py` -- register/get/list/set for parameter, independence_group, pairwise_separation
-- [x] `_registry.py` -- register/get/list/set/transition for objective, discovery, dead_end
+- [x] `save()` -- only when there are changes; changes from another session are combined, or raise `SaveConflictError`
+- [x] `refresh()`, `save_snapshot()`, `load_snapshot()`, `list_snapshots()`
+- [x] Context manager -- saves on exit, unless the block raised
+- [x] `register / get / list / set / transition / remove / query / apply` -- generic verbs returning `ClientResult`
+- [x] `record_analysis_result()`, `record_run()`
+- [x] `validate(*, extra_validators)` -> `list[Finding]` -- includes the integrity of the transaction log
+- [x] `connect(*, repo, graph, workspace, agent_id, raise_on_error)` -- build gateway from graph, repo, or workspace config; return `EpistemeClient`
+- [x] `_hypothesis.py`, `_structure.py`, `_registry.py` -- typed register/get/list/set/remove, and transition where there is a lifecycle, for all 12 entity types and every writable field
 
 ### Tests (Milestone 6)
 
-- [x] `tests/client/test_client.py` -- 63 tests: connect() branches, lifecycle, all generic verbs, all 10 typed helper families, error handling, dry_run
+- [x] `tests/client/test_client.py` -- connect() branches, lifecycle, generic verbs, error handling, dry_run
+- [x] `tests/client/test_helpers.py` -- every typed helper against the model
+- [x] `tests/client/test_sessions.py` -- saving, concurrent sessions, conflicts, snapshots
 
 ---
 
@@ -144,6 +152,7 @@ the kernel, but health in particular is needed for the target.
 
 ### Health
 
+- [x] `summarize_findings(findings)`, `format_health_dict(report)` -- shared by the interfaces
 - [x] `run_health_check(graph, validator)` in `views/health.py` -- run validator, compute overall status, return `HealthReport`
 - [x] Test: returns HEALTHY on a clean graph
 - [x] Test: returns WARNING / CRITICAL on a graph with violations
@@ -162,27 +171,31 @@ the kernel, but health in particular is needed for the target.
 
 ---
 
-## Milestone 8: Interfaces
+## Milestone 8: Interfaces -- COMPLETE
 
 > requires: Client, Views
-> Deferred per YAGNI until the Python API target ships.
+> Each is an optional extra: `episteme[cli]`, `episteme[mcp]`. The core has no dependencies.
 
 ### CLI
 
-- [ ] Click-based command group: `episteme health`, `episteme validate`, `episteme status`
-- [ ] `--json` flag on all commands for machine-readable output
-- [ ] Rich terminal formatting for human-readable output
-- [ ] `episteme snapshot save <label>` / `episteme snapshot load <label>` -- named graph snapshots for phase branching and historical browsing
+- [x] Click-based command group: `episteme health`, `episteme validate`, `episteme status`
+- [x] `--json` flag on all commands for machine-readable output
+- [x] Rich terminal formatting for human-readable output
+- [x] `episteme snapshot save <label>` / `episteme snapshot load <label>` / `list` -- named graph snapshots for phase branching and historical browsing
+- [x] Exit codes: 1 for CRITICAL findings, 2 when the command could not run
+- [x] Tests: `tests/interfaces/test_cli.py`
 
 ### MCP Server
 
-- [ ] Expose Gateway verbs (register, get, list, set, transition, query) as MCP tools
-- [ ] AI agents operate under the same invariant rules and lifecycle constraints as human users
-- [ ] No reduced or simulated interface -- agents are full participants
+- [x] Expose Gateway verbs (register, get, list, set, transition, query, remove, apply) as MCP tools, plus `describe`, `evidence`, `status`, `validate`
+- [x] AI agents operate under the same invariant rules and lifecycle constraints as human users
+- [x] No reduced or simulated interface -- agents are full participants
+- [x] Attribution comes from the server's `--agent-id`, not from the agent
+- [x] Tests: `tests/interfaces/test_mcp.py`, in process and over stdio
 
 ---
 
-## Milestone 9: AI Agency Foundations
+## Milestone 9: AI Agency Foundations -- COMPLETE
 
 > requires: Gateway, Adapters, Client, Interfaces
 
@@ -191,31 +204,51 @@ kernel and architecture already support this; these are additive extensions.
 
 ### Structured Adjudication
 
-- [ ] Define `AdjudicationRationale` type: `text`, `evidence_refs` (content-addressed hashes), `authored_by`
-- [ ] Replace `Prediction.adjudication_rationale: str | None` with `AdjudicationRationale | None`
-- [ ] Update `validate_adjudication_rationale` to check structured fields
-- [ ] `validate_independence_of_adjudication` -- WARNING when `authored_by` on a high-stakes transition matches the agent that registered the evidence
+- [x] Define `AdjudicationRationale` type: `text`, `evidence_refs` (content-addressed hashes), `authored_by`
+- [x] Replace `Prediction.adjudication_rationale: str | None` with `AdjudicationRationale | None`
+- [x] Update `validate_adjudication_rationale` to check structured fields
+- [x] `validate_independence_of_adjudication` -- WARNING when `authored_by` on a high-stakes transition matches the agent that registered the evidence
 
 ### Transaction Log Provenance
 
-- [ ] Extend `TransactionLog.append` protocol to include timestamp, payload hash, and agent_id
-- [ ] Merkle-linked log adapter for tamper-evident history (swarm use case)
+- [x] Extend `TransactionLog.append` protocol to include timestamp, payload hash, and agent_id
+- [x] Merkle-linked log adapter for tamper-evident history (swarm use case)
 
 ### Atomic Tooling (MCP layer)
 
-- [ ] Design single experiment+register MCP tool that atomically registers an observation when an analysis runs
-- [ ] Ensure no separate "run then optionally register" path exists for agents
+- [x] `record_run` -- records the result of an analysis and registers its observation as `preliminary`, both or neither. Episteme still never executes the analysis itself
+- [x] No separate "run then optionally register" path exists for agents: a result alone is refused
 
 ### Concurrent Write Coordination
 
-- [ ] `GraphRepository.save_if_version(graph, expected_version)` -- CAS-style save using existing `EpistemicGraph.version` field
-- [ ] Gateway-level retry or merge strategy on version conflict
+- [x] `GraphRepository.save_if_version(graph, expected_version)` -- CAS-style save using existing `EpistemicGraph.version` field
+- [x] Gateway-level merge on version conflict: unsaved changes are replayed on the newer graph, and refused if both sides changed the same thing
 
 ### Agent Interaction Patterns
 
-- [ ] QC agent pattern: read-only graph access + validator suite as a standalone tool
-- [ ] Debater pattern: multiple agents writing to the same graph with independence group mediation
-- [ ] Degradation strategy primitives: retract, dead-end, supersede, escalate documented as agent policy building blocks
+- [x] Documented, with tested examples, in [AGENT_PATTERNS.md](AGENT_PATTERNS.md)
+- [x] QC agent pattern: read-only graph access + validator suite as a standalone tool (`episteme-mcp --read-only`)
+- [x] Debater pattern: multiple agents writing to the same graph with independence group mediation
+- [x] Degradation strategy primitives: retract, dead-end, supersede, escalate documented as agent policy building blocks
+
+---
+
+## Milestone 10: Documents -- COMPLETE
+
+> requires: Views, Adapters, CLI
+
+- [x] `views/markdown.py` -- `MarkdownRenderer` (six pages) and `render_block` (one piece); pure, and the same graph always gives the same text
+- [x] `controlplane/render.py` -- `render_all()` writes only what differs, and restores pages that were edited or deleted
+- [x] `controlplane/export.py`, `adapters/exporters.py` -- `CsvExporter`, `JsonExporter`, `DirectorySink`
+- [x] `controlplane/prose.py`, `adapters/prose.py` -- managed blocks in handwritten Markdown; a problem in any document leaves all of them unchanged
+- [x] `prose` setting in `episteme.toml`
+- [x] CLI: `episteme render`, `episteme export`, `episteme prose [--check]`
+
+### Tests (Milestone 10)
+
+- [x] `tests/views/test_markdown.py`, `tests/controlplane/test_render.py`
+- [x] `tests/adapters/test_exporters.py`, `tests/adapters/test_prose.py`
+- [x] `tests/interfaces/test_cli.py`, `tests/test_config.py`
 
 ---
 
@@ -233,35 +266,51 @@ kernel and architecture already support this; these are additive extensions.
 
 ---
 
-## Exit Criteria (Python API Target)
+## Exit Criteria (Python API Target) -- MET
 
-Every item below must be true before the Python API target is closed.
-Milestones 1--7 are in scope. Milestones 8--9 are post-target.
+Every item below is true and covered by automated tests.
 
-- [ ] `client = episteme.connect()` works from a Python script in a real workspace directory
-- [ ] All 11 entity types can be registered through typed keyword-argument helpers
-- [ ] All 11 entity types can be updated through typed `set_*` helpers
-- [ ] All status-bearing entities can be transitioned through typed helpers
-- [ ] Analysis results can be recorded programmatically via `record_analysis_result`
-- [ ] All named queries return structured `ClientResult` objects suitable for notebooks
-- [ ] `client.validate()` runs the full invariant suite and returns findings
-- [ ] `run_health_check` returns a `HealthReport` with correct overall status
-- [ ] Graph persists to JSON and loads back without data loss
-- [ ] Validation failures (schema errors, broken refs, CRITICAL invariants) fail fast without writing
-- [ ] dry_run=True validates and returns findings without mutating the graph
-- [ ] All of the above is covered by automated tests
+- [x] `client = episteme.connect()` works from a Python script in a real workspace directory
+- [x] All 12 entity types can be registered through typed keyword-argument helpers
+- [x] All 12 entity types can be updated through typed `set_*` helpers
+- [x] All status-bearing entities can be transitioned through typed helpers
+- [x] Analysis results can be recorded programmatically via `record_analysis_result`
+- [x] All named queries return structured `ClientResult` objects suitable for notebooks
+- [x] `client.validate()` runs the full invariant suite and returns findings
+- [x] `run_health_check` returns a `HealthReport` with correct overall status
+- [x] Graph persists to JSON and loads back without data loss
+- [x] Validation failures (schema errors, broken refs, newly introduced CRITICAL invariants) fail fast without writing
+- [x] dry_run=True validates and returns findings without mutating the graph
+- [x] All of the above is covered by automated tests
+
+---
+
+## Decisions That Changed the Original Design
+
+Made in the December 2026 review, and since carried over to the architecture book.
+
+- **Retracting a hypothesis and falsifying an assumption are never blocked** by the
+  CRITICAL findings they cause. The original design had everything downstream
+  cleared first, which meant that the graph refused bad news. The findings appear
+  all the same, and stay until they are resolved.
+- **Only CRITICAL findings that a change introduces can block it.** Before, a single
+  existing one froze the graph, including against the change that would have fixed it.
+- **An untested load-bearing assumption is a WARNING until an active prediction rests
+  on it**, and CRITICAL from then on. Otherwise it could not be registered at all.
+- **`set` follows the lifecycle tables**, like `transition`. It used to be a way around them.
+- **Unknown fields are errors**, not silently dropped.
+- **The transaction log is written on save**, so it holds no changes that were
+  abandoned.
+- `Prediction.adjudication_rationale` is an `AdjudicationRationale`. A plain string is
+  still accepted, and files that hold one still load.
 
 ---
 
 ## Deferred
 
-Acknowledged stubs that exist in the codebase but are not needed for the
-Python API target. Each slots into a future milestone when the need is proven.
+Not needed for the targets above. Each slots into a future milestone when the
+need is proven. No stubs for them exist in the codebase.
 
-- `controlplane/prose.py` -- managed-prose synchronization
-- `controlplane/render.py` -- incremental rendering and fingerprint caching
-- `controlplane/export.py` -- artifact export orchestration
-- `controlplane/check.py: check_refs()` -- referential integrity diagnostic (check_stale is implemented)
 - Event sourcing or result-history model
 - Query-performance indexing
 - Rich interactive CLI (completions, dashboards)
