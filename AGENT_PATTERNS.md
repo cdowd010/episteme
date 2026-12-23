@@ -9,7 +9,7 @@ Episteme supplies the operations and the checks. Which of them to use, and when,
 ## Connecting an Agent
 
 ```bash
-pip install "episteme[mcp] @ git+https://github.com/cdowd010/episteme"
+pip install "episteme-research[mcp] @ git+https://github.com/cdowd010/episteme"
 episteme-mcp --workspace path/to/project --agent-id researcher-1
 ```
 

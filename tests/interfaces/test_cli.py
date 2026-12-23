@@ -316,9 +316,9 @@ def test_errors_leave_standard_output_empty(tmp_path):
 
 
 @pytest.mark.parametrize("module, options, missing, extra", [
-    ("episteme.interfaces.cli", [], "click", "episteme[cli]"),
-    ("episteme.interfaces.cli", [], "rich", "episteme[cli]"),
-    ("episteme.interfaces.mcp", ["--read-only"], "mcp", "episteme[mcp]"),
+    ("episteme.interfaces.cli", [], "click", "episteme-research[cli]"),
+    ("episteme.interfaces.cli", [], "rich", "episteme-research[cli]"),
+    ("episteme.interfaces.mcp", ["--read-only"], "mcp", "episteme-research[mcp]"),
 ])
 def test_missing_extras_say_what_to_install(module, options, missing, extra):
     code = (
@@ -328,7 +328,7 @@ def test_missing_extras_say_what_to_install(module, options, missing, extra):
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert done.returncode == 1
     assert extra in done.stderr and "Traceback" not in done.stderr
-    assert "git+https" in done.stderr   # the name on PyPI belongs to someone else
+    assert "git+https" in done.stderr   # it is not on PyPI yet
 
 
 # ── Setting up ────────────────────────────────────────────────────

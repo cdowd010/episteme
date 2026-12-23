@@ -100,11 +100,12 @@ querying specific graph slices, all sharing one source of truth.
 ## Quick Start
 
 ```bash
-pip install "episteme[cli,mcp] @ git+https://github.com/cdowd010/episteme"
+pip install "episteme-research[cli,mcp] @ git+https://github.com/cdowd010/episteme"
 ```
 
+The package is called `episteme-research`, and in Python you `import episteme`.
 Do not run a plain `pip install episteme`: on PyPI that name belongs to a
-different project.
+different project, and the two cannot be used in the same environment.
 
 The library itself has no dependencies. `cli` and `mcp` add what the command
 line and the MCP server need; leave out what you do not use.

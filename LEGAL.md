@@ -46,9 +46,9 @@ Primary author: Chris Dowd
 
   | Dependency | Used for | License |
   | --- | --- | --- |
-  | `click` | `episteme[cli]` | BSD-3-Clause |
-  | `rich` | `episteme[cli]` | MIT |
-  | `mcp` | `episteme[mcp]` | MIT |
+  | `click` | `episteme-research[cli]` | BSD-3-Clause |
+  | `rich` | `episteme-research[cli]` | MIT |
+  | `mcp` | `episteme-research[mcp]` | MIT |
   | `pytest`, `pytest-cov` | Development only | MIT |
   | `hatchling` | Building the package | MIT |
 

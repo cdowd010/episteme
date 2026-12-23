@@ -173,7 +173,7 @@ the kernel, but health in particular is needed for the target.
 ## Milestone 8: Interfaces -- COMPLETE
 
 > requires: Client, Views
-> Each is an optional extra: `episteme[cli]`, `episteme[mcp]`. The core has no dependencies.
+> Each is an optional extra: `episteme-research[cli]`, `episteme-research[mcp]`. The core has no dependencies.
 
 ### CLI
 
@@ -348,6 +348,8 @@ Made in the December 2026 review, and since carried over to the architecture boo
   can be compared with its own history. Text that was removed can still be read there.
 - `Prediction.adjudication_rationale` is an `AdjudicationRationale`. A plain string is
   still accepted, and files that hold one still load.
+- **The package is called `episteme-research` on PyPI**, because `episteme` belongs to a
+  different project there. The import and the commands keep the name `episteme`.
 
 ---
 

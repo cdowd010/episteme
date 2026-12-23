@@ -3,7 +3,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "episteme"
+name = "episteme-research"
 dynamic = ["version"]
 description = "Track the reasoning behind research: hypotheses, assumptions, predictions and evidence, in a graph that is checked for consistency"
 readme = "README.md"
@@ -35,7 +35,7 @@ mcp = [
     "mcp>=2.0",
 ]
 dev = [
-    "episteme[cli,mcp]",
+    "episteme-research[cli,mcp]",
     "pytest>=8.0",
     "pytest-cov>=5.0",
 ]
