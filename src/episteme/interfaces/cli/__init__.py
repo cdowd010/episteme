@@ -1,8 +1,10 @@
 """Command-line interface, for inspection, audits, and snapshots.
 
-Needs the optional dependencies: ``pip install "episteme[cli]"``.
+Needs the optional dependencies of the ``cli`` extra.
 """
 from __future__ import annotations
+
+from .. import install_hint
 
 
 def main() -> None:
@@ -15,7 +17,7 @@ def main() -> None:
             raise
         raise SystemExit(
             f"The command line needs the {package!r} package. "
-            'Install it with: pip install "episteme[cli]"'
+            f"Install it with: {install_hint('cli')}"
         ) from None
     cli()
 

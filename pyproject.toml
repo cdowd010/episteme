@@ -1,14 +1,27 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
 name = "episteme"
 dynamic = ["version"]
-description = "A control plane for managing research epistemic webs"
+description = "Track the reasoning behind research: hypotheses, assumptions, predictions and evidence, in a graph that is checked for consistency"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+keywords = ["research", "science", "hypothesis", "provenance", "reproducibility", "mcp", "ai-agents"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering",
+]
 dependencies = []
 
 # The core needs nothing beyond the standard library. Each interface brings its
@@ -27,6 +40,10 @@ dev = [
     "pytest-cov>=5.0",
 ]
 
+[project.urls]
+Repository = "https://github.com/cdowd010/episteme"
+Issues = "https://github.com/cdowd010/episteme/issues"
+
 [project.scripts]
 episteme = "episteme.interfaces.cli:main"
 episteme-mcp = "episteme.interfaces.mcp:main"
@@ -36,6 +53,18 @@ path = "src/episteme/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/episteme"]
+
+# Named one by one, so that nothing private in the working folder is published.
+[tool.hatch.build.targets.sdist]
+only-include = [
+    "src/episteme",
+    "tests",
+    "AGENT_PATTERNS.md",
+    "ATTRIBUTION.md",
+    "EXAMPLES.md",
+    "LEGAL.md",
+    "TRACKER.md",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

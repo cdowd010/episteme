@@ -1,11 +1,13 @@
 """MCP server, giving AI agents the same gateway that people use.
 
-Needs the optional dependency: ``pip install "episteme[mcp]"``.
+Needs the optional dependency of the ``mcp`` extra.
 """
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
+
+from .. import install_hint
 
 
 def main() -> None:
@@ -37,7 +39,7 @@ def main() -> None:
             raise
         raise SystemExit(
             "The MCP server needs version 2 or later of the 'mcp' package. "
-            'Install it with: pip install "episteme[mcp]"'
+            f"Install it with: {install_hint('mcp')}"
         ) from None
     build_server(args.workspace, agent_id=args.agent_id, read_only=args.read_only).run("stdio")
 

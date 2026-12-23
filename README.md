@@ -3,12 +3,12 @@
 *Versioned, invariant-enforced tracking for the epistemic structure of research.*
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
-[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
-[![Status: Early Development](https://img.shields.io/badge/status-early%20development-orange.svg)](TRACKER.md)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/cdowd010/episteme/blob/main/LICENSE)
+[![Status: Early Development](https://img.shields.io/badge/status-early%20development-orange.svg)](https://github.com/cdowd010/episteme/blob/main/TRACKER.md)
 
 > **Early development.** The Python API, persistence, command line, and MCP
 > server work and are tested. Interfaces and the file format may still change.
-> See [TRACKER.md](TRACKER.md) for what is done and what is planned.
+> See [TRACKER.md](https://github.com/cdowd010/episteme/blob/main/TRACKER.md) for what is done and what is planned.
 
 ---
 
@@ -91,17 +91,18 @@ swarms: a primary researcher agent, a QC agent running validators against the
 primary's graph (structural peer review), and domain-specialized agents
 querying specific graph slices, all sharing one source of truth.
 
-[AGENT_PATTERNS.md](AGENT_PATTERNS.md) shows how to set these up.
+[AGENT_PATTERNS.md](https://github.com/cdowd010/episteme/blob/main/AGENT_PATTERNS.md) shows how to set these up.
 
 ---
 
 ## Quick Start
 
 ```bash
-git clone https://github.com/cdowd010/episteme
-cd episteme
-pip install -e ".[cli,mcp]"
+pip install "episteme[cli,mcp] @ git+https://github.com/cdowd010/episteme"
 ```
+
+Do not run a plain `pip install episteme`: on PyPI that name belongs to a
+different project.
 
 The library itself has no dependencies. `cli` and `mcp` add what the command
 line and the MCP server need; leave out what you do not use.
@@ -181,7 +182,7 @@ in `project/data/` under the current directory. Without `raise_on_error=True`,
 each call returns a result with a `status`, `message` and `findings` to check,
 which suits notebooks.
 
-[EXAMPLES.md](EXAMPLES.md) has complete worked examples.
+[EXAMPLES.md](https://github.com/cdowd010/episteme/blob/main/EXAMPLES.md) has complete worked examples.
 
 ### From the Command Line
 
@@ -245,6 +246,8 @@ under. Add `--read-only` for an agent that reviews the work of others.
 ### Running Tests
 
 ```bash
+git clone https://github.com/cdowd010/episteme
+cd episteme
 pip install -e ".[dev]"
 pytest
 pytest --cov     # with coverage
@@ -297,7 +300,7 @@ structure, and tracks what changed.
 
 The `EpistemicGraph` is the aggregate root. All mutations return a new
 immutable graph instance (copy-on-write). The old instance is never modified,
-giving free undo/redo semantics.
+so a change that fails a check leaves nothing behind.
 
 ### Entities (12 types)
 
@@ -389,10 +392,10 @@ Episteme supports any STEM research or engineering methodology:
 | AI agency foundations: structured adjudication, provenance, atomic tooling, concurrent writes | **Complete** |
 | Documents: Markdown pages, managed blocks, CSV and JSON export | **Complete** |
 
-Details are in [TRACKER.md](TRACKER.md).
+Details are in [TRACKER.md](https://github.com/cdowd010/episteme/blob/main/TRACKER.md).
 
 ---
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](https://github.com/cdowd010/episteme/blob/main/LICENSE).
