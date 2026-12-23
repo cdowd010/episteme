@@ -28,13 +28,19 @@ from episteme.epistemic.types import (
     AssumptionStatus,
     ConfidenceTier,
     EvidenceKind,
+    Finding,
     HypothesisCategory,
     IndependenceGroupId,
     MeasurementRegime,
     Severity,
 )
 from episteme.controlplane.validate import DomainValidator
-from episteme.views.health import HealthReport, run_health_check
+from episteme.views.health import (
+    HealthReport,
+    format_health_dict,
+    run_health_check,
+    summarize_findings,
+)
 from episteme.views.metrics import GraphMetrics, compute_metrics, tier_a_evidence_summary
 from episteme.views.status import ProjectStatus, format_status_dict, get_status
 
@@ -395,3 +401,29 @@ class TestFormatStatusDict:
         assert d["metrics"]["hypothesis_count"] == 1
         assert d["metrics"]["assumption_count"] == 1
         assert d["metrics"]["predictions"]["total"] == 1
+
+
+# ── summarize_findings / format_health_dict ───────────────────────────────
+
+
+def test_findings_from_any_source_can_be_summarized_and_serialized():
+    report = summarize_findings([
+        Finding(Severity.INFO, "a", "i"),
+        Finding(Severity.CRITICAL, "log:1", "c"),
+        Finding(Severity.WARNING, "b", "w"),
+    ])
+    assert format_health_dict(report) == {
+        "overall": "CRITICAL",
+        "critical": 1,
+        "warning": 1,
+        "info": 1,
+        "findings": [
+            {"severity": "CRITICAL", "source": "log:1", "message": "c"},
+            {"severity": "WARNING", "source": "b", "message": "w"},
+            {"severity": "INFO", "source": "a", "message": "i"},
+        ],
+    }
+
+
+def test_info_alone_is_healthy():
+    assert summarize_findings([Finding(Severity.INFO, "a", "i")]).overall == "HEALTHY"

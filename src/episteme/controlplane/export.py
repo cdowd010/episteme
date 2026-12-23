@@ -17,6 +17,8 @@ def export(
     """Export the graph using the provided exporter.
 
     Delegates artifact production to *exporter* and delivery to *sink*.
+    Artifacts are passed on as they are produced, so that a large export does
+    not have to fit into memory at once.
 
     Args:
         graph: The epistemic graph to export.
@@ -24,8 +26,8 @@ def export(
             artifacts.
         sink: An ``ArtifactSink`` implementation that consumes those
             artifacts.
-
-    Raises:
-        NotImplementedError: Not yet implemented.
     """
-    raise NotImplementedError
+    sink.emit(exporter.export(graph))
+
+
+__all__ = ["export"]

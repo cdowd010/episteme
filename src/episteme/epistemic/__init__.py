@@ -1,6 +1,6 @@
 """Epistemic domain kernel.
 
-Models research truth as a directed graph of typed nodes (hypotheses, 
+Models research truth as a directed graph of typed nodes (hypotheses,
 assumptions, predictions, analyses, …) and typed edges with
 bidirectional invariants.
 
@@ -16,6 +16,7 @@ Public surface:
 """
 
 from .model import (
+    AdjudicationRationale,
     Analysis,
     Assumption,
     Experiment,
@@ -70,6 +71,7 @@ from .errors import (
     DuplicateIdError,
     EpistemicError,
     InvariantViolation,
+    VersionConflictError,
 )
 from .graph import EpistemicGraph
 
@@ -86,8 +88,8 @@ __all__ = [
     # model
     "Hypothesis", "Assumption", "Prediction", "Objective", "IndependenceGroup",
     "PairwiseSeparation", "Analysis", "Discovery", "DeadEnd", "Parameter",
-    "Observation", "Experiment",
+    "Observation", "Experiment", "AdjudicationRationale",
     # graph
     "EpistemicGraph", "EpistemicError", "DuplicateIdError", "BrokenReferenceError",
-    "CycleError", "InvariantViolation",
+    "CycleError", "InvariantViolation", "VersionConflictError",
 ]

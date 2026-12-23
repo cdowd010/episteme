@@ -33,11 +33,8 @@ def sync_prose(
 
     Returns:
         dict[str, object]: A summary of which blocks were updated.
-
-    Raises:
-        NotImplementedError: Not yet implemented.
     """
-    raise NotImplementedError
+    return syncer.sync(graph, dry_run=dry_run)
 
 
 def verify_prose_sync(
@@ -55,11 +52,8 @@ def verify_prose_sync(
 
     Returns:
         list[Finding]: Findings for any drifted blocks.
-
-    Raises:
-        NotImplementedError: Not yet implemented.
     """
-    raise NotImplementedError
+    return syncer.verify(graph)
 
 
 __all__ = ["sync_prose", "verify_prose_sync"]

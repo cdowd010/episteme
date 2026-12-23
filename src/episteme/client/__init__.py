@@ -7,7 +7,16 @@ kept in narrower private modules.
 from __future__ import annotations
 
 from ._client import EpistemeClient, connect
-from ._types import ClientResult, EpistemeClientError
+from ._types import ClientResult, EpistemeClientError, SaveConflictError
+from ..controlplane.gateway import Mutation
 
 
-__all__ = ["ClientResult", "EpistemeClient", "EpistemeClientError", "connect"]
+__all__ = [
+    "ClientResult",
+    "EpistemeClient",
+    "EpistemeClientError",
+    "Mutation",
+    "SaveConflictError",
+    "connect",
+]
+

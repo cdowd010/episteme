@@ -11,7 +11,8 @@ from ._core import _EpistemeClientCore
 from ._resources import _EpistemeClientResourceHelpers
 from ..adapters.json_repository import JsonRepository
 from ..adapters.payload_validator import SchemaPayloadValidator
-from ..adapters.transaction_log import JsonlTransactionLog
+from ..adapters.snapshots import JsonSnapshotStore
+from ..adapters.transaction_log import BufferedTransactionLog, HashChainedTransactionLog
 from ..config import build_context
 from ..controlplane.factory import build_gateway
 from ..epistemic.graph import EpistemicGraph
@@ -24,21 +25,20 @@ class EpistemeClient(_EpistemeClientResourceHelpers, _EpistemeClientCore):
     ``EpistemeClient`` is the top-level object a researcher interacts
     with. It is constructed via ``connect()`` rather than directly.
 
-    The class is assembled from three mixin bases:
-    - ``_EpistemeClientCore``: lifecycle (save, context manager) and
-      generic gateway operations (register, get, list, set, transition,
-      query).
-    - ``_EpistemeClientResourceHelpers`` (via ``_EpistemeClientResourceHelpers``):
-      typed keyword-argument helpers for all ten entity types, delegating
-      to the generic operations above.
+    The class is assembled from two mixin bases:
+    - ``_EpistemeClientCore``: lifecycle (save, context manager,
+      snapshots) and generic gateway operations (register, get, list, set,
+      transition, remove, query, apply).
+    - ``_EpistemeClientResourceHelpers``: typed keyword-argument helpers for
+      all twelve entity types, delegating to the generic operations above.
 
     Usage::
 
-        import episteme as ds
+        import episteme as ep
 
-        with ds.connect() as client:
+        with ep.connect() as client:
             result = client.register_hypothesis(
-                id="C-001",
+                id="H-001",
                 statement="...",
                 type="foundational",
                 scope="global",
@@ -52,6 +52,8 @@ def connect(
     repo: GraphRepository | None = None,
     graph: EpistemicGraphPort | None = None,
     workspace: Path | str | None = None,
+    agent_id: str | None = None,
+    raise_on_error: bool = False,
 ) -> EpistemeClient:
     """Build an ``EpistemeClient``, optionally backed by a repository.
 
@@ -70,6 +72,12 @@ def connect(
         workspace: Optional workspace root path. Defaults to the current
             working directory. Only used when neither ``repo`` nor
             ``graph`` is provided.
+        agent_id: Who is making the changes, whether a person or an AI
+            agent. Recorded in the transaction log, on observations, and on
+            adjudications, where it makes self-attestation visible.
+        raise_on_error: Raise ``EpistemeClientError`` when an operation
+            fails or is blocked, instead of returning a result to check. In
+            a ``with`` block, that also means nothing is saved.
 
     Returns:
         EpistemeClient: A fully initialized client ready for use.
@@ -77,33 +85,32 @@ def connect(
     if repo is not None and graph is not None:
         raise ValueError("Cannot supply both 'repo' and 'graph' to connect()")
 
-    payload_validator = SchemaPayloadValidator()
+    log = snapshots = None
+    storage_checks = []
+    if graph is None:
+        if repo is None:
+            data_dir = build_context(Path(workspace or Path.cwd())).paths.data_dir
+            repo = JsonRepository(data_dir / "graph.json")
+            chained = HashChainedTransactionLog(data_dir / "transactions.jsonl")
+            log = BufferedTransactionLog(chained)
+            storage_checks.append(chained.verify)
+            snapshots = JsonSnapshotStore(data_dir / "snapshots")
+        graph = repo.load()
 
-    if graph is not None:
-        # Caller supplied a pre-loaded graph; no repository, no persistence.
-        gw = build_gateway(graph, payload_validator=payload_validator)
-        return EpistemeClient(gw)
-
-    if repo is not None:
-        # Caller supplied a repository; load the graph from it.
-        loaded = repo.load()
-        gw = build_gateway(loaded, payload_validator=payload_validator)
-        return EpistemeClient(gw, repo=repo)
-
-    # Default: derive the graph file path from the workspace config.
-    root = Path(workspace) if workspace is not None else Path.cwd()
-    ctx = build_context(root)
-    graph_path = ctx.paths.data_dir / "graph.json"
-    default_repo = JsonRepository(graph_path)
-    loaded = default_repo.load()
-    log = JsonlTransactionLog(ctx.paths.data_dir / "transactions.jsonl")
-    gw = build_gateway(loaded, payload_validator=payload_validator, transaction_log=log)
-    return EpistemeClient(gw, repo=default_repo)
+    gateway = build_gateway(
+        graph,
+        payload_validator=SchemaPayloadValidator(),
+        transaction_log=log,
+        agent_id=agent_id,
+    )
+    return EpistemeClient(
+        gateway,
+        repo=repo,
+        transaction_log=log,
+        snapshots=snapshots,
+        storage_checks=storage_checks,
+        raise_on_error=raise_on_error,
+    )
 
 
-def _without_none(**payload: object) -> dict[str, object]:
-    """Return a copy of *payload* with all ``None`` values removed."""
-    return {k: v for k, v in payload.items() if v is not None}
-
-
-__all__ = ["EpistemeClient", "_without_none", "connect"]
+__all__ = ["EpistemeClient", "connect"]

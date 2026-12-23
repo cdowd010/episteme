@@ -5,27 +5,44 @@ and internal result-handling helpers.
 """
 from __future__ import annotations
 
-from enum import Enum
-from typing import Any
+from collections.abc import Callable, Iterable, Mapping
+from datetime import date, datetime, timezone
+from typing import Any, NoReturn
 
-from ._types import ClientResult
-from ..controlplane.gateway import Gateway, GatewayResult
+from ._types import ClientResult, EpistemeClientError, SaveConflictError
+from ..controlplane.gateway import Gateway, GatewayResult, Mutation
+from ..controlplane.validate import validate_project
 from ..epistemic.codec import deserialize_entity
-from ..epistemic.errors import EpistemicError
-from ..epistemic.ports import GraphRepository
+from ..epistemic.errors import EpistemicError, VersionConflictError
+from ..epistemic.model import Analysis
+from ..epistemic.ports import GraphRepository, GraphValidator, SnapshotStore
+from ..epistemic.types import Finding
+
+# Each failed attempt means some other session got its save in, so a save only
+# runs out of attempts under sustained heavy contention.
+_SAVE_ATTEMPTS = 50
 
 
 class _EpistemeClientCore:
     """Shared client lifecycle and generic gateway orchestration.
 
     Owns the ``Gateway`` reference and the optional ``GraphRepository``
-    used for persistence. Provides the generic CRUD and query verbs
-    (``register``, ``get``, ``list``, ``set``, ``transition``, ``query``)
-    that typed helper methods delegate to.
+    used for persistence. Provides the generic verbs (``register``, ``get``,
+    ``list``, ``set``, ``transition``, ``remove``, ``query``) that typed
+    helper methods delegate to.
 
-    All public methods return ``ClientResult`` and never raise
-    ``EpistemeClientError`` unless the gateway returns a non-success
-    status and the caller has opted in to raising.
+    These return a ``ClientResult`` whatever the outcome, unless the client
+    was built with ``raise_on_error=True``. Then a non-success status raises
+    ``EpistemeClientError``.
+
+    Args:
+        gateway: The gateway holding the graph.
+        repo: Where to save. Without one, the graph lives only in memory.
+        transaction_log: A buffered log to flush once changes are saved.
+        snapshots: Where named snapshots are kept.
+        storage_checks: Checks on what is stored next to the graph, run as
+            part of ``validate()``.
+        raise_on_error: Whether failed operations raise.
     """
 
     def __init__(
@@ -33,29 +50,129 @@ class _EpistemeClientCore:
         gateway: Gateway,
         *,
         repo: GraphRepository | None = None,
+        transaction_log: Any = None,
+        snapshots: SnapshotStore | None = None,
+        storage_checks: Iterable[Callable[[], list[Finding]]] = (),
+        raise_on_error: bool = False,
     ) -> None:
         self._gateway = gateway
         self._repo = repo
+        self._transaction_log = transaction_log
+        self._snapshots = snapshots
+        self._storage_checks = tuple(storage_checks)
+        self._raise_on_error = raise_on_error
+        self._loaded_version = gateway.graph.version
 
     @property
     def gateway(self) -> Gateway:
         """The ``Gateway`` instance backing this client."""
         return self._gateway
 
-    def save(self) -> None:
-        """Persist the in-memory graph through the repository.
+    # ── Persistence ───────────────────────────────────────────────
 
-        A no-op when no repository was provided at construction time.
-        Called automatically by ``__exit__`` when used as a context manager.
+    def save(self) -> None:
+        """Persist this session's changes through the repository.
+
+        A no-op when there are none, or no repository. Called automatically
+        when a ``with`` block ends without an exception.
+
+        If another session has saved since this one loaded, the two sets of
+        changes are combined, provided that they do not touch the same
+        things and are valid together.
+
+        Raises:
+            SaveConflictError: If the changes cannot be combined. Nothing is
+                written.
         """
-        if self._repo is not None:
-            self._repo.save(self._gateway.graph)
+        if self._repo is None:
+            return
+        if self._gateway.unsaved:
+            self._save_graph(self._repo)
+        if self._transaction_log is not None:
+            self._transaction_log.flush()
+
+    def _save_graph(self, repo: GraphRepository) -> None:
+        for _ in range(_SAVE_ATTEMPTS):
+            try:
+                stored = repo.save_if_version(self._gateway.graph, self._loaded_version)
+            except VersionConflictError:
+                latest = repo.load()
+                combined = self._gateway.rebase(latest)
+                if combined.status != "ok":
+                    raise SaveConflictError(combined.message, combined.findings) from None
+                self._loaded_version = latest.version
+            else:
+                self._gateway.adopt(stored)
+                self._loaded_version = stored.version
+                return
+        raise SaveConflictError(
+            f"Could not save: other sessions saved first {_SAVE_ATTEMPTS} times in a row"
+        )
+
+    def refresh(self) -> None:
+        """Reload the stored graph, dropping changes that were not saved."""
+        if self._repo is None:
+            return
+        latest = self._repo.load()
+        self._gateway.adopt(latest)
+        self._loaded_version = latest.version
+        if self._transaction_log is not None:
+            self._transaction_log.discard()
 
     def __enter__(self):
         return self
 
-    def __exit__(self, *args: object) -> None:
-        self.save()
+    def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
+        # A block that failed halfway is not saved: half a set of changes is
+        # worse than none, and the script can simply be run again.
+        if exc_type is None:
+            self.save()
+
+    # ── Snapshots ─────────────────────────────────────────────────
+
+    def save_snapshot(self, label: str, *, overwrite: bool = False) -> None:
+        """Keep a named copy of the current graph to come back to.
+
+        Args:
+            label: Name for the snapshot, e.g. ``"phase-1"``.
+            overwrite: Whether to replace a snapshot of the same name.
+
+        Raises:
+            ValueError: If the label is not usable as a name.
+            FileExistsError: If the label is taken and ``overwrite`` is not set.
+        """
+        self._require_snapshots().save(label, self._gateway.graph, overwrite=overwrite)
+
+    def load_snapshot(self, label: str) -> str:
+        """Replace the current graph with a named snapshot.
+
+        The graph being replaced is itself kept as a snapshot first, so this
+        can be undone. As with any other change, it is stored on ``save()``.
+
+        Args:
+            label: Name of the snapshot to load.
+
+        Returns:
+            str: Label of the snapshot holding the graph that was replaced.
+
+        Raises:
+            FileNotFoundError: If there is no such snapshot.
+        """
+        store = self._require_snapshots()
+        graph = store.load(label)
+        backup = f"before-{label}-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%f}"
+        store.save(backup, self._gateway.graph)
+        self._gateway.restore(graph, label)
+        return backup
+
+    def list_snapshots(self) -> list[str]:
+        """Return the labels of all snapshots, oldest first."""
+        return self._require_snapshots().labels()
+
+    def _require_snapshots(self) -> SnapshotStore:
+        if self._snapshots is None:
+            raise ValueError("Snapshots need a workspace: use connect(workspace=...)")
+        return self._snapshots
 
     # ── Generic verbs ─────────────────────────────────────────────
 
@@ -66,7 +183,10 @@ class _EpistemeClientCore:
         dry_run: bool = False,
         **payload: object,
     ) -> ClientResult[Any]:
-        """Register a new resource entity using keyword arguments."""
+        """Register a new resource entity using keyword arguments.
+
+        Fields given as ``None`` are treated as not given.
+        """
         clean = {k: v for k, v in payload.items() if v is not None}
         result = self._invoke_gateway(self._gateway.register, resource, clean, dry_run=dry_run)
         return self._handle_resource_result(resource, result)
@@ -79,7 +199,10 @@ class _EpistemeClientCore:
     def list(self, resource: str, **filters: object) -> ClientResult[list[Any]]:
         """List all entities of a resource type, optionally filtered."""
         result = self._invoke_gateway(self._gateway.list, resource, **filters)
-        return self._handle_resource_list_result(resource, result)
+        items = None
+        if result.status == "ok":
+            items = [deserialize_entity(resource, item) for item in result.data["items"]]
+        return self._client_result(result, items)
 
     def set(
         self,
@@ -89,45 +212,124 @@ class _EpistemeClientCore:
         dry_run: bool = False,
         **payload: object,
     ) -> ClientResult[Any]:
-        """Update fields on an existing resource entity."""
-        clean = {k: v for k, v in payload.items() if v is not None}
-        result = self._invoke_gateway(self._gateway.set, resource, identifier, clean, dry_run=dry_run)
+        """Update fields on an existing resource entity.
+
+        Fields not given are left alone. ``None`` clears a field back to its
+        default.
+        """
+        result = self._invoke_gateway(
+            self._gateway.set, resource, identifier, payload, dry_run=dry_run
+        )
         return self._handle_resource_result(resource, result)
 
     def transition(
         self,
         resource: str,
         identifier: str,
-        new_status: str | Enum,
+        new_status: object,
         *,
         dry_run: bool = False,
     ) -> ClientResult[Any]:
         """Transition a status-bearing resource entity to a new lifecycle state."""
-        status_str = new_status.value if isinstance(new_status, Enum) else new_status
         result = self._invoke_gateway(
-            self._gateway.transition, resource, identifier, status_str, dry_run=dry_run
+            self._gateway.transition, resource, identifier, new_status, dry_run=dry_run
         )
+        return self._handle_resource_result(resource, result)
+
+    def remove(
+        self, resource: str, identifier: str, *, dry_run: bool = False
+    ) -> ClientResult[Any]:
+        """Remove an entity that was recorded by mistake.
+
+        Refused while anything structurally depends on it. For something that
+        turned out to be wrong, use ``transition``, which keeps the history.
+        ``data`` is the entity as it was.
+        """
+        result = self._invoke_gateway(self._gateway.remove, resource, identifier, dry_run=dry_run)
         return self._handle_resource_result(resource, result)
 
     def query(self, query_type: str, **params: object) -> ClientResult[Any]:
         """Run a named read-only gateway query."""
         result = self._invoke_gateway(self._gateway.query, query_type, **params)
-        return self._handle_query_result(result)
+        return self._client_result(result, result.data)
 
-    def validate(self, *, extra_validators=()) -> list:
-        """Run domain validation against the current graph.
+    def apply(
+        self,
+        mutations: Iterable[Mutation | Mapping[str, object]],
+        *,
+        dry_run: bool = False,
+    ) -> ClientResult[list[Any]]:
+        """Apply several mutations as one: all of them, or none.
+
+        Useful for entities that are only valid together. ``data`` has the
+        resulting entity for each mutation, in order.
+        """
+        result = self._invoke_gateway(self._gateway.apply, mutations, dry_run=dry_run)
+        return self._handle_batch_result(result)
+
+    def record_analysis_result(
+        self,
+        identifier: str,
+        result: object,
+        *,
+        git_sha: str | None = None,
+        result_date: date | str | None = None,
+        dry_run: bool = False,
+    ) -> ClientResult[Analysis]:
+        """Record the output of an analysis you have run.
+
+        ``result_date`` defaults to today. If a parameter the analysis uses
+        changes later on, validation reports the result as stale.
+        """
+        outcome = self._invoke_gateway(
+            self._gateway.record_analysis_result, identifier, result,
+            git_sha=git_sha, result_date=result_date, dry_run=dry_run,
+        )
+        return self._handle_resource_result("analysis", outcome)
+
+    def record_run(
+        self,
+        analysis_id: str,
+        result: object,
+        *,
+        observation_id: str,
+        description: str,
+        git_sha: str | None = None,
+        result_date: date | str | None = None,
+        dry_run: bool = False,
+        **observation: object,
+    ) -> ClientResult[list[Any]]:
+        """Record an analysis result and the observation it yields, together.
+
+        Either both are recorded or neither is. ``observation`` takes any
+        further observation fields, such as ``predictions`` or
+        ``uncertainty``. Its ``value`` defaults to ``result``. ``data`` is
+        the analysis followed by the observation.
+        """
+        fields = {"id": observation_id, "description": description, **observation}
+        outcome = self._invoke_gateway(
+            self._gateway.record_run, analysis_id, result, fields,
+            git_sha=git_sha, result_date=result_date, dry_run=dry_run,
+        )
+        return self._handle_batch_result(outcome)
+
+    def validate(self, *, extra_validators: Iterable[GraphValidator] = ()) -> list[Finding]:
+        """Run full validation against the current graph.
+
+        In a workspace, also checks that the transaction log has not been
+        tampered with.
 
         Args:
             extra_validators: Additional ``GraphValidator`` instances to run
-                alongside the built-in domain validator.
+                alongside the built-in ones.
 
         Returns:
-            list[Finding]: All findings from the domain validator and any
-                extras.
+            list[Finding]: Broken links, domain findings, storage problems,
+                and any extras.
         """
-        findings = list(self._gateway.validate())
-        for v in extra_validators:
-            findings.extend(v.validate(self._gateway.graph))
+        findings = validate_project(self._gateway.graph, extra_validators)
+        for check in self._storage_checks:
+            findings.extend(check())
         return findings
 
     # ── Private helpers ───────────────────────────────────────────
@@ -135,19 +337,24 @@ class _EpistemeClientCore:
     def _invoke_gateway(self, func, *args, **kwargs) -> GatewayResult:
         """Call a gateway callable, wrapping unexpected exceptions."""
         try:
-            return func(*args, **kwargs)
+            result = func(*args, **kwargs)
         except EpistemicError as exc:
-            return GatewayResult(
-                status="error",
-                changed=False,
-                message=str(exc),
-            )
+            result = GatewayResult(status="error", changed=False, message=str(exc))
         except Exception as exc:  # noqa: BLE001
-            return GatewayResult(
+            if self._raise_on_error:
+                raise
+            result = GatewayResult(
                 status="error",
                 changed=False,
                 message=f"Unexpected error: {exc}",
             )
+        if self._raise_on_error and result.status != "ok":
+            self._raise(result)
+        return result
+
+    @staticmethod
+    def _raise(result: GatewayResult) -> NoReturn:
+        raise EpistemeClientError(result.status, result.message, result.findings)
 
     def _handle_resource_result(
         self,
@@ -157,52 +364,29 @@ class _EpistemeClientCore:
         """Convert a gateway result into a typed ``ClientResult``."""
         entity = None
         if result.status == "ok" and result.data is not None:
-            raw = result.data.get("resource")
-            if raw is not None:
-                entity = deserialize_entity(resource, raw)
-        return ClientResult(
-            status=result.status,
-            changed=result.changed,
-            message=result.message,
-            findings=result.findings,
-            transaction_id=result.transaction_id,
-            data=entity,
-        )
+            entity = deserialize_entity(resource, result.data["resource"])
+        return self._client_result(result, entity)
 
-    def _handle_resource_list_result(
-        self,
-        resource: str,
-        result: GatewayResult,
-    ) -> ClientResult[list[Any]]:
-        """Convert a gateway list result into a typed ``ClientResult``."""
-        items = None
+    def _handle_batch_result(self, result: GatewayResult) -> ClientResult[list[Any]]:
+        """Convert the result of several mutations into typed entities."""
+        entities = None
         if result.status == "ok" and result.data is not None:
-            raw_items = result.data.get("items", [])
-            items = [deserialize_entity(resource, item) for item in raw_items]
+            entities = [
+                deserialize_entity(item["resource_type"], item["resource"])
+                for item in result.data["items"]
+            ]
+        return self._client_result(result, entities)
+
+    @staticmethod
+    def _client_result(result: GatewayResult, data: Any) -> ClientResult[Any]:
         return ClientResult(
             status=result.status,
             changed=result.changed,
             message=result.message,
             findings=result.findings,
             transaction_id=result.transaction_id,
-            data=items,
+            data=data,
         )
-
-    def _handle_query_result(self, result: GatewayResult) -> ClientResult[Any]:
-        """Convert a gateway query result into a typed ``ClientResult``."""
-        return ClientResult(
-            status=result.status,
-            changed=result.changed,
-            message=result.message,
-            findings=result.findings,
-            transaction_id=result.transaction_id,
-            data=result.data,
-        )
-
-    def _resource_key(self, resource: str) -> str:
-        """Validate and return a canonical resource key."""
-        return self._gateway.resolve_resource(resource)
 
 
 __all__ = ["_EpistemeClientCore"]
-

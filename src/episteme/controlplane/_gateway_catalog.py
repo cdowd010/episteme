@@ -5,7 +5,8 @@ the gateway without mixing them into gateway orchestration code.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -23,15 +24,30 @@ class ResourceSpec:
             registering a new entity, e.g. ``"register_hypothesis"``.
         update_method: Method name on ``EpistemicGraphPort`` to call when
             updating an existing entity, e.g. ``"update_hypothesis"``.
+        remove_method: Method name on ``EpistemicGraphPort`` to call when
+            removing an entity, e.g. ``"remove_hypothesis"``.
         transition_method: Method name on ``EpistemicGraphPort`` to call
             when transitioning entity status, e.g. ``"transition_hypothesis"``.
             ``None`` for resource types that do not support status transitions.
+        invalidating_statuses: Statuses that record that something turned out
+            to be wrong. Moving an entity into one is never blocked by the
+            CRITICAL findings it causes downstream: those findings are the
+            point of recording it.
+        author_path: Where the identity of whoever wrote the entity is kept,
+            as a path of field names. Filled in from the gateway's
+            ``agent_id``. Empty when the resource records no author.
+        change_stamps: Maps a field to the date field that records when it
+            last changed.
     """
 
     collection_attr: str
     register_method: str
     update_method: str
+    remove_method: str
     transition_method: str | None = None
+    invalidating_statuses: frozenset[str] = frozenset()
+    author_path: tuple[str, ...] = ()
+    change_stamps: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -45,9 +61,9 @@ class QuerySpec:
     Attributes:
         method_name: Name of the ``EpistemicGraphPort`` method to call,
             e.g. ``"hypothesis_lineage"``.
-        parameter_resources: Mapping of parameter name to resource key
-            for parameters that must be coerced to typed IDs before the
-            call. For example ``{"cid": "hypothesis"}`` means the ``cid``
+        parameter_resources: Mapping of parameter name to resource key.
+            Every parameter is required, and is an ID coerced to its type
+            before the call. For example ``{"cid": "hypothesis"}`` means the ``cid``
             parameter should be coerced to a ``HypothesisId``.
     """
 
@@ -56,23 +72,58 @@ class QuerySpec:
 
 
 RESOURCE_SPECS: dict[str, ResourceSpec] = {
-    "hypothesis": ResourceSpec("hypotheses", "register_hypothesis", "update_hypothesis", "transition_hypothesis"),
-    "assumption": ResourceSpec("assumptions", "register_assumption", "update_assumption"),
-    "prediction": ResourceSpec("predictions", "register_prediction", "update_prediction", "transition_prediction"),
-    "analysis": ResourceSpec("analyses", "register_analysis", "update_analysis"),
-    "objective": ResourceSpec("objectives", "register_objective", "update_objective", "transition_objective"),
-    "discovery": ResourceSpec("discoveries", "register_discovery", "update_discovery", "transition_discovery"),
-    "dead_end": ResourceSpec("dead_ends", "register_dead_end", "update_dead_end", "transition_dead_end"),
-    "parameter": ResourceSpec("parameters", "register_parameter", "update_parameter"),
-    "independence_group": ResourceSpec("independence_groups", "register_independence_group", "update_independence_group"),
-    "pairwise_separation": ResourceSpec("pairwise_separations", "add_pairwise_separation", "update_pairwise_separation"),
-    "observation": ResourceSpec("observations", "register_observation", "update_observation", "transition_observation"),
-    "experiment": ResourceSpec("experiments", "register_experiment", "update_experiment", "transition_experiment"),
+    "hypothesis": ResourceSpec(
+        "hypotheses", "register_hypothesis", "update_hypothesis", "remove_hypothesis",
+        "transition_hypothesis", invalidating_statuses=frozenset({"retracted"}),
+    ),
+    "assumption": ResourceSpec(
+        "assumptions", "register_assumption", "update_assumption", "remove_assumption",
+        "transition_assumption", invalidating_statuses=frozenset({"falsified"}),
+    ),
+    "prediction": ResourceSpec(
+        "predictions", "register_prediction", "update_prediction", "remove_prediction",
+        "transition_prediction", author_path=("adjudication_rationale", "authored_by"),
+    ),
+    "analysis": ResourceSpec(
+        "analyses", "register_analysis", "update_analysis", "remove_analysis",
+    ),
+    "objective": ResourceSpec(
+        "objectives", "register_objective", "update_objective", "remove_objective",
+        "transition_objective",
+    ),
+    "discovery": ResourceSpec(
+        "discoveries", "register_discovery", "update_discovery", "remove_discovery",
+        "transition_discovery",
+    ),
+    "dead_end": ResourceSpec(
+        "dead_ends", "register_dead_end", "update_dead_end", "remove_dead_end",
+        "transition_dead_end",
+    ),
+    "parameter": ResourceSpec(
+        "parameters", "register_parameter", "update_parameter", "remove_parameter",
+        change_stamps={"value": "last_modified"},
+    ),
+    "independence_group": ResourceSpec(
+        "independence_groups", "register_independence_group",
+        "update_independence_group", "remove_independence_group",
+    ),
+    "pairwise_separation": ResourceSpec(
+        "pairwise_separations", "add_pairwise_separation",
+        "update_pairwise_separation", "remove_pairwise_separation",
+    ),
+    "observation": ResourceSpec(
+        "observations", "register_observation", "update_observation", "remove_observation",
+        "transition_observation", author_path=("recorded_by",),
+    ),
+    "experiment": ResourceSpec(
+        "experiments", "register_experiment", "update_experiment", "remove_experiment",
+        "transition_experiment",
+    ),
 }
 """Mapping of canonical resource keys to their ``ResourceSpec`` descriptors.
 
 Covers all twelve built-in entity types. The gateway resolves operations
-(register, get, list, set, transition) against this table.
+(register, get, list, set, transition, remove) against this table.
 """
 
 
@@ -91,6 +142,14 @@ QUERY_SPECS: dict[str, QuerySpec] = {
     "predictions_depending_on_hypothesis": QuerySpec(
         "predictions_depending_on_hypothesis",
         {"cid": "hypothesis"},
+    ),
+    "hypotheses_depending_on_hypothesis": QuerySpec(
+        "hypotheses_depending_on_hypothesis",
+        {"cid": "hypothesis"},
+    ),
+    "hypotheses_using_assumption": QuerySpec(
+        "hypotheses_using_assumption",
+        {"aid": "assumption"},
     ),
     "parameter_impact": QuerySpec("parameter_impact", {"pid": "parameter"}),
 }

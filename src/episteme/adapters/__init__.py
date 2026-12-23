@@ -6,10 +6,30 @@ the protocols declared in ``episteme.epistemic.ports``.
 Public surface::
 
     from episteme.adapters import JsonRepository, SchemaPayloadValidator, JsonlTransactionLog
+
+Dependency rule: adapters → epistemic only.
 """
 
+from .exporters import CsvExporter, DirectorySink, JsonExporter
 from .json_repository import JsonRepository
 from .payload_validator import SchemaPayloadValidator
-from .transaction_log import JsonlTransactionLog
+from .prose import MarkdownProseSync
+from .snapshots import JsonSnapshotStore
+from .transaction_log import (
+    BufferedTransactionLog,
+    HashChainedTransactionLog,
+    JsonlTransactionLog,
+)
 
-__all__ = ["JsonRepository", "SchemaPayloadValidator", "JsonlTransactionLog"]
+__all__ = [
+    "BufferedTransactionLog",
+    "CsvExporter",
+    "DirectorySink",
+    "HashChainedTransactionLog",
+    "JsonExporter",
+    "JsonRepository",
+    "JsonSnapshotStore",
+    "JsonlTransactionLog",
+    "MarkdownProseSync",
+    "SchemaPayloadValidator",
+]

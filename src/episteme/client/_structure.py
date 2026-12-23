@@ -1,9 +1,10 @@
 """Client helper implementations for structural support resources."""
 from __future__ import annotations
 
-from typing import Iterable
+from collections.abc import Iterable
+from datetime import date
 
-from ._types import ClientResult
+from ._types import ClientResult, listed
 from ..epistemic.model import IndependenceGroup, PairwiseSeparation, Parameter
 from ..epistemic.types import MeasurementRegime
 
@@ -11,7 +12,7 @@ from ..epistemic.types import MeasurementRegime
 class _EpistemeClientStructureHelpers:
     """Typed helpers for parameters and evidence-structure resources."""
 
-    # ── Parameter ─────────────────────────────────────────────────
+    # ── Parameter ────────────────────────────────────────────────────
 
     def register_parameter(
         self,
@@ -19,13 +20,14 @@ class _EpistemeClientStructureHelpers:
         name: str,
         value: object,
         *,
-        dry_run: bool = False,
         unit: str | None = None,
         uncertainty: object | None = None,
         source: str | None = None,
+        last_modified: date | str | None = None,
         notes: str | None = None,
-        tags: Iterable[str] | None = None,
+        dry_run: bool = False,
     ) -> ClientResult[Parameter]:
+        """Register a constant that analyses depend on."""
         return self.register(
             "parameter",
             dry_run=dry_run,
@@ -35,8 +37,8 @@ class _EpistemeClientStructureHelpers:
             unit=unit,
             uncertainty=uncertainty,
             source=source,
+            last_modified=last_modified,
             notes=notes,
-            tags=list(tags) if tags is not None else None,
         )
 
     def get_parameter(self, identifier: str) -> ClientResult[Parameter]:
@@ -50,32 +52,31 @@ class _EpistemeClientStructureHelpers:
     ) -> ClientResult[Parameter]:
         return self.set("parameter", identifier, dry_run=dry_run, **payload)
 
-    # ── IndependenceGroup ─────────────────────────────────────────
+    def remove_parameter(self, identifier: str, *, dry_run: bool = False) -> ClientResult[Parameter]:
+        return self.remove("parameter", identifier, dry_run=dry_run)
+
+    # ── IndependenceGroup ────────────────────────────────────────────
 
     def register_independence_group(
         self,
         id: str,
         label: str,
         *,
-        dry_run: bool = False,
         hypothesis_lineage: Iterable[str] | None = None,
         assumption_lineage: Iterable[str] | None = None,
         measurement_regime: MeasurementRegime | str | None = None,
         notes: str | None = None,
+        dry_run: bool = False,
     ) -> ClientResult[IndependenceGroup]:
-        regime = (
-            measurement_regime
-            if isinstance(measurement_regime, str) or measurement_regime is None
-            else measurement_regime.value
-        )
+        """Register a group of predictions that share a derivation chain."""
         return self.register(
             "independence_group",
             dry_run=dry_run,
             id=id,
             label=label,
-            hypothesis_lineage=list(hypothesis_lineage) if hypothesis_lineage is not None else None,
-            assumption_lineage=list(assumption_lineage) if assumption_lineage is not None else None,
-            measurement_regime=regime,
+            hypothesis_lineage=listed(hypothesis_lineage),
+            assumption_lineage=listed(assumption_lineage),
+            measurement_regime=measurement_regime,
             notes=notes,
         )
 
@@ -90,7 +91,10 @@ class _EpistemeClientStructureHelpers:
     ) -> ClientResult[IndependenceGroup]:
         return self.set("independence_group", identifier, dry_run=dry_run, **payload)
 
-    # ── PairwiseSeparation ────────────────────────────────────────
+    def remove_independence_group(self, identifier: str, *, dry_run: bool = False) -> ClientResult[IndependenceGroup]:
+        return self.remove("independence_group", identifier, dry_run=dry_run)
+
+    # ── PairwiseSeparation ───────────────────────────────────────────
 
     def register_pairwise_separation(
         self,
@@ -101,6 +105,7 @@ class _EpistemeClientStructureHelpers:
         *,
         dry_run: bool = False,
     ) -> ClientResult[PairwiseSeparation]:
+        """Register why two independence groups are separate evidence."""
         return self.register(
             "pairwise_separation",
             dry_run=dry_run,
@@ -116,6 +121,13 @@ class _EpistemeClientStructureHelpers:
     def list_pairwise_separations(self, **filters: object) -> ClientResult[list[PairwiseSeparation]]:
         return self.list("pairwise_separation", **filters)
 
+    def set_pairwise_separation(
+        self, identifier: str, *, dry_run: bool = False, **payload: object
+    ) -> ClientResult[PairwiseSeparation]:
+        return self.set("pairwise_separation", identifier, dry_run=dry_run, **payload)
+
+    def remove_pairwise_separation(self, identifier: str, *, dry_run: bool = False) -> ClientResult[PairwiseSeparation]:
+        return self.remove("pairwise_separation", identifier, dry_run=dry_run)
+
 
 __all__ = ["_EpistemeClientStructureHelpers"]
-

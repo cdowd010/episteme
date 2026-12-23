@@ -199,7 +199,7 @@ def test_register_all_entity_types_smoke(gw):
     assert r.status == "ok", r.message
 
     # independence_group
-    r = gw.register("independence_group", {"id": "IG-001", "label": "Group A", "rationale": "different datasets"})
+    r = gw.register("independence_group", {"id": "IG-001", "label": "Group A", "notes": "different datasets"})
     assert r.status == "ok", r.message
 
     # observation
@@ -430,9 +430,9 @@ def test_transition_unknown_resource(gw):
 
 
 def test_transition_no_transition_support(gw):
-    """Assumptions do not have a transition_method; should return error."""
-    gw.register("assumption", ASSUMPTION_PAYLOAD)
-    result = gw.transition("assumption", "A-001", "questioned")
+    """Parameters have no status to transition; should return error."""
+    gw.register("parameter", {"id": "PAR-001", "name": "threshold", "value": 1})
+    result = gw.transition("parameter", "PAR-001", "active")
     assert result.status == "error"
     assert result.changed is False
 
@@ -480,18 +480,18 @@ def test_transition_discovery(gw):
 # ── _finalize_mutation: blocking behavior ─────────────────────────
 
 
-class _AlwaysCriticalValidator:
-    def validate(self, graph) -> list[Finding]:
-        return [Finding(Severity.CRITICAL, "test", "always critical")]
+class _FlagsHypotheses:
+    """Reports one finding per hypothesis, so that registering one adds one."""
 
+    def __init__(self, severity: Severity) -> None:
+        self._severity = severity
 
-class _AlwaysWarningValidator:
     def validate(self, graph) -> list[Finding]:
-        return [Finding(Severity.WARNING, "test", "always warn")]
+        return [Finding(self._severity, f"hypotheses/{hid}", "flagged") for hid in graph.hypotheses]
 
 
 def test_finalize_mutation_critical_blocks_graph_swap(gw):
-    blocking_gw = Gateway(EpistemicGraph(), _AlwaysCriticalValidator())
+    blocking_gw = Gateway(EpistemicGraph(), _FlagsHypotheses(Severity.CRITICAL))
     old_graph = blocking_gw.graph
     result = blocking_gw.register("hypothesis", HYPOTHESIS_PAYLOAD)
     assert result.status == "BLOCKED"
@@ -500,7 +500,7 @@ def test_finalize_mutation_critical_blocks_graph_swap(gw):
 
 
 def test_finalize_mutation_warning_does_not_block(gw):
-    warn_gw = Gateway(EpistemicGraph(), _AlwaysWarningValidator())
+    warn_gw = Gateway(EpistemicGraph(), _FlagsHypotheses(Severity.WARNING))
     result = warn_gw.register("hypothesis", HYPOTHESIS_PAYLOAD)
     assert result.status == "ok"
     assert result.changed is True
@@ -508,7 +508,7 @@ def test_finalize_mutation_warning_does_not_block(gw):
 
 
 def test_finalize_mutation_dry_run_skips_commit():
-    warn_gw = Gateway(EpistemicGraph(), _AlwaysWarningValidator())
+    warn_gw = Gateway(EpistemicGraph(), _FlagsHypotheses(Severity.WARNING))
     old_graph = warn_gw.graph
     result = warn_gw.register("hypothesis", HYPOTHESIS_PAYLOAD, dry_run=True)
     assert result.status == "ok"
@@ -517,7 +517,7 @@ def test_finalize_mutation_dry_run_skips_commit():
 
 
 def test_finalize_mutation_blocked_findings_included(gw):
-    blocking_gw = Gateway(EpistemicGraph(), _AlwaysCriticalValidator())
+    blocking_gw = Gateway(EpistemicGraph(), _FlagsHypotheses(Severity.CRITICAL))
     result = blocking_gw.register("hypothesis", HYPOTHESIS_PAYLOAD)
     assert result.status == "BLOCKED"
     assert len(result.findings) >= 1

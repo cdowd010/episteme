@@ -4,7 +4,9 @@ from __future__ import annotations
 import pytest
 
 from episteme.epistemic.errors import InvariantViolation
+from episteme.epistemic.evidence import evidence_ref
 from episteme.epistemic.model import (
+    AdjudicationRationale,
     Assumption,
     AssumptionId,
     AssumptionType,
@@ -419,11 +421,14 @@ def test_adjudication_rationale_stored(base_graph):
         observed=0.14,
         measurement_regime=MeasurementRegime.MEASURED,
         hypothesis_ids={HypothesisId("C-001")},
-        adjudication_rationale="OBS-002 at 14.8 matches predicted 15.0 within 1-sigma",
+        adjudication_rationale=AdjudicationRationale("matches within 1-sigma", ["OBS-002"]),
     )
     graph = base_graph.register_prediction(pred)
     stored = graph.predictions[PredictionId("P-ADJ")]
-    assert stored.adjudication_rationale == "OBS-002 at 14.8 matches predicted 15.0 within 1-sigma"
+    assert stored.adjudication_rationale.text == "matches within 1-sigma"
+    assert stored.adjudication_rationale.evidence_refs == [
+        evidence_ref(graph.observations[ObservationId("OBS-002")])
+    ]
 
 
 # ── Observation transition guards ─────────────────────────────────

@@ -1,19 +1,29 @@
 """Client helper implementations for core hypothesis resources."""
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from datetime import date
-from typing import Iterable, Mapping
 
-from ._types import ClientResult
-from ..epistemic.model import Analysis, Assumption, Experiment, Hypothesis, Observation, Prediction
+from ._types import ClientResult, listed
+from ..epistemic.model import (
+    AdjudicationRationale,
+    Analysis,
+    Assumption,
+    Experiment,
+    Hypothesis,
+    Observation,
+    Prediction,
+)
 from ..epistemic.types import (
+    AssumptionStatus,
     AssumptionType,
+    ConfidenceTier,
+    Criticality,
+    EvidenceKind,
     ExperimentStatus,
     HypothesisCategory,
     HypothesisStatus,
     HypothesisType,
-    ConfidenceTier,
-    EvidenceKind,
     MeasurementRegime,
     ObservationStatus,
     PredictionStatus,
@@ -21,9 +31,9 @@ from ..epistemic.types import (
 
 
 class _EpistemeClientHypothesisHelpers:
-    """Typed helpers for hypotheses, assumptions, predictions, analyses, and observations."""
+    """Typed helpers for the reasoning chain and the evidence that bears on it."""
 
-    # ── Hypothesis ────────────────────────────────────────────────
+    # ── Hypothesis ───────────────────────────────────────────────────
 
     def register_hypothesis(
         self,
@@ -33,35 +43,43 @@ class _EpistemeClientHypothesisHelpers:
         type: HypothesisType | str = HypothesisType.DERIVED,
         scope: str = "global",
         refutation_criteria: str | None = None,
-        dry_run: bool = False,
         status: HypothesisStatus | str | None = None,
         category: HypothesisCategory | str | None = None,
         assumptions: Iterable[str] | None = None,
-        objectives: Iterable[str] | None = None,
         depends_on: Iterable[str] | None = None,
         analyses: Iterable[str] | None = None,
+        objectives: Iterable[str] | None = None,
+        observations: Iterable[str] | None = None,
         parameter_constraints: Mapping[str, str] | None = None,
+        superseded_by: str | None = None,
         source: str | None = None,
+        notes: str | None = None,
+        created: date | str | None = None,
+        tags: Iterable[str] | None = None,
+        dry_run: bool = False,
     ) -> ClientResult[Hypothesis]:
-        type_str = type.value if isinstance(type, HypothesisType) else type
-        status_str = status.value if isinstance(status, HypothesisStatus) else status
-        category_str = category.value if isinstance(category, HypothesisCategory) else category
+        """Register a falsifiable assertion."""
         return self.register(
             "hypothesis",
             dry_run=dry_run,
             id=id,
             statement=statement,
-            type=type_str,
+            type=type,
             scope=scope,
             refutation_criteria=refutation_criteria,
-            status=status_str,
-            category=category_str,
-            assumptions=list(assumptions) if assumptions is not None else None,
-            objectives=list(objectives) if objectives is not None else None,
-            depends_on=list(depends_on) if depends_on is not None else None,
-            analyses=list(analyses) if analyses is not None else None,
-            parameter_constraints=dict(parameter_constraints) if parameter_constraints is not None else None,
+            status=status,
+            category=category,
+            assumptions=listed(assumptions),
+            depends_on=listed(depends_on),
+            analyses=listed(analyses),
+            objectives=listed(objectives),
+            observations=listed(observations),
+            parameter_constraints=parameter_constraints,
+            superseded_by=superseded_by,
             source=source,
+            notes=notes,
+            created=created,
+            tags=listed(tags),
         )
 
     def get_hypothesis(self, identifier: str) -> ClientResult[Hypothesis]:
@@ -84,7 +102,10 @@ class _EpistemeClientHypothesisHelpers:
     ) -> ClientResult[Hypothesis]:
         return self.transition("hypothesis", identifier, new_status, dry_run=dry_run)
 
-    # ── Assumption ────────────────────────────────────────────────
+    def remove_hypothesis(self, identifier: str, *, dry_run: bool = False) -> ClientResult[Hypothesis]:
+        return self.remove("hypothesis", identifier, dry_run=dry_run)
+
+    # ── Assumption ───────────────────────────────────────────────────
 
     def register_assumption(
         self,
@@ -93,27 +114,32 @@ class _EpistemeClientHypothesisHelpers:
         type: AssumptionType | str = AssumptionType.EMPIRICAL,
         *,
         scope: str = "global",
-        dry_run: bool = False,
-        criticality: object | None = None,
-        depends_on: Iterable[str] | None = None,
+        criticality: Criticality | str | None = None,
+        status: AssumptionStatus | str | None = None,
         falsifiable_consequence: str | None = None,
+        depends_on: Iterable[str] | None = None,
         source: str | None = None,
         notes: str | None = None,
+        created: date | str | None = None,
+        tags: Iterable[str] | None = None,
+        dry_run: bool = False,
     ) -> ClientResult[Assumption]:
-        type_str = type.value if isinstance(type, AssumptionType) else type
-        criticality_str = criticality.value if hasattr(criticality, "value") else criticality
+        """Register a premise taken as given."""
         return self.register(
             "assumption",
             dry_run=dry_run,
             id=id,
             statement=statement,
-            type=type_str,
+            type=type,
             scope=scope,
-            criticality=criticality_str,
-            depends_on=list(depends_on) if depends_on is not None else None,
+            criticality=criticality,
+            status=status,
             falsifiable_consequence=falsifiable_consequence,
+            depends_on=listed(depends_on),
             source=source,
             notes=notes,
+            created=created,
+            tags=listed(tags),
         )
 
     def get_assumption(self, identifier: str) -> ClientResult[Assumption]:
@@ -127,7 +153,19 @@ class _EpistemeClientHypothesisHelpers:
     ) -> ClientResult[Assumption]:
         return self.set("assumption", identifier, dry_run=dry_run, **payload)
 
-    # ── Prediction ────────────────────────────────────────────────
+    def transition_assumption(
+        self,
+        identifier: str,
+        new_status: AssumptionStatus | str,
+        *,
+        dry_run: bool = False,
+    ) -> ClientResult[Assumption]:
+        return self.transition("assumption", identifier, new_status, dry_run=dry_run)
+
+    def remove_assumption(self, identifier: str, *, dry_run: bool = False) -> ClientResult[Assumption]:
+        return self.remove("assumption", identifier, dry_run=dry_run)
+
+    # ── Prediction ───────────────────────────────────────────────────
 
     def register_prediction(
         self,
@@ -139,54 +177,63 @@ class _EpistemeClientHypothesisHelpers:
         status: PredictionStatus | str = PredictionStatus.PENDING,
         evidence_kind: EvidenceKind | str = EvidenceKind.NOVEL_PREDICTION,
         measurement_regime: MeasurementRegime | str = MeasurementRegime.MEASURED,
-        dry_run: bool = False,
         specification: str | None = None,
         derivation: str | None = None,
         hypothesis_ids: Iterable[str] | None = None,
         tests_assumptions: Iterable[str] | None = None,
-        analysis: str | None = None,
+        conditional_on: Iterable[str] | None = None,
+        analyses: Iterable[str] | None = None,
         independence_group: str | None = None,
         correlation_tags: Iterable[str] | None = None,
+        predicted_uncertainty: object | None = None,
         observed: object | None = None,
+        observed_uncertainty: object | None = None,
         observed_bound: object | None = None,
         free_params: int | None = None,
-        conditional_on: Iterable[str] | None = None,
         refutation_criteria: str | None = None,
         stress_criteria: str | None = None,
+        supersedes: str | None = None,
+        adjudication_rationale: AdjudicationRationale | Mapping[str, object] | str | None = None,
         benchmark_source: str | None = None,
         source: str | None = None,
         notes: str | None = None,
+        created: date | str | None = None,
+        tags: Iterable[str] | None = None,
+        dry_run: bool = False,
     ) -> ClientResult[Prediction]:
-        tier_str = tier.value if isinstance(tier, ConfidenceTier) else tier
-        status_str = status.value if isinstance(status, PredictionStatus) else status
-        ek_str = evidence_kind.value if isinstance(evidence_kind, EvidenceKind) else evidence_kind
-        mr_str = measurement_regime.value if isinstance(measurement_regime, MeasurementRegime) else measurement_regime
+        """Register a testable consequence of one or more hypotheses."""
         return self.register(
             "prediction",
             dry_run=dry_run,
             id=id,
             observable=observable,
             predicted=predicted,
-            tier=tier_str,
-            status=status_str,
-            evidence_kind=ek_str,
-            measurement_regime=mr_str,
+            tier=tier,
+            status=status,
+            evidence_kind=evidence_kind,
+            measurement_regime=measurement_regime,
             specification=specification,
             derivation=derivation,
-            hypothesis_ids=list(hypothesis_ids) if hypothesis_ids is not None else None,
-            tests_assumptions=list(tests_assumptions) if tests_assumptions is not None else None,
-            analysis=analysis,
+            hypothesis_ids=listed(hypothesis_ids),
+            tests_assumptions=listed(tests_assumptions),
+            conditional_on=listed(conditional_on),
+            analyses=listed(analyses),
             independence_group=independence_group,
-            correlation_tags=list(correlation_tags) if correlation_tags is not None else None,
+            correlation_tags=listed(correlation_tags),
+            predicted_uncertainty=predicted_uncertainty,
             observed=observed,
+            observed_uncertainty=observed_uncertainty,
             observed_bound=observed_bound,
             free_params=free_params,
-            conditional_on=list(conditional_on) if conditional_on is not None else None,
             refutation_criteria=refutation_criteria,
             stress_criteria=stress_criteria,
+            supersedes=supersedes,
+            adjudication_rationale=adjudication_rationale,
             benchmark_source=benchmark_source,
             source=source,
             notes=notes,
+            created=created,
+            tags=listed(tags),
         )
 
     def get_prediction(self, identifier: str) -> ClientResult[Prediction]:
@@ -209,13 +256,15 @@ class _EpistemeClientHypothesisHelpers:
     ) -> ClientResult[Prediction]:
         return self.transition("prediction", identifier, new_status, dry_run=dry_run)
 
-    # ── Analysis ──────────────────────────────────────────────────
+    def remove_prediction(self, identifier: str, *, dry_run: bool = False) -> ClientResult[Prediction]:
+        return self.remove("prediction", identifier, dry_run=dry_run)
+
+    # ── Analysis ─────────────────────────────────────────────────────
 
     def register_analysis(
         self,
         id: str,
         *,
-        dry_run: bool = False,
         command: str | None = None,
         path: str | None = None,
         uses_parameters: Iterable[str] | None = None,
@@ -223,23 +272,23 @@ class _EpistemeClientHypothesisHelpers:
         last_result: object | None = None,
         last_result_sha: str | None = None,
         last_result_date: date | str | None = None,
+        dry_run: bool = False,
     ) -> ClientResult[Analysis]:
-        date_str = (
-            last_result_date.isoformat()
-            if hasattr(last_result_date, "isoformat")
-            else last_result_date
-        )
+        """Register a piece of analytical work.
+
+        Record what it produced with ``record_run`` or ``record_analysis_result``.
+        """
         return self.register(
             "analysis",
             dry_run=dry_run,
             id=id,
             command=command,
             path=path,
-            uses_parameters=list(uses_parameters) if uses_parameters is not None else None,
+            uses_parameters=listed(uses_parameters),
             notes=notes,
             last_result=last_result,
             last_result_sha=last_result_sha,
-            last_result_date=date_str,
+            last_result_date=last_result_date,
         )
 
     def get_analysis(self, identifier: str) -> ClientResult[Analysis]:
@@ -253,7 +302,10 @@ class _EpistemeClientHypothesisHelpers:
     ) -> ClientResult[Analysis]:
         return self.set("analysis", identifier, dry_run=dry_run, **payload)
 
-    # ── Observation ───────────────────────────────────────────────
+    def remove_analysis(self, identifier: str, *, dry_run: bool = False) -> ClientResult[Analysis]:
+        return self.remove("analysis", identifier, dry_run=dry_run)
+
+    # ── Observation ──────────────────────────────────────────────────
 
     def register_observation(
         self,
@@ -263,24 +315,39 @@ class _EpistemeClientHypothesisHelpers:
         date: date | str,
         *,
         status: ObservationStatus | str = ObservationStatus.PRELIMINARY,
-        dry_run: bool = False,
+        uncertainty: object | None = None,
+        systematic_uncertainty: object | None = None,
+        methodology: str | None = None,
+        experiment: str | None = None,
         predictions: Iterable[str] | None = None,
+        related_hypotheses: Iterable[str] | None = None,
+        related_assumptions: Iterable[str] | None = None,
         source: str | None = None,
         notes: str | None = None,
+        tags: Iterable[str] | None = None,
+        recorded_by: str | None = None,
+        dry_run: bool = False,
     ) -> ClientResult[Observation]:
-        status_str = status.value if isinstance(status, ObservationStatus) else status
-        date_str = date.isoformat() if hasattr(date, "isoformat") else date
+        """Register an empirical observation or measurement."""
         return self.register(
             "observation",
             dry_run=dry_run,
             id=id,
             description=description,
             value=value,
-            date=date_str,
-            status=status_str,
-            predictions=list(predictions) if predictions is not None else None,
+            date=date,
+            status=status,
+            uncertainty=uncertainty,
+            systematic_uncertainty=systematic_uncertainty,
+            methodology=methodology,
+            experiment=experiment,
+            predictions=listed(predictions),
+            related_hypotheses=listed(related_hypotheses),
+            related_assumptions=listed(related_assumptions),
             source=source,
             notes=notes,
+            tags=listed(tags),
+            recorded_by=recorded_by,
         )
 
     def get_observation(self, identifier: str) -> ClientResult[Observation]:
@@ -303,14 +370,16 @@ class _EpistemeClientHypothesisHelpers:
     ) -> ClientResult[Observation]:
         return self.transition("observation", identifier, new_status, dry_run=dry_run)
 
-    # ── Experiment ────────────────────────────────────────────────
+    def remove_observation(self, identifier: str, *, dry_run: bool = False) -> ClientResult[Observation]:
+        return self.remove("observation", identifier, dry_run=dry_run)
+
+    # ── Experiment ───────────────────────────────────────────────────
 
     def register_experiment(
         self,
         id: str,
         title: str,
         *,
-        dry_run: bool = False,
         status: ExperimentStatus | str | None = None,
         protocol: str | None = None,
         predictions_tested: Iterable[str] | None = None,
@@ -322,25 +391,25 @@ class _EpistemeClientHypothesisHelpers:
         source: str | None = None,
         notes: str | None = None,
         tags: Iterable[str] | None = None,
+        dry_run: bool = False,
     ) -> ClientResult[Experiment]:
-        status_str = status.value if isinstance(status, ExperimentStatus) else status
-        date_str = date.isoformat() if hasattr(date, "isoformat") else date
+        """Register a physical experiment, planned or performed."""
         return self.register(
             "experiment",
             dry_run=dry_run,
             id=id,
             title=title,
-            status=status_str,
+            status=status,
             protocol=protocol,
-            predictions_tested=list(predictions_tested) if predictions_tested is not None else None,
-            assumptions_tested=list(assumptions_tested) if assumptions_tested is not None else None,
+            predictions_tested=listed(predictions_tested),
+            assumptions_tested=listed(assumptions_tested),
             replicate_of=replicate_of,
             instrument=instrument,
             conditions=conditions,
-            date=date_str,
+            date=date,
             source=source,
             notes=notes,
-            tags=list(tags) if tags is not None else None,
+            tags=listed(tags),
         )
 
     def get_experiment(self, identifier: str) -> ClientResult[Experiment]:
@@ -363,6 +432,8 @@ class _EpistemeClientHypothesisHelpers:
     ) -> ClientResult[Experiment]:
         return self.transition("experiment", identifier, new_status, dry_run=dry_run)
 
+    def remove_experiment(self, identifier: str, *, dry_run: bool = False) -> ClientResult[Experiment]:
+        return self.remove("experiment", identifier, dry_run=dry_run)
+
 
 __all__ = ["_EpistemeClientHypothesisHelpers"]
-

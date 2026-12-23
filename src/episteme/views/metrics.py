@@ -31,8 +31,7 @@ class PredictionMetrics:
         tier_a_confirmed: Number of Tier-A predictions with
             ``CONFIRMED`` status.
         tier_a_total: Total number of Tier-A predictions.
-        stressed: IDs of predictions under epistemic stress (e.g.
-            assumptions retracted or hypotheses refuted).
+        stressed: IDs of predictions with ``STRESSED`` status.
     """
 
     total: int = 0
@@ -60,8 +59,10 @@ class GraphMetrics:
         parameter_count: Number of parameters.
         independence_group_count: Number of independence groups.
         pairwise_separation_count: Number of pairwise separations.
+        observation_count: Number of observations.
+        experiment_count: Number of experiments.
         prediction_metrics: Detailed prediction aggregate stats.
-        uncovered_quantitative_hypotheses: IDs of numerical hypotheses that
+        uncovered_quantitative_hypotheses: IDs of quantitative hypotheses that
             lack a covering prediction.
         empirical_assumptions_without_consequence: IDs of empirical
             assumptions that have no falsifiable consequence.
@@ -76,6 +77,8 @@ class GraphMetrics:
     parameter_count: int = 0
     independence_group_count: int = 0
     pairwise_separation_count: int = 0
+    observation_count: int = 0
+    experiment_count: int = 0
     prediction_metrics: PredictionMetrics = field(default_factory=PredictionMetrics)
     uncovered_quantitative_hypotheses: list[str] = field(default_factory=list)
     empirical_assumptions_without_consequence: list[str] = field(default_factory=list)
@@ -175,6 +178,8 @@ def compute_metrics(graph: EpistemicGraphPort) -> GraphMetrics:
         parameter_count=parameter_count,
         independence_group_count=independence_group_count,
         pairwise_separation_count=pairwise_separation_count,
+        observation_count=len(graph.observations),
+        experiment_count=len(graph.experiments),
         prediction_metrics=pred_metrics,
         uncovered_quantitative_hypotheses=uncovered_quantitative,
         empirical_assumptions_without_consequence=empirical_without_consequence,
@@ -194,9 +199,11 @@ def tier_a_evidence_summary(graph: EpistemicGraphPort) -> dict[str, object]:
     Returns:
         dict[str, object]: Keys are independence group IDs (or
         ``"ungrouped"`` for Tier-A predictions with no group). Each
-        value is a dict with ``predictions`` (list of IDs) and
-        ``all_correlated`` (bool, True when every prediction in the
-        group shares the same group and no other confirmation exists).
+        value is a dict with ``predictions`` (list of IDs),
+        ``confirmed`` (how many of them are CONFIRMED), and
+        ``all_correlated`` (bool, True when every confirmed Tier-A
+        prediction in the graph sits in this one group, so none of the
+        confirmations is independent of the others).
     """
     tier_a = [
         pred
@@ -209,11 +216,10 @@ def tier_a_evidence_summary(graph: EpistemicGraphPort) -> dict[str, object]:
         key = str(pred.independence_group) if pred.independence_group is not None else "ungrouped"
         groups.setdefault(key, []).append(str(pred.id))
 
+    total_confirmed = sum(1 for p in tier_a if p.status == PredictionStatus.CONFIRMED)
+
     result: dict[str, object] = {}
     for group_key, pred_ids in groups.items():
-        # A group is flagged as all_correlated when every Tier-A prediction
-        # in the graph that has been confirmed sits in a single group —
-        # meaning there is no independently-confirmed Tier-A prediction.
         confirmed_in_group = sum(
             1
             for p in tier_a
@@ -222,7 +228,11 @@ def tier_a_evidence_summary(graph: EpistemicGraphPort) -> dict[str, object]:
         result[group_key] = {
             "predictions": pred_ids,
             "confirmed": confirmed_in_group,
-            "all_correlated": group_key != "ungrouped" and len(groups) == 1,
+            "all_correlated": (
+                group_key != "ungrouped"
+                and confirmed_in_group > 0
+                and confirmed_in_group == total_confirmed
+            ),
         }
 
     return result

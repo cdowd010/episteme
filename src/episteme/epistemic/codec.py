@@ -3,15 +3,21 @@
 This module owns the translation between:
   - typed domain dataclasses
   - primitive payload dictionaries used by the gateway
-    - primitive transport values exchanged at system boundaries
+  - primitive transport values exchanged at system boundaries
+
+It also owns the canonical text form of a value, which is what content
+hashes are computed over.
 
 It contains no I/O and no business rules.
 """
 from __future__ import annotations
 
-from dataclasses import fields, is_dataclass
-from datetime import date
+from dataclasses import MISSING, fields, is_dataclass
+from datetime import date, datetime
 from enum import Enum
+from functools import lru_cache
+import hashlib
+import json
 import types
 from typing import Any, Mapping, Union, get_args, get_origin, get_type_hints
 
@@ -72,6 +78,12 @@ def get_entity_class(resource: str) -> type[object]:
         raise KeyError(f"Unsupported resource type: {resource!r}") from exc
 
 
+@lru_cache(maxsize=None)
+def _type_hints(cls: type) -> dict[str, object]:
+    """Resolve a dataclass's annotations once. Resolution is slow."""
+    return get_type_hints(cls)
+
+
 def entity_id_type(resource: str) -> object:
     """Return the NewType constructor for a resource's identifier field.
 
@@ -89,7 +101,7 @@ def entity_id_type(resource: str) -> object:
         KeyError: If ``resource`` is not a recognized resource key.
     """
     entity_cls = get_entity_class(resource)
-    return get_type_hints(entity_cls)["id"]
+    return _type_hints(entity_cls)["id"]
 
 
 def status_enum_type(resource: str) -> type[Enum] | None:
@@ -110,10 +122,52 @@ def status_enum_type(resource: str) -> type[Enum] | None:
         KeyError: If ``resource`` is not a recognized resource key.
     """
     entity_cls = get_entity_class(resource)
-    annotation = get_type_hints(entity_cls).get("status")
+    annotation = _type_hints(entity_cls).get("status")
     if isinstance(annotation, type) and issubclass(annotation, Enum):
         return annotation
     return None
+
+
+@lru_cache(maxsize=None)
+def reference_fields(resource: str) -> dict[str, str]:
+    """Return which fields of a resource hold entity IDs, and of what kind.
+
+    Args:
+        resource: A canonical resource key (e.g. ``"prediction"``).
+
+    Returns:
+        dict[str, str]: Maps field name to the referenced resource key, for
+            example ``{"hypothesis_ids": "hypothesis"}``. Covers single IDs,
+            sets of IDs, and mappings keyed by ID. The entity's own ``id``
+            is not included.
+    """
+    resource_by_id_type = {entity_id_type(key): key for key in ENTITY_TYPES}
+    found: dict[str, str] = {}
+    for name, annotation in _type_hints(get_entity_class(resource)).items():
+        if name == "id":
+            continue
+        candidates = (annotation, *get_args(annotation)[:1])
+        for candidate in candidates:
+            if getattr(candidate, "__supertype__", None) and candidate in resource_by_id_type:
+                found[name] = resource_by_id_type[candidate]
+    return found
+
+
+@lru_cache(maxsize=None)
+def managed_fields(resource: str) -> dict[str, str]:
+    """Return the fields callers may not write, and who maintains each one.
+
+    Args:
+        resource: A canonical resource key (e.g. ``"assumption"``).
+
+    Returns:
+        dict[str, str]: Maps field name to a phrase naming its owner.
+    """
+    return {
+        f.name: f.metadata["managed_by"]
+        for f in fields(get_entity_class(resource))
+        if "managed_by" in f.metadata
+    }
 
 
 def normalize_payload(payload: Mapping[str, object]) -> dict[str, object]:
@@ -144,9 +198,8 @@ def build_entity(resource: str, payload: Mapping[str, object]) -> object:
 
     Args:
         resource: A canonical resource key (e.g. ``"hypothesis"``).
-        payload: A mapping of field names to primitive values. Fields
-            not present in the payload are omitted from construction
-            and must have defaults on the dataclass.
+        payload: A mapping of field names to primitive values. A field that
+            is absent, or ``None``, takes its default from the dataclass.
 
     Returns:
         object: A fully constructed dataclass instance of the
@@ -154,20 +207,38 @@ def build_entity(resource: str, payload: Mapping[str, object]) -> object:
 
     Raises:
         KeyError: If ``resource`` is not a recognized resource key.
-        TypeError: If a field value cannot be coerced to its annotated type.
+        TypeError: If a field is unknown, a required field is missing, or a
+            value cannot be coerced to its annotated type.
         ValueError: If an enum value string does not match any member.
     """
-    entity_cls = get_entity_class(resource)
-    type_hints = get_type_hints(entity_cls)
-    normalized = normalize_payload(payload)
+    return _build_dataclass(get_entity_class(resource), normalize_payload(payload))
+
+
+def _build_dataclass(cls: type, values: Mapping[str, object]) -> object:
+    """Construct a dataclass from primitive values, coercing each field.
+
+    An unknown key is an error rather than being dropped: silently losing a
+    misspelled field would lose research data.
+    """
+    type_hints = _type_hints(cls)
+    known = {f.name: f for f in fields(cls)}
+    unknown = sorted(set(values) - set(known))
+    if unknown:
+        raise TypeError(f"{cls.__name__} has no field(s) {unknown}")
+
     kwargs: dict[str, object] = {}
-
-    for field in fields(entity_cls):
-        if field.name not in normalized:
+    for name, f in known.items():
+        value = values.get(name)
+        if value is None:
+            if f.default is MISSING and f.default_factory is MISSING:
+                raise TypeError(f"{name}: a value is required")
             continue
-        kwargs[field.name] = _coerce_value(normalized[field.name], type_hints[field.name])
-
-    return entity_cls(**kwargs)
+        try:
+            kwargs[name] = _coerce_value(value, type_hints[name])
+        except (TypeError, ValueError) as exc:
+            kind = TypeError if isinstance(exc, TypeError) else ValueError
+            raise kind(f"{name}: {exc}") from exc
+    return cls(**kwargs)
 
 
 def deserialize_entity(resource: str, payload: Mapping[str, object]) -> object:
@@ -191,7 +262,8 @@ def serialize_value(value: object) -> object:
 
     Handles dataclass instances, enums, dates, sets, lists, tuples,
     and dicts. Sets are converted to sorted lists for deterministic
-    output. Dict keys are sorted alphabetically.
+    output. Dict keys are sorted alphabetically. Array-library scalars and
+    arrays (NumPy and lookalikes) become plain numbers and nested lists.
 
     Args:
         value: Any Python value to serialize.
@@ -209,7 +281,7 @@ def serialize_value(value: object) -> object:
     if isinstance(value, date):
         return value.isoformat()
 
-    if isinstance(value, set):
+    if isinstance(value, (set, frozenset)):
         serialized = [serialize_value(item) for item in value]
         return sorted(serialized, key=_sort_key)
 
@@ -223,7 +295,49 @@ def serialize_value(value: object) -> object:
             for key, item_value in items
         }
 
+    # Duck-typed so the kernel keeps zero dependencies. np.float64 is a float
+    # subclass, so primitives are excluded only by exact type.
+    if type(value) not in (str, int, float, bool, type(None)):
+        to_builtin = getattr(value, "tolist", None)
+        if callable(to_builtin):
+            return serialize_value(to_builtin())
+
     return value
+
+
+def is_transportable(value: object) -> bool:
+    """Whether a serialized value survives a JSON round trip unchanged.
+
+    Args:
+        value: The output of ``serialize_value``.
+
+    Returns:
+        bool: ``False`` if any part of the value has no JSON form, such as
+            a ``complex`` number or ``bytes``.
+    """
+    if isinstance(value, dict):
+        return all(isinstance(k, str) and is_transportable(v) for k, v in value.items())
+    if isinstance(value, list):
+        return all(is_transportable(item) for item in value)
+    return value is None or isinstance(value, (str, int, float, bool))
+
+
+def content_hash(value: object) -> str:
+    """Return the SHA-256 hex digest of a value's canonical text form.
+
+    Equal content always hashes equally, whatever order sets or mappings
+    were built in and whether or not the value has been through a save.
+
+    Args:
+        value: Any value ``serialize_value`` accepts.
+
+    Returns:
+        str: 64 hexadecimal characters.
+    """
+    text = json.dumps(
+        serialize_value(value), sort_keys=True, separators=(",", ":"), default=repr
+    )
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def entity_to_dict(entity: object) -> dict[str, object]:
@@ -285,49 +399,66 @@ def _coerce_value(value: object, annotation: object) -> object:
     origin = get_origin(annotation)
     if origin in (Union, types.UnionType):
         non_none_args = [arg for arg in get_args(annotation) if arg is not type(None)]
+        failure: Exception | None = None
         for arg in non_none_args:
             try:
                 return _coerce_value(value, arg)
-            except (TypeError, ValueError):
-                continue
-        raise ValueError(f"Cannot coerce {value!r} to {annotation!r}")
+            except (TypeError, ValueError) as exc:
+                failure = exc
+        raise failure or ValueError(f"Cannot coerce {value!r} to {annotation!r}")
 
     if origin in (set, frozenset):
         item_type = get_args(annotation)[0]
         if not isinstance(value, (list, tuple, set, frozenset)):
-            raise TypeError(f"Expected iterable for {annotation!r}, got {type(value)!r}")
+            raise TypeError(f"expected a list, got {value!r}")
         return set(_coerce_value(item, item_type) for item in value)
 
     if origin is list:
         item_type = get_args(annotation)[0]
         if not isinstance(value, (list, tuple, set, frozenset)):
-            raise TypeError(f"Expected iterable for {annotation!r}, got {type(value)!r}")
+            raise TypeError(f"expected a list, got {value!r}")
         return [_coerce_value(item, item_type) for item in value]
 
     if origin is dict:
         key_type, value_type = get_args(annotation)
         if not isinstance(value, Mapping):
-            raise TypeError(f"Expected mapping for {annotation!r}, got {type(value)!r}")
+            raise TypeError(f"expected a mapping, got {value!r}")
         return {
             _coerce_value(key, key_type): _coerce_value(item_value, value_type)
             for key, item_value in value.items()
         }
 
     if annotation is date:
-        if isinstance(value, date):
-            return value
         if not isinstance(value, str):
-            raise TypeError(f"Expected ISO date string, got {type(value)!r}")
-        return date.fromisoformat(value)
+            raise TypeError(f"expected an ISO date (YYYY-MM-DD), got {value!r}")
+        # Accepts a full timestamp too, keeping only the day.
+        return datetime.fromisoformat(value).date()
 
     if isinstance(annotation, type) and issubclass(annotation, Enum):
-        if isinstance(value, annotation):
-            return value
-        return annotation(value)
+        try:
+            return annotation(value)
+        except ValueError:
+            allowed = ", ".join(repr(member.value) for member in annotation)
+            raise ValueError(
+                f"{value!r} is not a valid {annotation.__name__} (use one of {allowed})"
+            ) from None
+
+    if isinstance(annotation, type) and is_dataclass(annotation):
+        if isinstance(value, str):
+            # Shorthand for the first field. Also how a plain-string
+            # adjudication_rationale from an older graph file is read.
+            value = {fields(annotation)[0].name: value}
+        if not isinstance(value, Mapping):
+            raise TypeError(f"expected a mapping, got {value!r}")
+        return _build_dataclass(annotation, value)
 
     if annotation in (str, int, float, bool):
         if isinstance(value, annotation):
             return value
+        if annotation is str and isinstance(value, (list, dict)):
+            raise TypeError(f"expected text, got {value!r}")
+        if annotation is int and isinstance(value, float) and not value.is_integer():
+            raise ValueError(f"expected a whole number, got {value!r}")
         return annotation(value)
 
     return value

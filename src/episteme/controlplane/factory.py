@@ -19,6 +19,7 @@ def build_gateway(
     *,
     payload_validator: PayloadValidator | None = None,
     transaction_log: TransactionLog | None = None,
+    agent_id: str | None = None,
 ) -> Gateway:
     """Construct a ``Gateway`` around an epistemic-graph implementation.
 
@@ -31,9 +32,16 @@ def build_gateway(
         graph: The epistemic graph the gateway will hold.
         payload_validator: Optional payload validator implementation.
             If ``None``, gateway mutations skip schema pre-validation.
+        transaction_log: Optional log for committed mutations.
+        agent_id: Identity of the person or agent using the gateway.
 
     Returns:
         Gateway: A ready-to-use gateway owning the given graph.
     """
-    validator = DomainValidator()
-    return Gateway(graph, validator, payload_validator=payload_validator, transaction_log=transaction_log)
+    return Gateway(
+        graph,
+        DomainValidator(),
+        payload_validator=payload_validator,
+        transaction_log=transaction_log,
+        agent_id=agent_id,
+    )

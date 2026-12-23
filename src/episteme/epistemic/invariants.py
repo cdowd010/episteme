@@ -10,6 +10,7 @@ Semantic/coverage invariants live here and are checked on demand.
 """
 from __future__ import annotations
 
+from .evidence import evidence_drift, stale_parameters
 from .types import (
     AssumptionStatus,
     AssumptionType,
@@ -126,7 +127,7 @@ def validate_independence_semantics(graph: EpistemicGraphPort) -> list[Finding]:
 
     # Check group membership consistency
     for gid, group in graph.independence_groups.items():
-        for pid in group.member_predictions:
+        for pid in sorted(group.member_predictions):
             pred = graph.predictions.get(pid)
             if pred is None:
                 continue
@@ -251,8 +252,8 @@ def validate_retracted_hypothesis_citations(graph: EpistemicGraphPort) -> list[F
         graph: The epistemic graph to validate.
 
     Returns:
-        list[Finding]: One finding per prediction or hypothesis that
-            cites a retracted hypothesis.
+        list[Finding]: One finding per link from a prediction or
+            hypothesis to a retracted hypothesis.
     """
     findings: list[Finding] = []
     retracted = {
@@ -265,9 +266,10 @@ def validate_retracted_hypothesis_citations(graph: EpistemicGraphPort) -> list[F
     terminal_pred_statuses = {PredictionStatus.REFUTED, PredictionStatus.SUPERSEDED}
     terminal_hyp_statuses = {HypothesisStatus.RETRACTED}
 
+    # One finding per link, so that repairing links one at a time removes
+    # findings rather than rewording them.
     for pid, pred in graph.predictions.items():
-        cited = pred.hypothesis_ids & retracted
-        if cited:
+        for cited in sorted(pred.hypothesis_ids & retracted):
             severity = (
                 Severity.INFO if pred.status in terminal_pred_statuses
                 else Severity.CRITICAL
@@ -275,11 +277,10 @@ def validate_retracted_hypothesis_citations(graph: EpistemicGraphPort) -> list[F
             findings.append(Finding(
                 severity,
                 f"predictions/{pid}",
-                f"Prediction cites retracted hypothesis(s): {sorted(cited)}",
+                f"Prediction cites retracted hypothesis(s): {cited}",
             ))
     for cid, hypothesis in graph.hypotheses.items():
-        bad_deps = hypothesis.depends_on & retracted
-        if bad_deps:
+        for dep in sorted(hypothesis.depends_on & retracted):
             severity = (
                 Severity.INFO if hypothesis.status in terminal_hyp_statuses
                 else Severity.CRITICAL
@@ -287,7 +288,7 @@ def validate_retracted_hypothesis_citations(graph: EpistemicGraphPort) -> list[F
             findings.append(Finding(
                 severity,
                 f"hypotheses/{cid}",
-                f"Hypothesis depends on retracted hypothesis(s): {sorted(bad_deps)}",
+                f"Hypothesis depends on retracted hypothesis(s): {dep}",
             ))
     return findings
 
@@ -318,7 +319,7 @@ def validate_implicit_assumption_coverage(graph: EpistemicGraphPort) -> list[Fin
         for aid in graph.prediction_implicit_assumptions(pid):
             implicit_dependents.setdefault(aid, set()).add(pid)
 
-    for aid, pids in implicit_dependents.items():
+    for aid, pids in sorted(implicit_dependents.items()):
         assumption = graph.assumptions.get(aid)
         if assumption is None:
             continue
@@ -619,7 +620,12 @@ def validate_load_bearing_assumption_coverage(graph: EpistemicGraphPort) -> list
 
     Load-bearing assumptions are single points of failure. If they have
     no predictions testing them, the project has a critical blind spot.
-    Severity: WARNING for HIGH, CRITICAL for LOAD_BEARING.
+
+    Severity for LOAD_BEARING is CRITICAL once an active prediction rests on
+    the assumption, and WARNING before that. An assumption has to be
+    registered before anything can test it, so treating an unused one as
+    CRITICAL would make it impossible to register at all. HIGH is always
+    a WARNING.
 
     Args:
         graph: The epistemic graph to validate.
@@ -628,13 +634,31 @@ def validate_load_bearing_assumption_coverage(graph: EpistemicGraphPort) -> list
         list[Finding]: One finding per high-criticality untested assumption.
     """
     findings: list[Finding] = []
+    untested = {
+        aid for aid, assumption in graph.assumptions.items()
+        if assumption.criticality == Criticality.LOAD_BEARING and not assumption.tested_by
+    }
+    relied_on: set[str] = set()
+    if untested:
+        for pid, pred in graph.predictions.items():
+            if pred.status not in {PredictionStatus.REFUTED, PredictionStatus.SUPERSEDED}:
+                relied_on |= graph.prediction_implicit_assumptions(pid) & untested
+
     for aid, assumption in graph.assumptions.items():
-        if assumption.criticality == Criticality.LOAD_BEARING and not assumption.tested_by:
+        if aid in relied_on:
             findings.append(Finding(
                 Severity.CRITICAL,
                 f"assumptions/{aid}",
                 "LOAD_BEARING assumption has no predictions in tested_by: "
-                "this is a single point of failure with no active test",
+                "active predictions rest on a single point of failure that "
+                "nothing tests. Register a prediction with it in tests_assumptions",
+            ))
+        elif aid in untested:
+            findings.append(Finding(
+                Severity.WARNING,
+                f"assumptions/{aid}",
+                "LOAD_BEARING assumption has no predictions in tested_by yet: "
+                "it needs a test before predictions can rest on it",
             ))
         elif assumption.criticality == Criticality.HIGH and not assumption.tested_by:
             findings.append(Finding(
@@ -778,7 +802,7 @@ def validate_compromised_observation_basis(graph: EpistemicGraphPort) -> list[Fi
     compromised. The researcher should review whether the prediction's
     status is still warranted.
 
-    Only active adjudicated predictions (CONFIRMED, STRESSED) are flagged .
+    Only active adjudicated predictions (CONFIRMED, STRESSED) are flagged.
     PENDING predictions haven't been adjudicated yet, and terminal predictions
     (REFUTED, SUPERSEDED) are historical records. Severity: WARNING.
 
@@ -946,7 +970,7 @@ def validate_deferred_hypothesis_active_predictions(graph: EpistemicGraphPort) -
         return findings
 
     # Build: hypothesis → active predictions derived from it
-    for cid in deferred:
+    for cid in sorted(deferred):
         active_preds = [
             pid for pid, pred in graph.predictions.items()
             if cid in pred.hypothesis_ids and pred.status in active_pred_statuses
@@ -999,9 +1023,8 @@ def validate_prediction_transition(
     impossible transitions) are enforced by graph mutation guards in
     ``graph.py``. This function only surfaces advisory findings.
 
-    Designed for composition: the gateway ``_finalize_mutation`` can call
-    this post-transition, or a researcher can call it directly before
-    committing a transition.
+    Not part of ``validate_all``, and not called by the gateway. It is for
+    previewing a transition before committing it.
 
     Checks:
         - Transitioning to STRESSED without ``stress_criteria`` defined.
@@ -1165,10 +1188,63 @@ def validate_adjudication_rationale(graph: EpistemicGraphPort) -> list[Finding]:
     When a prediction is CONFIRMED, STRESSED, or REFUTED, the researcher
     should document *why*. What evidence was decisive and how it maps to
     the adjudication thresholds. Without ``adjudication_rationale``, the
-    decision is unauditable.
+    decision is unauditable. The same goes for a rationale whose cited
+    evidence has since been edited or removed: it no longer shows what the
+    decision was based on.
 
     Completes the adjudication documentation triad alongside
     ``validate_stress_criteria`` and ``validate_refutation_criteria``.
+
+    Severity: WARNING. A rationale that cites no evidence is INFO.
+
+    Args:
+        graph: The epistemic graph to validate.
+
+    Returns:
+        list[Finding]: Findings for adjudicated predictions whose rationale
+            is missing, cites nothing, or cites evidence that has changed.
+    """
+    findings: list[Finding] = []
+    adjudicated = {PredictionStatus.CONFIRMED, PredictionStatus.STRESSED, PredictionStatus.REFUTED}
+    for pid, pred in graph.predictions.items():
+        if pred.status not in adjudicated:
+            continue
+        rationale = pred.adjudication_rationale
+        if rationale is None or not rationale.text.strip():
+            findings.append(Finding(
+                Severity.WARNING,
+                f"predictions/{pid}",
+                f"{pred.status.value} prediction has no adjudication_rationale: "
+                f"document the evidence and reasoning behind the adjudication",
+            ))
+            continue
+        if not rationale.evidence_refs:
+            findings.append(Finding(
+                Severity.INFO,
+                f"predictions/{pid}",
+                "adjudication_rationale cites no evidence_refs: name the "
+                "observations or analyses the decision rests on",
+            ))
+        for problem in evidence_drift(graph, rationale):
+            findings.append(Finding(
+                Severity.WARNING,
+                f"predictions/{pid}",
+                f"Cited evidence {problem}: the adjudication needs another look",
+            ))
+    return findings
+
+
+def validate_independence_of_adjudication(graph: EpistemicGraphPort) -> list[Finding]:
+    """Flag predictions adjudicated by the same party that recorded the evidence.
+
+    Self-attestation is weaker than an independent reading of the same
+    evidence. This surfaces the pattern without blocking it, so that someone
+    else can sign off. Only the decisive statuses (CONFIRMED, REFUTED) are
+    checked; STRESSED is explicitly provisional.
+
+    Nothing is reported unless both identities are recorded, so work done
+    without an ``agent_id`` is unaffected. One observation recorded by
+    someone else is enough to count as independent evidence.
 
     Severity: WARNING.
 
@@ -1176,19 +1252,55 @@ def validate_adjudication_rationale(graph: EpistemicGraphPort) -> list[Finding]:
         graph: The epistemic graph to validate.
 
     Returns:
-        list[Finding]: One WARNING per adjudicated prediction missing
-            ``adjudication_rationale``.
+        list[Finding]: One WARNING per self-attested adjudication.
     """
     findings: list[Finding] = []
-    adjudicated = {PredictionStatus.CONFIRMED, PredictionStatus.STRESSED, PredictionStatus.REFUTED}
     for pid, pred in graph.predictions.items():
-        if pred.status in adjudicated and not pred.adjudication_rationale:
+        if pred.status not in {PredictionStatus.CONFIRMED, PredictionStatus.REFUTED}:
+            continue
+        author = pred.adjudication_rationale and pred.adjudication_rationale.authored_by
+        if not author:
+            continue
+        recorders = {
+            obs.recorded_by for oid in pred.observations
+            if (obs := graph.observations.get(oid)) is not None
+        }
+        if recorders == {author}:
             findings.append(Finding(
                 Severity.WARNING,
                 f"predictions/{pid}",
-                f"{pred.status.value} prediction has no adjudication_rationale: "
-                f"document the evidence and reasoning behind the adjudication",
+                f"{pred.status.value} by {author!r}, who also recorded all of the "
+                f"evidence: an independent reviewer should confirm the adjudication",
             ))
+    return findings
+
+
+def validate_stale_analyses(graph: EpistemicGraphPort) -> list[Finding]:
+    """Flag analyses whose recorded result predates a change in their parameters.
+
+    Severity: WARNING, naming the predictions downstream.
+
+    Args:
+        graph: The epistemic graph to validate.
+
+    Returns:
+        list[Finding]: One WARNING per stale analysis.
+    """
+    findings: list[Finding] = []
+    for anid, analysis in graph.analyses.items():
+        stale = stale_parameters(graph, analysis)
+        if not stale:
+            continue
+        affected = {pid for pid, pred in graph.predictions.items() if anid in pred.analyses}
+        for hid in analysis.hypotheses_covered:
+            affected |= graph.predictions_depending_on_hypothesis(hid)
+        message = (
+            f"Analysis result is stale: parameter(s) {sorted(stale)} "
+            f"changed after it was recorded"
+        )
+        if affected:
+            message += f". Affected predictions: {sorted(affected)}"
+        findings.append(Finding(Severity.WARNING, f"analyses/{anid}", message))
     return findings
 
 
@@ -1454,6 +1566,8 @@ def validate_all(graph: EpistemicGraphPort) -> list[Finding]:
         31. Disconnected dead ends
         32. Experiment coverage
         33. Replicate coherence
+        34. Independence of adjudication
+        35. Stale analyses
 
     Args:
         graph: The epistemic graph to validate.
@@ -1496,6 +1610,8 @@ def validate_all(graph: EpistemicGraphPort) -> list[Finding]:
         + validate_disconnected_dead_ends(graph)
         + validate_experiment_coverage(graph)
         + validate_replicate_coherence(graph)
+        + validate_independence_of_adjudication(graph)
+        + validate_stale_analyses(graph)
     )
 
 

@@ -1,0 +1,45 @@
+"""MCP server, giving AI agents the same gateway that people use.
+
+Needs the optional dependency: ``pip install "episteme[mcp]"``.
+"""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+
+def main() -> None:
+    """Run the ``episteme-mcp`` command, serving over stdio."""
+    parser = argparse.ArgumentParser(
+        prog="episteme-mcp",
+        description="Serve a research graph to an AI agent over MCP (stdio).",
+    )
+    parser.add_argument(
+        "--workspace", "-w", type=Path, default=Path("."),
+        help="folder holding the project (default: the current one)",
+    )
+    parser.add_argument(
+        "--agent-id",
+        help="name recorded on everything this agent writes; give each agent its own",
+    )
+    parser.add_argument(
+        "--read-only", action="store_true",
+        help="offer no tools that write, for agents that review the work of others",
+    )
+    args = parser.parse_args()
+    if not args.workspace.is_dir():
+        parser.error(f"--workspace: {args.workspace} is not a folder")
+
+    try:
+        from .server import build_server
+    except ModuleNotFoundError as exc:
+        if (exc.name or "").partition(".")[0] != "mcp":
+            raise
+        raise SystemExit(
+            "The MCP server needs version 2 or later of the 'mcp' package. "
+            'Install it with: pip install "episteme[mcp]"'
+        ) from None
+    build_server(args.workspace, agent_id=args.agent_id, read_only=args.read_only).run("stdio")
+
+
+__all__ = ["main"]

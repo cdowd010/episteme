@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from ..epistemic.evidence import stale_parameters
 from ..epistemic.ports import EpistemicGraphPort
 from ..epistemic.types import (
     AnalysisId,
@@ -101,8 +102,8 @@ class AnalysisDetail:
     Attributes:
         id: Analysis identifier.
         has_result: Whether a result has been recorded.
-        stale: Whether the analysis may be stale (a dependent parameter
-            was modified after the last run).
+        stale: Whether a parameter the analysis uses has changed since
+            its result was recorded. ``False`` if it has no result.
     """
 
     id: AnalysisId
@@ -264,22 +265,11 @@ def evidence_summary(
         analysis = graph.analyses.get(anid)
         if analysis is None:
             continue
-        stale = False
-        for par_id in analysis.uses_parameters:
-            param = graph.parameters.get(par_id)
-            if param is None:
-                continue
-            if param.last_modified is not None and (
-                analysis.last_result_date is None
-                or param.last_modified > analysis.last_result_date
-            ):
-                stale = True
-                break
         analysis_details.append(
             AnalysisDetail(
                 id=analysis.id,
                 has_result=analysis.last_result is not None,
-                stale=stale,
+                stale=bool(stale_parameters(graph, analysis)),
             )
         )
 

@@ -1,48 +1,63 @@
-"""Client helper declarations for narrative and registry resources."""
+"""Client helper implementations for narrative and registry resources."""
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import date
-from typing import Iterable
 
-from ._types import ClientResult
+from ._types import ClientResult, listed
 from ..epistemic.model import DeadEnd, Discovery, Objective
-from ..epistemic.types import DeadEndStatus, DiscoveryStatus, ObjectiveStatus
+from ..epistemic.types import (
+    DeadEndStatus,
+    DiscoveryStatus,
+    ObjectiveKind,
+    ObjectiveStatus,
+)
 
 
 class _EpistemeClientRegistryHelpers:
     """Typed helpers for objectives, discoveries, and dead ends."""
 
-    # ── Objective ─────────────────────────────────────────────────
+    # ── Objective ────────────────────────────────────────────────────
 
     def register_objective(
         self,
         id: str,
         title: str,
-        kind: str,
-        status: ObjectiveStatus | str,
+        kind: ObjectiveKind | str,
+        status: ObjectiveStatus | str = ObjectiveStatus.ACTIVE,
         *,
-        dry_run: bool = False,
         summary: str | None = None,
         success_criteria: str | None = None,
         related_predictions: Iterable[str] | None = None,
         related_dead_ends: Iterable[str] | None = None,
         related_discoveries: Iterable[str] | None = None,
+        related_observations: Iterable[str] | None = None,
+        superseded_by: str | None = None,
         source: str | None = None,
+        notes: str | None = None,
+        created: date | str | None = None,
+        tags: Iterable[str] | None = None,
+        dry_run: bool = False,
     ) -> ClientResult[Objective]:
-        status_str = status.value if isinstance(status, ObjectiveStatus) else status
+        """Register a research objective."""
         return self.register(
             "objective",
             dry_run=dry_run,
             id=id,
             title=title,
             kind=kind,
-            status=status_str,
+            status=status,
             summary=summary,
             success_criteria=success_criteria,
-            related_predictions=list(related_predictions) if related_predictions is not None else None,
-            related_dead_ends=list(related_dead_ends) if related_dead_ends is not None else None,
-            related_discoveries=list(related_discoveries) if related_discoveries is not None else None,
+            related_predictions=listed(related_predictions),
+            related_dead_ends=listed(related_dead_ends),
+            related_discoveries=listed(related_discoveries),
+            related_observations=listed(related_observations),
+            superseded_by=superseded_by,
             source=source,
+            notes=notes,
+            created=created,
+            tags=listed(tags),
         )
 
     def get_objective(self, identifier: str) -> ClientResult[Objective]:
@@ -65,7 +80,10 @@ class _EpistemeClientRegistryHelpers:
     ) -> ClientResult[Objective]:
         return self.transition("objective", identifier, new_status, dry_run=dry_run)
 
-    # ── Discovery ─────────────────────────────────────────────────
+    def remove_objective(self, identifier: str, *, dry_run: bool = False) -> ClientResult[Objective]:
+        return self.remove("objective", identifier, dry_run=dry_run)
+
+    # ── Discovery ────────────────────────────────────────────────────
 
     def register_discovery(
         self,
@@ -74,29 +92,32 @@ class _EpistemeClientRegistryHelpers:
         date: date | str,
         summary: str,
         impact: str,
-        status: DiscoveryStatus | str,
+        status: DiscoveryStatus | str = DiscoveryStatus.NEW,
         *,
-        dry_run: bool = False,
         related_hypotheses: Iterable[str] | None = None,
         related_predictions: Iterable[str] | None = None,
         references: Iterable[str] | None = None,
         source: str | None = None,
+        notes: str | None = None,
+        tags: Iterable[str] | None = None,
+        dry_run: bool = False,
     ) -> ClientResult[Discovery]:
-        status_str = status.value if isinstance(status, DiscoveryStatus) else status
-        date_str = date.isoformat() if hasattr(date, "isoformat") else date
+        """Register a significant finding."""
         return self.register(
             "discovery",
             dry_run=dry_run,
             id=id,
             title=title,
-            date=date_str,
+            date=date,
             summary=summary,
             impact=impact,
-            status=status_str,
-            related_hypotheses=list(related_hypotheses) if related_hypotheses is not None else None,
-            related_predictions=list(related_predictions) if related_predictions is not None else None,
-            references=list(references) if references is not None else None,
+            status=status,
+            related_hypotheses=listed(related_hypotheses),
+            related_predictions=listed(related_predictions),
+            references=listed(references),
             source=source,
+            notes=notes,
+            tags=listed(tags),
         )
 
     def get_discovery(self, identifier: str) -> ClientResult[Discovery]:
@@ -119,33 +140,42 @@ class _EpistemeClientRegistryHelpers:
     ) -> ClientResult[Discovery]:
         return self.transition("discovery", identifier, new_status, dry_run=dry_run)
 
-    # ── DeadEnd ───────────────────────────────────────────────────
+    def remove_discovery(self, identifier: str, *, dry_run: bool = False) -> ClientResult[Discovery]:
+        return self.remove("discovery", identifier, dry_run=dry_run)
+
+    # ── DeadEnd ──────────────────────────────────────────────────────
 
     def register_dead_end(
         self,
         id: str,
         title: str,
         description: str,
-        status: DeadEndStatus | str,
+        status: DeadEndStatus | str = DeadEndStatus.ACTIVE,
         *,
-        dry_run: bool = False,
-        related_predictions: Iterable[str] | None = None,
         related_hypotheses: Iterable[str] | None = None,
+        related_predictions: Iterable[str] | None = None,
         references: Iterable[str] | None = None,
         source: str | None = None,
+        notes: str | None = None,
+        created: date | str | None = None,
+        tags: Iterable[str] | None = None,
+        dry_run: bool = False,
     ) -> ClientResult[DeadEnd]:
-        status_str = status.value if isinstance(status, DeadEndStatus) else status
+        """Register an approach that did not work, and why."""
         return self.register(
             "dead_end",
             dry_run=dry_run,
             id=id,
             title=title,
             description=description,
-            status=status_str,
-            related_predictions=list(related_predictions) if related_predictions is not None else None,
-            related_hypotheses=list(related_hypotheses) if related_hypotheses is not None else None,
-            references=list(references) if references is not None else None,
+            status=status,
+            related_hypotheses=listed(related_hypotheses),
+            related_predictions=listed(related_predictions),
+            references=listed(references),
             source=source,
+            notes=notes,
+            created=created,
+            tags=listed(tags),
         )
 
     def get_dead_end(self, identifier: str) -> ClientResult[DeadEnd]:
@@ -167,6 +197,9 @@ class _EpistemeClientRegistryHelpers:
         dry_run: bool = False,
     ) -> ClientResult[DeadEnd]:
         return self.transition("dead_end", identifier, new_status, dry_run=dry_run)
+
+    def remove_dead_end(self, identifier: str, *, dry_run: bool = False) -> ClientResult[DeadEnd]:
+        return self.remove("dead_end", identifier, dry_run=dry_run)
 
 
 __all__ = ["_EpistemeClientRegistryHelpers"]

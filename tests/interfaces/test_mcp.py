@@ -1,0 +1,320 @@
+"""The MCP server, called the way an agent calls it."""
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+
+import pytest
+
+pytest.importorskip("mcp.server.mcpserver")
+
+from mcp import Client
+from mcp.client.stdio import StdioServerParameters, stdio_client
+
+import episteme as ep
+from episteme.interfaces.mcp.server import build_server
+
+READ_TOOLS = {"describe", "get", "list", "query", "evidence", "status", "validate"}
+WRITE_TOOLS = {"register", "record_run", "set", "transition", "remove", "apply"}
+
+PREDICTION = {
+    "id": "P-1", "observable": "yield", "predicted": 1.0, "tier": "fully_specified",
+    "hypothesis_ids": ["H-1"],
+}
+
+
+class Agent:
+    """Calls tools on a server of its own."""
+
+    def __init__(self, workspace, **options):
+        self.server = build_server(workspace, **options)
+
+    def _run(self, use):
+        async def session():
+            async with Client(self.server) as client:
+                return await use(client)
+        return asyncio.run(session())
+
+    def raw(self, tool, **arguments):
+        return self._run(lambda client: client.call_tool(tool, arguments))
+
+    def tools(self):
+        return {t.name: t for t in self._run(lambda client: client.list_tools()).tools}
+
+    def __getattr__(self, tool):
+        def call(**arguments):
+            result = self.raw(tool, **arguments)
+            assert not result.is_error, result.content
+            return result.structured_content
+        return call
+
+
+@pytest.fixture
+def agent(tmp_path):
+    return Agent(tmp_path, agent_id="bot-1")
+
+
+@pytest.fixture
+def ran(agent):
+    """An agent that has a hypothesis, a prediction, and an analysis."""
+    for resource, fields in (
+        ("hypothesis", {"id": "H-1", "statement": "h"}),
+        ("prediction", PREDICTION),
+        ("analysis", {"id": "AN-1", "path": "fit.py"}),
+    ):
+        assert agent.register(resource=resource, fields=fields)["status"] == "ok"
+    return agent
+
+
+# ── What is offered ───────────────────────────────────────────────
+
+
+def test_tools_and_what_they_are_marked_as(agent):
+    tools = agent.tools()
+    assert set(tools) == READ_TOOLS | WRITE_TOOLS
+    for name, tool in tools.items():
+        assert tool.annotations.read_only_hint is (name in READ_TOOLS)
+        assert tool.description
+
+
+def test_read_only_server_has_no_way_to_write(tmp_path):
+    reviewer = Agent(tmp_path, read_only=True)
+    assert set(reviewer.tools()) == READ_TOOLS
+    assert reviewer.raw("register", resource="hypothesis", fields={"id": "H-1"}).is_error
+
+
+def test_reading_writes_nothing(agent, tmp_path):
+    agent.status()
+    agent.validate()
+    agent.describe()
+    agent.list(resource="hypothesis")
+    assert list(tmp_path.iterdir()) == []
+
+
+# ── Reading ───────────────────────────────────────────────────────
+
+
+def test_describe_leads_from_overview_to_fields(agent):
+    overview = agent.describe()["data"]
+    assert "refutation_impact" in overview["queries"]
+    for resource in overview["resources"]:
+        fields = agent.describe(resource=resource)["data"]["fields"]
+        assert fields["id"]["required"]
+
+
+def test_reads(ran):
+    assert ran.get(resource="hypothesis", id="H-1")["data"]["resource"]["statement"] == "h"
+    assert ran.list(resource="prediction", filters={"status": "pending"})["data"]["count"] == 1
+    assert ran.list(resource="prediction", filters={"status": "refuted"})["data"]["count"] == 0
+    assert ran.query(name="refutation_impact", params={"pid": "P-1"})["data"]["result"][
+        "hypothesis_ids"] == ["H-1"]
+    assert ran.evidence(hypothesis_id="H-1")["data"]["pending_count"] == 1
+    assert ran.status()["data"]["metrics"]["predictions"]["total"] == 1
+
+
+def test_list_can_be_kept_short(ran):
+    listed = ran.list(resource="hypothesis", only=["id", "status"])
+    assert listed["data"]["items"] == [{"id": "H-1", "status": "active"}]
+    assert "nme" in ran.list(resource="hypothesis", only=["nme"])["message"]
+
+
+def test_validate_filters_by_severity_but_counts_everything(ran):
+    everything = ran.validate()["data"]
+    assert everything["info"] and everything["findings"]
+    critical = ran.validate(min_severity="CRITICAL")["data"]
+    assert critical["findings"] == []
+    assert critical["info"] == everything["info"]
+
+
+@pytest.mark.parametrize("tool, arguments", [
+    ("get", {"resource": "hypothesis", "id": "nope"}),
+    ("get", {"resource": "nope", "id": "H-1"}),
+    ("query", {"name": "nope", "params": {}}),
+    ("query", {"name": "refutation_impact", "params": {"cid": "P-1"}}),
+    ("evidence", {"hypothesis_id": "nope"}),
+    ("describe", {"resource": "nope"}),
+    ("list", {"resource": "nope", "only": ["id"]}),
+])
+def test_mistakes_come_back_as_errors_that_explain(ran, tool, arguments):
+    result = getattr(ran, tool)(**arguments)
+    assert result["status"] == "error"
+    assert result["message"]
+
+
+# ── Writing ───────────────────────────────────────────────────────
+
+
+def test_each_write_is_saved_and_attributed(ran, tmp_path):
+    ran.set(resource="hypothesis", id="H-1", fields={"notes": "n"})
+    assert ep.connect(workspace=tmp_path).get_hypothesis("H-1").data.notes == "n"
+    log = (tmp_path / "project" / "data" / "transactions.jsonl").read_text().splitlines()
+    assert {json.loads(line)["agent_id"] for line in log} == {"bot-1"}
+
+
+def test_dry_run_and_errors_save_nothing(ran, tmp_path):
+    before = (tmp_path / "project" / "data" / "graph.json").read_bytes()
+    assert ran.set(resource="hypothesis", id="H-1", fields={"notes": "n"}, dry_run=True)[
+        "status"] == "ok"
+    assert ran.set(resource="hypothesis", id="H-1", fields={"note": "n"})["status"] == "error"
+    assert ran.transition(resource="hypothesis", id="H-1", status="nope")["status"] == "error"
+    assert (tmp_path / "project" / "data" / "graph.json").read_bytes() == before
+
+
+def test_agents_are_held_to_the_same_invariants(ran):
+    retracted = ran.transition(resource="hypothesis", id="H-1", status="retracted")
+    assert retracted["status"] == "ok"
+    result = ran.register(resource="prediction", fields={**PREDICTION, "id": "P-2"})
+    assert result["status"] == "BLOCKED"
+    assert result["findings"][0]["severity"] == "CRITICAL"
+    assert ran.list(resource="prediction")["data"]["count"] == 1
+
+
+def test_apply_is_all_or_nothing(ran):
+    first = {"verb": "register", "resource": "objective",
+             "payload": {"id": "OBJ-1", "title": "t", "kind": "goal"}}
+    second = {"verb": "remove", "resource": "hypothesis", "identifier": "nope"}
+    assert ran.apply(mutations=[first, second])["status"] == "error"
+    assert ran.list(resource="objective")["data"]["count"] == 0
+
+
+def test_remove(ran):
+    assert ran.remove(resource="hypothesis", id="H-1")["status"] == "error"
+    assert ran.remove(resource="prediction", id="P-1")["status"] == "ok"
+    assert ran.remove(resource="hypothesis", id="H-1")["status"] == "ok"
+
+
+# ── Not taking the agent's word for it ────────────────────────────
+
+
+def test_a_run_is_recorded_together_with_its_observation(ran, tmp_path):
+    result = ran.record_run(
+        analysis_id="AN-1", result=0.2, observation_id="O-1", description="much lower",
+        predictions=["P-1"], observation={"uncertainty": 0.05}, git_sha="abc123",
+    )
+    assert result["status"] == "ok", result
+    client = ep.connect(workspace=tmp_path)
+    observation = client.get_observation("O-1").data
+    assert (observation.value, observation.uncertainty) == (0.2, 0.05)
+    assert observation.status.value == "preliminary"
+    assert observation.recorded_by == "bot-1"
+    assert observation.predictions == {"P-1"}
+    assert client.get_analysis("AN-1").data.last_result == 0.2
+
+
+def test_a_run_without_a_valid_observation_is_not_recorded(ran):
+    result = ran.record_run(
+        analysis_id="AN-1", result=0.2, observation_id="O-1", description="d",
+        predictions=["P-404"],
+    )
+    assert result["status"] == "error"
+    assert ran.get(resource="analysis", id="AN-1")["data"]["resource"]["last_result"] is None
+
+
+@pytest.mark.parametrize("tool, arguments", [
+    ("register", {"resource": "analysis", "fields": {"id": "AN-2", "last_result": 1}}),
+    ("set", {"resource": "analysis", "id": "AN-1", "fields": {"last_result": 1}}),
+    ("set", {"resource": "analysis", "id": "AN-1", "fields": {"last_result_date": "2026-01-01"}}),
+    ("apply", {"mutations": [{"verb": "record_result", "resource": "analysis",
+                              "identifier": "AN-1", "payload": {"result": 1}}]}),
+    ("apply", {"mutations": [{"verb": "set", "resource": "analysis",
+                              "identifier": "AN-1", "payload": {"last_result": 1}}]}),
+])
+def test_there_is_no_way_to_log_a_result_alone(ran, tool, arguments):
+    result = getattr(ran, tool)(**arguments)
+    assert result["status"] == "error"
+    assert "record_run" in result["message"]
+
+
+def test_a_run_cannot_be_declared_validated(ran):
+    result = ran.record_run(
+        analysis_id="AN-1", result=1, observation_id="O-1", description="d",
+        observation={"status": "validated"},
+    )
+    assert result["status"] == "error"
+
+
+OBSERVATION = {"id": "O-1", "description": "d", "value": 1, "date": "2026-01-01"}
+
+
+@pytest.mark.parametrize("tool, arguments", [
+    ("register", {"resource": "observation", "fields": {**OBSERVATION, "recorded_by": "alice"}}),
+    ("set", {"resource": "prediction", "id": "P-1", "fields": {
+        "adjudication_rationale": {"text": "t", "authored_by": "alice"}}}),
+    ("apply", {"mutations": [{"verb": "register", "resource": "observation",
+                              "payload": {**OBSERVATION, "recorded_by": "alice"}}]}),
+    ("record_run", {"analysis_id": "AN-1", "result": 1, "observation_id": "O-1",
+                    "description": "d", "observation": {"recorded_by": "alice"}}),
+])
+def test_agents_cannot_write_under_another_name(ran, tool, arguments):
+    result = getattr(ran, tool)(**arguments)
+    assert result["status"] == "error"
+    assert "--agent-id" in result["message"]
+
+
+def test_confirming_your_own_evidence_is_flagged_and_a_colleague_settles_it(ran, tmp_path):
+    ran.record_run(
+        analysis_id="AN-1", result=1.0, observation_id="O-1", description="as predicted",
+        predictions=["P-1"],
+    )
+    adjudication = {
+        "status": "confirmed", "observed": 1.0,
+        "adjudication_rationale": {"text": "within error", "evidence_refs": ["O-1"]},
+    }
+    own = ran.set(resource="prediction", id="P-1", fields=adjudication)
+    assert own["status"] == "ok"
+    assert any("independent reviewer" in f["message"] for f in own["findings"])
+
+    reviewer = Agent(tmp_path, agent_id="bot-2")
+    reviewed = reviewer.set(resource="prediction", id="P-1", fields={
+        "adjudication_rationale": {"text": "I agree", "evidence_refs": ["O-1"]},
+    })
+    assert reviewed["status"] == "ok"
+    assert not any("independent reviewer" in f["message"]
+                   for f in reviewer.validate()["data"]["findings"])
+
+
+# ── Trouble ───────────────────────────────────────────────────────
+
+
+def test_an_unreadable_graph_is_reported(agent, tmp_path):
+    data = tmp_path / "project" / "data"
+    data.mkdir(parents=True)
+    (data / "graph.json").write_text("{")
+    result = agent.status()
+    assert result["status"] == "error" and "graph.json" in result["message"]
+
+
+def test_a_conflicting_change_is_reported_as_one(ran, tmp_path, monkeypatch):
+    from episteme.adapters import JsonRepository
+    save = JsonRepository.save_if_version
+
+    def overtaken(self, graph, expected):
+        monkeypatch.setattr(JsonRepository, "save_if_version", save)
+        with ep.connect(workspace=tmp_path) as other:
+            other.set_hypothesis("H-1", notes="theirs")
+        return save(self, graph, expected)
+
+    monkeypatch.setattr(JsonRepository, "save_if_version", overtaken)
+    result = ran.set(resource="hypothesis", id="H-1", fields={"notes": "mine"})
+    assert result["status"] == "conflict" and not result["changed"]
+    assert ep.connect(workspace=tmp_path).get_hypothesis("H-1").data.notes == "theirs"
+
+
+# ── Over stdio ────────────────────────────────────────────────────
+
+
+def test_served_over_stdio(tmp_path):
+    parameters = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "episteme.interfaces.mcp", "-w", str(tmp_path), "--agent-id", "bot-1"],
+    )
+
+    async def session():
+        async with Client(stdio_client(parameters)) as client:
+            return await client.call_tool(
+                "register", {"resource": "hypothesis", "fields": {"id": "H-1", "statement": "h"}}
+            )
+
+    assert asyncio.run(session()).structured_content["status"] == "ok"
+    assert ep.connect(workspace=tmp_path).get_hypothesis("H-1").status == "ok"

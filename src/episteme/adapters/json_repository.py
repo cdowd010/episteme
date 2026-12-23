@@ -13,8 +13,9 @@ The file format is::
       ...
     }
 
-``save`` writes atomically via a temp-file rename so a crash mid-write
-cannot leave a corrupt graph file.
+Saving writes atomically via a temp-file rename so a crash mid-write
+cannot leave a corrupt graph file, and holds a lock so that two processes
+cannot write at once.
 """
 from __future__ import annotations
 
@@ -23,55 +24,44 @@ import os
 from pathlib import Path
 from typing import Any
 
+from ._locking import exclusive_lock
 from ..epistemic.codec import build_entity, entity_to_dict
+from ..epistemic.errors import VersionConflictError
 from ..epistemic.graph import EpistemicGraph
-from ..epistemic._ports_graph import EpistemicGraphPort
-from ..epistemic.model import (
-    Analysis,
-    Assumption,
-    DeadEnd,
-    Discovery,
-    Experiment,
-    Hypothesis,
-    IndependenceGroup,
-    Objective,
-    Observation,
-    PairwiseSeparation,
-    Parameter,
-    Prediction,
-)
-from ..epistemic.types import (
-    AnalysisId,
-    AssumptionId,
-    DeadEndId,
-    DiscoveryId,
-    ExperimentId,
-    HypothesisId,
-    IndependenceGroupId,
-    ObjectiveId,
-    ObservationId,
-    PairwiseSeparationId,
-    ParameterId,
-    PredictionId,
-)
+from ..epistemic.ports import EpistemicGraphPort
 
-# Maps resource name → (collection attribute on EpistemicGraph, entity class).
-# Order here is irrelevant for load (we bypass register_* for direct construction)
-# and for save (we iterate all collections).
-_COLLECTIONS: list[tuple[str, str, type]] = [
-    ("parameter",           "parameters",           Parameter),
-    ("assumption",          "assumptions",          Assumption),
-    ("analysis",            "analyses",             Analysis),
-    ("objective",           "objectives",           Objective),
-    ("hypothesis",          "hypotheses",           Hypothesis),
-    ("prediction",          "predictions",          Prediction),
-    ("dead_end",            "dead_ends",            DeadEnd),
-    ("independence_group",  "independence_groups",  IndependenceGroup),
-    ("pairwise_separation", "pairwise_separations", PairwiseSeparation),
-    ("discovery",           "discoveries",          Discovery),
-    ("experiment",          "experiments",          Experiment),
-    ("observation",         "observations",         Observation),
-]
+# Resource key and the collection it is stored under. Entities are written and
+# read directly rather than through register_*, so the order is only cosmetic.
+COLLECTIONS = {
+    "parameter": "parameters",
+    "assumption": "assumptions",
+    "analysis": "analyses",
+    "objective": "objectives",
+    "hypothesis": "hypotheses",
+    "prediction": "predictions",
+    "dead_end": "dead_ends",
+    "independence_group": "independence_groups",
+    "pairwise_separation": "pairwise_separations",
+    "discovery": "discoveries",
+    "experiment": "experiments",
+    "observation": "observations",
+}
+
+
+def graph_to_dict(graph: EpistemicGraphPort, version: int) -> dict[str, Any]:
+    """Return the graph in the form in which it is stored.
+
+    Args:
+        graph: The graph to serialize.
+        version: The version to record.
+
+    Returns:
+        dict[str, Any]: ``version``, and a list of entities per collection.
+    """
+    data: dict[str, Any] = {"version": version}
+    for attr in COLLECTIONS.values():
+        data[attr] = [entity_to_dict(entity) for entity in getattr(graph, attr).values()]
+    return data
 
 
 class JsonRepository:
@@ -108,34 +98,35 @@ class JsonRepository:
                 graph (version 0, no entities) if the file does not exist.
 
         Raises:
-            json.JSONDecodeError: If the file contents are not valid JSON.
-            KeyError: If an entity dict references an unknown resource type.
+            ValueError: If the file is not valid JSON, or holds something
+                that is not a graph this version of Episteme can read. The
+                message names the file and the entity.
         """
         if not self._path.exists():
             return EpistemicGraph()
 
-        raw: dict[str, Any] = json.loads(
-            self._path.read_text(encoding="utf-8")
-        )
+        try:
+            raw: dict[str, Any] = json.loads(self._path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"{self._path} is not valid JSON: {exc}") from exc
 
-        version = int(raw.get("version", 0))
+        # Entities are placed directly rather than through register_* so that
+        # topological ordering is not required and backlinks are restored
+        # exactly as saved. check_refs is what verifies a hand-edited file.
+        collections: dict[str, dict[str, Any]] = {}
+        for resource, attr in COLLECTIONS.items():
+            entities = collections[attr] = {}
+            for entry in raw.get(attr, []):
+                try:
+                    entity = build_entity(resource, entry)
+                except (TypeError, ValueError, AttributeError) as exc:
+                    name = entry.get("id") if isinstance(entry, dict) else entry
+                    raise ValueError(f"{self._path}: cannot read {resource} {name!r}: {exc}") from exc
+                if entity.id in entities:
+                    raise ValueError(f"{self._path}: {resource} {entity.id!r} appears twice")
+                entities[entity.id] = entity
 
-        # Deserialize each collection.  We build typed-ID-keyed dicts and
-        # pass them directly to the EpistemicGraph dataclass constructor,
-        # bypassing register_* so that:
-        #   - topological ordering is not required, and
-        #   - backlink fields (e.g. assumption.used_in_hypotheses) are
-        #     restored as-saved rather than re-derived (which would double them).
-        kwargs: dict[str, Any] = {"version": version}
-        for resource, attr, _cls in _COLLECTIONS:
-            entries: list[dict[str, Any]] = raw.get(attr, [])
-            typed: dict[Any, Any] = {}
-            for entry in entries:
-                entity = build_entity(resource, entry)
-                typed[getattr(entity, "id")] = entity  # type: ignore[arg-type]
-            kwargs[attr] = typed
-
-        return EpistemicGraph(**kwargs)
+        return EpistemicGraph(version=int(raw.get("version", 0)), **collections)
 
     def save(self, graph: EpistemicGraphPort) -> None:
         """Serialize and atomically write the graph to the JSON file.
@@ -151,15 +142,45 @@ class JsonRepository:
         Raises:
             OSError: If the file cannot be written (permissions, disk full, …).
         """
-        data: dict[str, Any] = {"version": graph.version}
+        with exclusive_lock(self._path):
+            self._write(graph, graph.version)
 
-        for _resource, attr, _cls in _COLLECTIONS:
-            collection = getattr(graph, attr)
-            data[attr] = [
-                entity_to_dict(entity) for entity in collection.values()
-            ]
+    def save_if_version(
+        self, graph: EpistemicGraphPort, expected_version: int
+    ) -> EpistemicGraphPort:
+        """Write the graph only if nobody else has saved since it was loaded.
 
-        self._path.parent.mkdir(parents=True, exist_ok=True)
+        Checking and writing happen under one lock, so two sessions cannot
+        both succeed.
+
+        Args:
+            graph: The graph to persist.
+            expected_version: The version the graph was loaded at. A file
+                that does not exist yet has version 0.
+
+        Returns:
+            EpistemicGraphPort: The graph as stored, with its new version.
+
+        Raises:
+            VersionConflictError: If the stored version is a different one.
+            OSError: If the file cannot be written.
+        """
+        with exclusive_lock(self._path):
+            actual = self._stored_version()
+            if actual != expected_version:
+                raise VersionConflictError(expected_version, actual)
+            self._write(graph, actual + 1)
+        return EpistemicGraph(
+            version=actual + 1,
+            **{attr: getattr(graph, attr) for attr in COLLECTIONS.values()},
+        )
+
+    def _stored_version(self) -> int:
+        if not self._path.exists():
+            return 0
+        return int(json.loads(self._path.read_text(encoding="utf-8")).get("version", 0))
+
+    def _write(self, graph: EpistemicGraphPort, version: int) -> None:
         tmp = self._path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        tmp.write_text(json.dumps(graph_to_dict(graph, version), indent=2), encoding="utf-8")
         os.replace(tmp, self._path)

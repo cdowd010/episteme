@@ -8,6 +8,9 @@ deployment, not to this generic control-plane module.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
+
+from .check import check_refs
 from ..epistemic.invariants import validate_all
 from ..epistemic.ports import EpistemicGraphPort, GraphValidator
 from ..epistemic.types import Finding
@@ -33,15 +36,39 @@ class DomainValidator:
         return validate_all(graph)
 
 
+class ProjectValidator:
+    """``GraphValidator`` that runs everything ``validate_project`` runs.
+
+    The gateway uses the narrower ``DomainValidator`` on each write. This is
+    the one to hand to on-demand consumers such as ``run_health_check``.
+
+    Args:
+        extra_validators: Additional validators to include.
+    """
+
+    def __init__(self, extra_validators: Iterable[GraphValidator] = ()) -> None:
+        self._extra_validators = tuple(extra_validators)
+
+    def validate(self, graph: EpistemicGraphPort) -> list[Finding]:
+        """Run the full project validation and return findings.
+
+        Args:
+            graph: The epistemic graph to validate.
+
+        Returns:
+            list[Finding]: Combined findings from all validators.
+        """
+        return validate_project(graph, self._extra_validators)
+
+
 def validate_project(
     graph: EpistemicGraphPort,
-    extra_validators: list[GraphValidator] | None = None,
+    extra_validators: Iterable[GraphValidator] = (),
 ) -> list[Finding]:
     """Run all validators on an epistemic graph.
 
-    Composes domain invariant validation (via DomainValidator) with any
-    additional validators injected by the caller. Returns the combined
-    finding list.
+    Combines link integrity (``check_refs``), the domain invariants
+    (``DomainValidator``), and any validators the caller supplies.
 
     Responsibility: validation only. Loading the graph is the caller's
     responsibility via a GraphRepository adapter.
@@ -49,12 +76,15 @@ def validate_project(
     Args:
         graph: The epistemic graph to validate.
         extra_validators: Additional validator instances to run after
-            the default domain validators. May be ``None``.
+            the default ones.
 
     Returns:
         list[Finding]: Combined findings from all validators.
-
-    Raises:
-        NotImplementedError: Not yet implemented.
     """
-    raise NotImplementedError
+    findings = check_refs(graph) + DomainValidator().validate(graph)
+    for validator in extra_validators:
+        findings.extend(validator.validate(graph))
+    return findings
+
+
+__all__ = ["DomainValidator", "ProjectValidator", "validate_project"]

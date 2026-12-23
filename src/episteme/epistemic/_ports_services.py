@@ -78,7 +78,17 @@ class TransactionLog(Protocol):
     decides the storage format (e.g. ``transaction_log.jsonl``).
     """
 
-    def append(self, operation: str, identifier: str, resource_type: str) -> str:
+    def append(
+        self,
+        operation: str,
+        identifier: str,
+        resource_type: str,
+        *,
+        payload_hash: str | None = None,
+        agent_id: str | None = None,
+        transaction_id: str | None = None,
+        timestamp: str | None = None,
+    ) -> str:
         """Record a completed operation and return its transaction ID.
 
         Args:
@@ -88,6 +98,12 @@ class TransactionLog(Protocol):
             resource_type: Canonical resource key (e.g. ``"hypothesis"``,
                 ``"prediction"``) for easy log filtering without parsing
                 the operation string.
+            payload_hash: SHA-256 of the operation's payload, so that a
+                claimed change can later be checked against the record.
+            agent_id: Identity of the person or agent responsible.
+            transaction_id: ID to use instead of generating one. For
+                implementations that hand entries on to another log.
+            timestamp: ISO 8601 time to use instead of now. As above.
 
         Returns:
             str: A unique transaction ID for this log entry (e.g. a
@@ -105,13 +121,22 @@ class PayloadValidator(Protocol):
     ``Finding`` lists rather than Python exceptions.
     """
 
-    def validate(self, resource: str, payload: Mapping[str, object]) -> list[Finding]:
+    def validate(
+        self,
+        resource: str,
+        payload: Mapping[str, object],
+        *,
+        partial: bool = False,
+    ) -> list[Finding]:
         """Return findings describing schema or structural issues, if any.
 
         Args:
             resource: Canonical resource key (e.g. ``"hypothesis"``,
                 ``"prediction"``).
             payload: The inbound mutation payload to validate.
+            partial: ``True`` when the payload holds only the fields being
+                changed on an existing entity, so that absent required
+                fields are not an error. Passed only when ``True``.
 
         Returns:
             list[Finding]: Zero or more schema or type findings. An

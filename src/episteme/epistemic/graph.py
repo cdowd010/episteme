@@ -27,6 +27,7 @@ from .model import (
     Prediction,
     Objective,
 )
+from .evidence import parameter_snapshot, pin_evidence
 from .errors import (
     BrokenReferenceError,
     CycleError,
@@ -104,6 +105,7 @@ class EpistemicGraph:
         dead_ends: Registry of all dead end records, keyed by ``DeadEndId``.
         parameters: Registry of all parameters, keyed by ``ParameterId``.
         observations: Registry of all observations, keyed by ``ObservationId``.
+        experiments: Registry of all experiments, keyed by ``ExperimentId``.
         version: Monotonically increasing integer, incremented by the
             repository on each successful save. Zero for in-memory webs.
             Used for optimistic concurrency control when multiple sessions
@@ -507,7 +509,7 @@ class EpistemicGraph:
 
         Validates that all ``depends_on`` references exist and that no
         cycle would be introduced. Backlinks ``used_in_hypotheses`` and
-        ``tested_by`` are intentionally initialized to empty sets .
+        ``tested_by`` are intentionally initialized to empty sets:
         they are owned by hypothesis and prediction operations respectively.
 
         Args:
@@ -538,6 +540,8 @@ class EpistemicGraph:
         Validates that all referenced hypotheses, assumptions, analysis, and
         independence group exist. Updates bidirectional backlinks:
         ``Assumption.tested_by`` and ``IndependenceGroup.member_predictions``.
+        ``observations`` is a backlink owned by observation operations and
+        starts empty.
 
         If ``prediction.supersedes`` is set and the referenced prediction
         exists, the predecessor is automatically transitioned to
@@ -578,7 +582,10 @@ class EpistemicGraph:
                 )
 
         new = self._copy()
-        new.predictions[prediction.id] = copy.deepcopy(prediction)
+        stored = copy.deepcopy(prediction)
+        stored.observations = set()   # backlink, owned by observation operations
+        stored.adjudication_rationale = pin_evidence(self, stored.adjudication_rationale)
+        new.predictions[prediction.id] = stored
 
         # Maintain bidirectional: assumption.tested_by
         for aid in prediction.tests_assumptions:
@@ -591,15 +598,8 @@ class EpistemicGraph:
             new.independence_groups[gid] = copy.deepcopy(new.independence_groups[gid])
             new.independence_groups[gid].member_predictions.add(prediction.id)
 
-        # Auto-transition predecessor to SUPERSEDED
         if prediction.supersedes:
-            old_pid = prediction.supersedes
-            old_pred = new.predictions[old_pid]
-            if old_pred.status != PredictionStatus.SUPERSEDED:
-                allowed = PREDICTION_TRANSITIONS.get(old_pred.status, frozenset())
-                if PredictionStatus.SUPERSEDED in allowed:
-                    new.predictions[old_pid] = copy.deepcopy(old_pred)
-                    new.predictions[old_pid].status = PredictionStatus.SUPERSEDED
+            new._mark_superseded(prediction.supersedes)
 
         return new
 
@@ -628,6 +628,9 @@ class EpistemicGraph:
         new = self._copy()
         stored = copy.deepcopy(analysis)
         stored.hypotheses_covered = set()
+        stored.last_result_parameters = (
+            parameter_snapshot(self, stored) if stored.last_result is not None else {}
+        )
         new.analyses[analysis.id] = stored
 
         # Maintain bidirectional: parameter.used_in_analyses
@@ -819,31 +822,7 @@ class EpistemicGraph:
         self._check_transition(
             pred.status, new_status, PREDICTION_TRANSITIONS, "prediction", pid
         )
-
-        adjudicated = {
-            PredictionStatus.CONFIRMED,
-            PredictionStatus.STRESSED,
-            PredictionStatus.REFUTED,
-        }
-        if new_status in adjudicated:
-            if (
-                pred.measurement_regime == MeasurementRegime.MEASURED
-                and pred.observed is None
-            ):
-                raise InvariantViolation(
-                    f"Cannot transition prediction {pid} to "
-                    f"{new_status.value}: MEASURED regime requires "
-                    f"an observed value"
-                )
-            if (
-                pred.measurement_regime == MeasurementRegime.BOUND_ONLY
-                and pred.observed_bound is None
-            ):
-                raise InvariantViolation(
-                    f"Cannot transition prediction {pid} to "
-                    f"{new_status.value}: BOUND_ONLY regime requires "
-                    f"observed_bound"
-                )
+        self._check_evidence_recorded(pred, new_status)
 
         new = self._copy()
         new.predictions[pid] = copy.deepcopy(new.predictions[pid])
@@ -994,7 +973,9 @@ class EpistemicGraph:
 
         Sets ``last_result``, ``last_result_sha``, and ``last_result_date``
         on the analysis while preserving every other field (path, command,
-        uses_parameters, hypotheses_covered) exactly as-is.
+        uses_parameters, hypotheses_covered) exactly as-is. Also records the
+        current values of the parameters it uses, which is what staleness
+        is later judged against.
 
         This is intentionally a narrow mutation. The researcher records
         what came out of running the analysis without touching any of the
@@ -1015,10 +996,12 @@ class EpistemicGraph:
         if anid not in self.analyses:
             raise BrokenReferenceError(f"Analysis {anid} does not exist")
         new = self._copy()
-        new.analyses[anid] = copy.deepcopy(new.analyses[anid])
-        new.analyses[anid].last_result = result
-        new.analyses[anid].last_result_sha = git_sha
-        new.analyses[anid].last_result_date = result_date
+        analysis = copy.deepcopy(new.analyses[anid])
+        analysis.last_result = copy.deepcopy(result)
+        analysis.last_result_sha = git_sha
+        analysis.last_result_date = result_date
+        analysis.last_result_parameters = parameter_snapshot(self, analysis)
+        new.analyses[anid] = analysis
         return new
 
     # ── Update mutations: re-links bidirectional relationships ───
@@ -1046,6 +1029,7 @@ class EpistemicGraph:
         """
         if new_hypothesis.id not in self.hypotheses:
             raise BrokenReferenceError(f"Hypothesis {new_hypothesis.id} does not exist")
+        self._check_status_change(self.hypotheses[new_hypothesis.id], new_hypothesis, HYPOTHESIS_TRANSITIONS, "hypothesis")
         old = self.hypotheses[new_hypothesis.id]
         self._check_refs_exist(new_hypothesis.assumptions, self.assumptions, "assumption")
         self._check_refs_exist(new_hypothesis.depends_on, self.hypotheses, "hypothesis")
@@ -1105,6 +1089,7 @@ class EpistemicGraph:
         """
         if new_assumption.id not in self.assumptions:
             raise BrokenReferenceError(f"Assumption {new_assumption.id} does not exist")
+        self._check_status_change(self.assumptions[new_assumption.id], new_assumption, ASSUMPTION_TRANSITIONS, "assumption")
         old = self.assumptions[new_assumption.id]
         self._check_refs_exist(new_assumption.depends_on, self.assumptions, "assumption")
         self._check_no_assumption_cycle_with(new_assumption)
@@ -1122,7 +1107,9 @@ class EpistemicGraph:
 
         Diffs old vs new ``tests_assumptions`` and ``independence_group``
         sets, updating backlinks on assumptions and independence groups
-        accordingly.
+        accordingly. ``observations`` is owned by observation operations and
+        is preserved. A newly set ``supersedes`` transitions the predecessor,
+        exactly as it does at registration.
 
         Args:
             new_prediction: The updated prediction. Must have the same ``id``
@@ -1141,6 +1128,7 @@ class EpistemicGraph:
         """
         if new_prediction.id not in self.predictions:
             raise BrokenReferenceError(f"Prediction {new_prediction.id} does not exist")
+        self._check_status_change(self.predictions[new_prediction.id], new_prediction, PREDICTION_TRANSITIONS, "prediction")
         old = self.predictions[new_prediction.id]
         self._check_refs_exist(new_prediction.hypothesis_ids, self.hypotheses, "hypothesis")
         self._check_refs_exist(new_prediction.tests_assumptions, self.assumptions, "assumption")
@@ -1150,9 +1138,19 @@ class EpistemicGraph:
             raise BrokenReferenceError(f"Independence group {new_prediction.independence_group} does not exist")
 
         self._validate_prediction_consistency(new_prediction)
+        if new_prediction.supersedes and new_prediction.supersedes not in self.predictions:
+            raise BrokenReferenceError(
+                f"Superseded prediction {new_prediction.supersedes} does not exist"
+            )
+        if new_prediction.status != old.status:
+            self._check_evidence_recorded(new_prediction, new_prediction.status)
 
         new = self._copy()
-        new.predictions[new_prediction.id] = copy.deepcopy(new_prediction)
+        updated = copy.deepcopy(new_prediction)
+        updated.observations = old.observations.copy()   # preserve backlink
+        if updated.adjudication_rationale != old.adjudication_rationale:
+            updated.adjudication_rationale = pin_evidence(self, updated.adjudication_rationale)
+        new.predictions[new_prediction.id] = updated
 
         # Diff assumption.tested_by
         for aid in old.tests_assumptions - new_prediction.tests_assumptions:
@@ -1172,6 +1170,9 @@ class EpistemicGraph:
                 new_gid = new_prediction.independence_group
                 new.independence_groups[new_gid] = copy.deepcopy(new.independence_groups[new_gid])
                 new.independence_groups[new_gid].member_predictions.add(new_prediction.id)
+
+        if new_prediction.supersedes and new_prediction.supersedes != old.supersedes:
+            new._mark_superseded(new_prediction.supersedes)
 
         return new
 
@@ -1229,6 +1230,16 @@ class EpistemicGraph:
         updated = copy.deepcopy(new_analysis)
         # Preserve backlink owned by hypothesis operations
         updated.hypotheses_covered = copy.deepcopy(old.hypotheses_covered)
+        result_changed = (
+            (updated.last_result, updated.last_result_sha, updated.last_result_date)
+            != (old.last_result, old.last_result_sha, old.last_result_date)
+        )
+        if result_changed:
+            updated.last_result_parameters = (
+                parameter_snapshot(self, updated) if updated.last_result is not None else {}
+            )
+        else:
+            updated.last_result_parameters = copy.deepcopy(old.last_result_parameters)
         new.analyses[new_analysis.id] = updated
 
         # Diff parameter.used_in_analyses
@@ -1263,6 +1274,7 @@ class EpistemicGraph:
         """
         if new_objective.id not in self.objectives:
             raise BrokenReferenceError(f"Objective {new_objective.id} does not exist")
+        self._check_status_change(self.objectives[new_objective.id], new_objective, OBJECTIVE_TRANSITIONS, "objective")
         old = self.objectives[new_objective.id]
         self._check_refs_exist(new_objective.related_predictions, self.predictions, "prediction")
         self._check_refs_exist(new_objective.related_dead_ends, self.dead_ends, "dead_end")
@@ -1351,6 +1363,7 @@ class EpistemicGraph:
         """
         if new_discovery.id not in self.discoveries:
             raise BrokenReferenceError(f"Discovery {new_discovery.id} does not exist")
+        self._check_status_change(self.discoveries[new_discovery.id], new_discovery, DISCOVERY_TRANSITIONS, "discovery")
         self._check_refs_exist(new_discovery.related_hypotheses, self.hypotheses, "hypothesis")
         self._check_refs_exist(new_discovery.related_predictions, self.predictions, "prediction")
         new = self._copy()
@@ -1376,6 +1389,7 @@ class EpistemicGraph:
         """
         if new_dead_end.id not in self.dead_ends:
             raise BrokenReferenceError(f"DeadEnd {new_dead_end.id} does not exist")
+        self._check_status_change(self.dead_ends[new_dead_end.id], new_dead_end, DEAD_END_TRANSITIONS, "dead_end")
         self._check_refs_exist(new_dead_end.related_hypotheses, self.hypotheses, "hypothesis")
         self._check_refs_exist(new_dead_end.related_predictions, self.predictions, "prediction")
         new = self._copy()
@@ -1388,8 +1402,9 @@ class EpistemicGraph:
         """Remove a prediction from the graph.
 
         Tears down all backlinks (``Assumption.tested_by``,
-        ``IndependenceGroup.member_predictions``) and scrubs soft
-        navigational references in objectives, dead ends, and discoveries.
+        ``IndependenceGroup.member_predictions``) and scrubs references in
+        objectives, dead ends, discoveries, observations, experiments, and
+        any successor's ``supersedes``.
         No entity hard-blocks prediction removal.
 
         Args:
@@ -1432,6 +1447,14 @@ class EpistemicGraph:
             if pid in obs.predictions:
                 new.observations[oid] = copy.deepcopy(obs)
                 new.observations[oid].predictions.discard(pid)
+        for eid, experiment in list(new.experiments.items()):
+            if pid in experiment.predictions_tested:
+                new.experiments[eid] = copy.deepcopy(experiment)
+                new.experiments[eid].predictions_tested.discard(pid)
+        for successor_id, successor in list(new.predictions.items()):
+            if successor.supersedes == pid:
+                new.predictions[successor_id] = copy.deepcopy(successor)
+                new.predictions[successor_id].supersedes = None
         return new
 
     def remove_hypothesis(self, cid: HypothesisId) -> EpistemicGraph:
@@ -1505,6 +1528,10 @@ class EpistemicGraph:
             if cid in group.hypothesis_lineage:
                 new.independence_groups[gid] = copy.deepcopy(group)
                 new.independence_groups[gid].hypothesis_lineage.discard(cid)
+        for other_id, other in list(new.hypotheses.items()):
+            if other.superseded_by == cid:
+                new.hypotheses[other_id] = copy.deepcopy(other)
+                new.hypotheses[other_id].superseded_by = None
         return new
 
     def remove_assumption(self, aid: AssumptionId) -> EpistemicGraph:
@@ -1555,6 +1582,10 @@ class EpistemicGraph:
             if aid in obs.related_assumptions:
                 new.observations[oid] = copy.deepcopy(obs)
                 new.observations[oid].related_assumptions.discard(aid)
+        for eid, experiment in list(new.experiments.items()):
+            if aid in experiment.assumptions_tested:
+                new.experiments[eid] = copy.deepcopy(experiment)
+                new.experiments[eid].assumptions_tested.discard(aid)
         return new
 
     def remove_parameter(self, pid: ParameterId) -> EpistemicGraph:
@@ -1692,6 +1723,10 @@ class EpistemicGraph:
             if tid in hypothesis.objectives:
                 new.hypotheses[cid] = copy.deepcopy(hypothesis)
                 new.hypotheses[cid].objectives.discard(tid)
+        for other_id, other in list(new.objectives.items()):
+            if other.superseded_by == tid:
+                new.objectives[other_id] = copy.deepcopy(other)
+                new.objectives[other_id].superseded_by = None
         return new
 
     def remove_discovery(self, did: DiscoveryId) -> EpistemicGraph:
@@ -1824,6 +1859,7 @@ class EpistemicGraph:
         """
         if new_observation.id not in self.observations:
             raise BrokenReferenceError(f"Observation {new_observation.id} does not exist")
+        self._check_status_change(self.observations[new_observation.id], new_observation, OBSERVATION_TRANSITIONS, "observation")
         old = self.observations[new_observation.id]
         self._check_refs_exist(new_observation.predictions, self.predictions, "prediction")
         self._check_refs_exist(new_observation.related_hypotheses, self.hypotheses, "hypothesis")
@@ -1947,6 +1983,7 @@ class EpistemicGraph:
         """
         if new_experiment.id not in self.experiments:
             raise BrokenReferenceError(f"Experiment {new_experiment.id} does not exist")
+        self._check_status_change(self.experiments[new_experiment.id], new_experiment, EXPERIMENT_TRANSITIONS, "experiment")
         self._check_refs_exist(new_experiment.predictions_tested, self.predictions, "prediction")
         self._check_refs_exist(new_experiment.assumptions_tested, self.assumptions, "assumption")
         if new_experiment.replicate_of and new_experiment.replicate_of not in self.experiments:
@@ -1964,8 +2001,9 @@ class EpistemicGraph:
     def remove_experiment(self, eid: ExperimentId) -> EpistemicGraph:
         """Remove an experiment from the graph.
 
-        Clears ``Observation.experiment`` for all observations that referenced
-        this experiment. The observations themselves are preserved.
+        Clears ``Observation.experiment`` and any other experiment's
+        ``replicate_of`` that referenced this experiment. The observations
+        themselves are preserved.
 
         Args:
             eid: The experiment ID to remove.
@@ -1986,6 +2024,10 @@ class EpistemicGraph:
             if oid in new.observations:
                 new.observations[oid] = copy.deepcopy(new.observations[oid])
                 new.observations[oid].experiment = None
+        for other_id, other in list(new.experiments.items()):
+            if other.replicate_of == eid:
+                new.experiments[other_id] = copy.deepcopy(other)
+                new.experiments[other_id].replicate_of = None
         return new
 
     def transition_experiment(
@@ -2064,7 +2106,7 @@ class EpistemicGraph:
         if overlap:
             raise InvariantViolation(
                 f"Prediction {prediction.id} cannot both test and condition "
-                f"on the same assumptions: {overlap}"
+                f"on the same assumptions: {sorted(overlap)}"
             )
         if (
             prediction.tier == ConfidenceTier.FIT_CHECK
@@ -2076,6 +2118,63 @@ class EpistemicGraph:
                 f"evidence_kind={prediction.evidence_kind.value}: "
                 f"only FIT_CONSISTENCY is valid"
             )
+
+    @staticmethod
+    def _check_evidence_recorded(prediction: Prediction, status: PredictionStatus) -> None:
+        """Guard against adjudicating a prediction that has no recorded outcome.
+
+        Raises:
+            InvariantViolation: If ``status`` is an adjudicated one and the
+                evidence its measurement regime calls for is missing.
+        """
+        if status not in {
+            PredictionStatus.CONFIRMED,
+            PredictionStatus.STRESSED,
+            PredictionStatus.REFUTED,
+        }:
+            return
+        if (
+            prediction.measurement_regime == MeasurementRegime.MEASURED
+            and prediction.observed is None
+        ):
+            raise InvariantViolation(
+                f"Cannot transition prediction {prediction.id} to {status.value}: "
+                f"MEASURED regime requires an observed value"
+            )
+        if (
+            prediction.measurement_regime == MeasurementRegime.BOUND_ONLY
+            and prediction.observed_bound is None
+        ):
+            raise InvariantViolation(
+                f"Cannot transition prediction {prediction.id} to {status.value}: "
+                f"BOUND_ONLY regime requires observed_bound"
+            )
+
+    def _check_status_change(
+        self, old: object, new: object, table: dict, entity_label: str
+    ) -> None:
+        """Hold an update to the same lifecycle rules as a transition.
+
+        Without this, replacing an entity would be a way around the
+        transition table, out of a terminal status included.
+
+        Raises:
+            InvariantViolation: If the status changed in a way the table
+                does not allow.
+        """
+        if new.status != old.status:
+            self._check_transition(old.status, new.status, table, entity_label, old.id)
+
+    def _mark_superseded(self, pid: PredictionId) -> None:
+        """Move a replaced prediction to SUPERSEDED, in place.
+
+        Only for use on a fresh copy inside a mutation. Already-superseded
+        predictions are left alone.
+        """
+        predecessor = self.predictions[pid]
+        if PredictionStatus.SUPERSEDED in PREDICTION_TRANSITIONS[predecessor.status]:
+            self.predictions[pid] = copy.deepcopy(predecessor)
+            self.predictions[pid].status = PredictionStatus.SUPERSEDED
 
     @staticmethod
     def _check_transition(
@@ -2107,7 +2206,7 @@ class EpistemicGraph:
         """
         missing = ids - registry.keys()
         if missing:
-            raise BrokenReferenceError(f"Non-existent {label}(s): {missing}")
+            raise BrokenReferenceError(f"Non-existent {label}(s): {sorted(missing)}")
 
     def _check_no_cycle_with(self, hypothesis: Hypothesis) -> None:
         """Verify that adding this hypothesis would not create a dependency cycle.

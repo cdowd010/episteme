@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from ._ports_artifacts import Artifact, ArtifactSink, GraphExporter, GraphRenderer
 from ._ports_services import PayloadValidator, ProseSync, TransactionLog, GraphValidator
-from ._ports_graph import EpistemicGraphPort, GraphRepository
+from ._ports_graph import EpistemicGraphPort, GraphRepository, SnapshotStore
 
 
 __all__ = [
@@ -21,4 +21,5 @@ __all__ = [
     "GraphRenderer",
     "GraphRepository",
     "GraphValidator",
+    "SnapshotStore",
 ]

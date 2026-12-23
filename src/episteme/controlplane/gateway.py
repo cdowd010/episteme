@@ -5,28 +5,38 @@ Consumer adapters route all operations through the Gateway.
 Responsibilities:
   - Hold an EpistemicGraphPort instance for the lifetime of a session.
     This may be in-memory (EpistemicGraph) or DB-backed (lazy-loading proxy).
-  - Resource-oriented register/get/list/set/transition/query operations.
+  - Resource-oriented register/get/list/set/transition/remove/query operations.
   - Payload parsing and normalization.
-    - Resource key validation.
+  - Resource key validation.
   - Dry-run semantics (validate without mutating).
-  - Post-mutation invariant enforcement (CRITICAL findings block mutation).
+  - Post-mutation invariant enforcement (new CRITICAL findings block mutation).
+  - All-or-nothing batches, and replaying unsaved changes onto a newer graph.
 
 Not responsible for:
   - Persistence. That belongs to EpistemeClient via GraphRepository.
-  - Transaction logging. Deferred to the persistence layer.
-  - Prose sync, view rendering, or any I/O.
+  - Prose sync, view rendering, or any I/O of its own.
   - Formatting human CLI output.
+
+Every change, single or batched, takes the same route: ``_step`` works out the
+new graph for one mutation, and ``_check`` decides whether the outcome may be
+committed.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import date
 
-from ._gateway_catalog import QUERY_SPECS, RESOURCE_SPECS, QuerySpec, ResourceSpec
-from ._gateway_results import GatewayResult
+from ._gateway_catalog import QUERY_SPECS, RESOURCE_SPECS, ResourceSpec
+from ._gateway_results import GatewayResult, Mutation
+from .schema import describe_queries, describe_resource
 from ..epistemic.codec import (
     build_entity,
+    content_hash,
     entity_id_type,
     entity_to_dict,
+    get_entity_class,
     normalize_payload,
     serialize_value,
     status_enum_type,
@@ -41,6 +51,57 @@ from ..epistemic.types import Finding, Severity
 from ..epistemic.errors import EpistemicError
 
 
+class _Rejected(Exception):
+    """A mutation was refused before reaching the invariant check."""
+
+    def __init__(self, message: str, findings: list[Finding] | None = None) -> None:
+        super().__init__(message)
+        self.message = message
+        self.findings = findings or []
+
+
+@dataclass(frozen=True)
+class _Step:
+    """One mutation worked out against a graph, but not yet committed.
+
+    Attributes:
+        mutation: What was asked for.
+        before: The values it replaced. If they differ when the mutation is
+            replayed on another graph, someone else changed them meanwhile.
+        previous: The graph it was applied to.
+        graph: The resulting graph.
+        operation: Operation name for the transaction log.
+        identifier: ID of the entity affected.
+        entity: The entity after the mutation (or before, if removed).
+        message: Success message.
+        invalidates: Whether it moved an entity into one of its resource's
+            ``invalidating_statuses``.
+    """
+
+    mutation: Mutation
+    before: Mapping[str, object]
+    previous: EpistemicGraphPort
+    graph: EpistemicGraphPort
+    operation: str
+    identifier: str
+    entity: Mapping[str, object]
+    message: str
+    invalidates: bool = False
+
+
+@dataclass(frozen=True)
+class _Unsaved:
+    """What has to be remembered about a committed step in order to replay it."""
+
+    mutation: Mutation
+    before: Mapping[str, object]
+    identifier: str
+
+    @classmethod
+    def of(cls, step: _Step) -> _Unsaved:
+        return cls(step.mutation, step.before, step.identifier)
+
+
 class Gateway:
     """Single mutation/query boundary for the control plane.
 
@@ -49,8 +110,9 @@ class Gateway:
     DB-backed proxy implementing the same protocol. Either way, the Gateway
     treats it identically via the protocol.
 
-    Every public method returns a ``GatewayResult`` and never raises.
-    Persistence is the caller's responsibility (``EpistemeClient.save()``).
+    Every operation returns a ``GatewayResult`` and never raises for bad
+    input. Persistence is the caller's responsibility
+    (``EpistemeClient.save()``).
     """
 
     def __init__(
@@ -59,6 +121,7 @@ class Gateway:
         validator: GraphValidator,
         payload_validator: PayloadValidator | None = None,
         transaction_log: TransactionLog | None = None,
+        agent_id: str | None = None,
     ) -> None:
         """Initialize a gateway with an epistemic graph instance.
 
@@ -70,16 +133,29 @@ class Gateway:
             validator: Domain validation service (invariant checks).
             payload_validator: Optional schema validator for incoming
                 payloads. If ``None``, schema validation is skipped.
+            transaction_log: Optional log that each committed mutation is
+                recorded in.
+            agent_id: Identity of the person or agent using this session.
+                Recorded in the transaction log and, where an entity has a
+                place for its author, on the entity.
         """
         self._graph = graph
         self._validator = validator
         self._payload_validator = payload_validator
         self._transaction_log = transaction_log
+        self._agent_id = agent_id
+        self._unsaved: list[_Unsaved] = []
+        self._known: tuple[EpistemicGraphPort, list[Finding]] | None = None
 
     @property
     def graph(self) -> EpistemicGraphPort:
         """The current in-memory epistemic graph."""
         return self._graph
+
+    @property
+    def unsaved(self) -> list[Mutation]:
+        """Mutations committed since the graph was last loaded or saved."""
+        return [entry.mutation for entry in self._unsaved]
 
     def validate(self) -> list[Finding]:
         """Run domain validation against the current in-memory graph.
@@ -103,8 +179,12 @@ class Gateway:
             KeyError: If the resource is not supported.
         """
         if resource not in RESOURCE_SPECS:
-            raise KeyError(f"Unknown resource: {resource}")
+            raise KeyError(
+                f"Unknown resource: {resource!r} (use one of {', '.join(RESOURCE_SPECS)})"
+            )
         return resource
+
+    # ── Mutations ─────────────────────────────────────────────────
 
     def register(
         self,
@@ -116,7 +196,7 @@ class Gateway:
         """Register a new resource entity.
 
         Validates payload, builds entity, registers on the in-memory graph,
-        enforces domain invariants. Updates ``self._graph`` on success.
+        enforces domain invariants. Updates the held graph on success.
 
         Args:
             resource: Canonical resource key.
@@ -127,105 +207,7 @@ class Gateway:
             GatewayResult: ``"ok"`` on success, ``"BLOCKED"`` on invariant
                 failure, ``"error"`` on bad input.
         """
-        try:
-            self.resolve_resource(resource)
-        except KeyError as exc:
-            return self._error_result(str(exc))
-
-        findings = self._validate_payload(resource, payload)
-        critical = [f for f in findings if f.severity == Severity.CRITICAL]
-        if critical:
-            return GatewayResult(
-                status="error",
-                changed=False,
-                message="Payload validation failed",
-                findings=findings,
-            )
-
-        try:
-            entity = build_entity(resource, payload)
-        except (KeyError, TypeError, ValueError) as exc:
-            return self._error_result(f"Invalid payload: {exc}")
-
-        spec = self._resource_spec(resource)
-        try:
-            new_graph = getattr(self._graph, spec.register_method)(entity)
-        except EpistemicError as exc:
-            return self._error_result(str(exc))
-
-        identifier = str(payload.get("id", ""))
-        return self._finalize_mutation(
-            operation=f"register_{resource}",
-            resource=resource,
-            identifier=identifier,
-            new_graph=new_graph,
-            dry_run=dry_run,
-            message=f"Registered {resource} {identifier!r}",
-        )
-
-    def get(self, resource: str, identifier: str) -> GatewayResult:
-        """Retrieve a single resource entity by ID.
-
-        Args:
-            resource: Canonical resource key.
-            identifier: String form of the entity's ID.
-
-        Returns:
-            GatewayResult: ``data["resource"]`` is the serialized entity
-                on success, or ``status="error"`` if not found.
-        """
-        try:
-            self.resolve_resource(resource)
-        except KeyError as exc:
-            return self._error_result(str(exc))
-
-        entity = self._lookup_entity(resource, identifier)
-        if entity is None:
-            return self._error_result(f"{resource} {identifier!r} not found")
-
-        return GatewayResult(
-            status="ok",
-            changed=False,
-            message=f"Found {resource} {identifier!r}",
-            data={"resource": entity_to_dict(entity)},
-        )
-
-    def list(self, resource: str, **filters: object) -> GatewayResult:
-        """List all entities of a resource type, optionally filtered.
-
-        Entities are sorted by ID for deterministic output. Filters use
-        list-contains, dict-subset, or scalar-equality semantics.
-
-        Args:
-            resource: Canonical resource key.
-            **filters: Field-value pairs to match.
-
-        Returns:
-            GatewayResult: ``data["items"]`` is the matching entity list;
-                ``data["count"]`` is the total.
-        """
-        try:
-            self.resolve_resource(resource)
-        except KeyError as exc:
-            return self._error_result(str(exc))
-
-        spec = self._resource_spec(resource)
-        collection = getattr(self._graph, spec.collection_attr)
-
-        items = sorted(
-            [entity_to_dict(entity) for entity in collection.values()],
-            key=lambda d: str(d.get("id", "")),
-        )
-
-        if filters:
-            items = [item for item in items if self._matches_filters(item, filters)]
-
-        return GatewayResult(
-            status="ok",
-            changed=False,
-            message=f"Listed {len(items)} {resource}(s)",
-            data={"items": items, "count": len(items)},
-        )
+        return self._apply_one(Mutation("register", resource, payload=payload), dry_run)
 
     def set(
         self,
@@ -237,8 +219,10 @@ class Gateway:
     ) -> GatewayResult:
         """Update fields on an existing resource entity.
 
-        Merges ``payload`` onto the existing serialized entity, validates
-        the merged result, and updates the in-memory graph on success.
+        Fields absent from ``payload`` are left alone. ``None`` resets a
+        field to its default. Changing ``status`` is held to the same
+        lifecycle rules as ``transition``, which makes it possible to
+        adjudicate a prediction and record why in one step.
 
         Args:
             resource: Canonical resource key.
@@ -250,46 +234,7 @@ class Gateway:
             GatewayResult: ``"ok"`` on success, ``"BLOCKED"`` on invariant
                 failure, ``"error"`` on bad input.
         """
-        try:
-            self.resolve_resource(resource)
-        except KeyError as exc:
-            return self._error_result(str(exc))
-
-        entity = self._lookup_entity(resource, identifier)
-        if entity is None:
-            return self._error_result(f"{resource} {identifier!r} not found")
-
-        merged = {**entity_to_dict(entity), **normalize_payload(payload)}
-
-        findings = self._validate_payload(resource, merged)
-        critical = [f for f in findings if f.severity == Severity.CRITICAL]
-        if critical:
-            return GatewayResult(
-                status="error",
-                changed=False,
-                message="Payload validation failed",
-                findings=findings,
-            )
-
-        try:
-            updated = build_entity(resource, merged)
-        except (KeyError, TypeError, ValueError) as exc:
-            return self._error_result(f"Invalid payload: {exc}")
-
-        spec = self._resource_spec(resource)
-        try:
-            new_graph = getattr(self._graph, spec.update_method)(updated)
-        except EpistemicError as exc:
-            return self._error_result(str(exc))
-
-        return self._finalize_mutation(
-            operation=f"update_{resource}",
-            resource=resource,
-            identifier=identifier,
-            new_graph=new_graph,
-            dry_run=dry_run,
-            message=f"Updated {resource} {identifier!r}",
-        )
+        return self._apply_one(Mutation("set", resource, identifier, payload), dry_run)
 
     def transition(
         self,
@@ -312,38 +257,208 @@ class Gateway:
             GatewayResult: ``"ok"`` on success, ``"error"`` if the
                 resource does not support transitions.
         """
+        payload = {"status": new_status}
+        return self._apply_one(Mutation("transition", resource, identifier, payload), dry_run)
+
+    def remove(
+        self,
+        resource: str,
+        identifier: str,
+        *,
+        dry_run: bool = False,
+    ) -> GatewayResult:
+        """Remove an entity, for correcting mistakes in the record.
+
+        Refused while anything structurally depends on the entity. To record
+        that something turned out to be wrong, use ``transition`` instead:
+        that keeps the history.
+
+        Args:
+            resource: Canonical resource key.
+            identifier: String form of the entity's ID.
+            dry_run: If ``True``, validate without mutating the graph.
+
+        Returns:
+            GatewayResult: ``data["resource"]`` is the entity as it was.
+        """
+        return self._apply_one(Mutation("remove", resource, identifier), dry_run)
+
+    def record_analysis_result(
+        self,
+        identifier: str,
+        result: object,
+        *,
+        git_sha: str | None = None,
+        result_date: date | str | None = None,
+        dry_run: bool = False,
+    ) -> GatewayResult:
+        """Record the output of an analysis the caller has run.
+
+        Also records the parameter values in force, which later staleness
+        checks compare against.
+
+        Args:
+            identifier: ID of the registered analysis.
+            result: The output value.
+            git_sha: Git SHA of the analysis code that produced it.
+            result_date: When it was produced. Defaults to today.
+            dry_run: If ``True``, validate without mutating the graph.
+
+        Returns:
+            GatewayResult: ``data["resource"]`` is the updated analysis.
+        """
+        return self._apply_one(
+            self._result_mutation(identifier, result, git_sha, result_date), dry_run
+        )
+
+    def record_run(
+        self,
+        analysis_id: str,
+        result: object,
+        observation: Mapping[str, object],
+        *,
+        git_sha: str | None = None,
+        result_date: date | str | None = None,
+        dry_run: bool = False,
+    ) -> GatewayResult:
+        """Record an analysis result together with the observation it yields.
+
+        Both are recorded or neither is, so a run cannot be logged while its
+        outcome is quietly left out.
+
+        Args:
+            analysis_id: ID of the registered analysis that was run.
+            result: The output value.
+            observation: Fields of the observation to register. ``id`` and
+                ``description`` are required. ``value`` defaults to
+                ``result``, ``date`` to the result date, and ``source`` to a
+                reference to the analysis.
+            git_sha: Git SHA of the analysis code that produced it.
+            result_date: When it was produced. Defaults to today.
+            dry_run: If ``True``, validate without mutating the graph.
+
+        Returns:
+            GatewayResult: As for ``apply``, with the analysis then the
+                observation in ``data["items"]``.
+        """
+        recorded = self._result_mutation(analysis_id, result, git_sha, result_date)
+        source = f"analysis:{analysis_id}" + (f"@{git_sha}" if git_sha else "")
+        defaults = {"value": result, "date": recorded.payload["result_date"], "source": source}
+        return self.apply(
+            [recorded, Mutation("register", "observation", payload={**defaults, **observation})],
+            dry_run=dry_run,
+        )
+
+    def apply(
+        self,
+        mutations: Iterable[Mutation | Mapping[str, object]],
+        *,
+        dry_run: bool = False,
+    ) -> GatewayResult:
+        """Apply several mutations as one: all of them, or none.
+
+        Later mutations see the effect of earlier ones, and invariants are
+        checked once on the outcome. That makes it possible to register
+        entities that are only valid together.
+
+        Args:
+            mutations: The mutations in order, as ``Mutation`` objects or
+                equivalent mappings.
+            dry_run: If ``True``, validate without mutating the graph.
+
+        Returns:
+            GatewayResult: ``data["items"]`` has one entry per mutation.
+        """
+        steps: list[_Step] = []
+        graph = self._graph
+        for number, item in enumerate(mutations, start=1):
+            try:
+                mutation = item if isinstance(item, Mutation) else Mutation(**item)
+            except TypeError as exc:
+                return self._error_result(f"Mutation {number} is malformed: {exc}")
+            try:
+                step = self._step(graph, mutation)
+            except _Rejected as exc:
+                name = mutation.identifier or mutation.payload.get("id", "")
+                where = f"Mutation {number} ({mutation.verb} {mutation.resource} {name!r})"
+                return self._error_result(f"{where}: {exc.message}", findings=exc.findings)
+            steps.append(step)
+            graph = step.graph
+        if not steps:
+            return self._error_result("No mutations to apply")
+
+        items = [
+            {"resource_type": step.mutation.resource, "resource": step.entity}
+            for step in steps
+        ]
+        return self._commit(
+            steps, dry_run, message=f"Applied {len(steps)} mutation(s)", data={"items": items}
+        )
+
+    # ── Reads ─────────────────────────────────────────────────────
+
+    def get(self, resource: str, identifier: str) -> GatewayResult:
+        """Retrieve a single resource entity by ID.
+
+        Args:
+            resource: Canonical resource key.
+            identifier: String form of the entity's ID.
+
+        Returns:
+            GatewayResult: ``data["resource"]`` is the serialized entity
+                on success, or ``status="error"`` if not found.
+        """
+        try:
+            entity = self._require_entity(self._graph, resource, identifier)
+        except _Rejected as exc:
+            return self._error_result(exc.message)
+        return GatewayResult(
+            status="ok",
+            changed=False,
+            message=f"Found {resource} {identifier!r}",
+            data={"resource": entity_to_dict(entity)},
+        )
+
+    def list(self, resource: str, **filters: object) -> GatewayResult:
+        """List all entities of a resource type, optionally filtered.
+
+        Entities are sorted by ID for deterministic output. Filters use
+        list-contains, dict-subset, or scalar-equality semantics.
+
+        Args:
+            resource: Canonical resource key.
+            **filters: Field-value pairs to match.
+
+        Returns:
+            GatewayResult: ``data["items"]`` is the matching entity list;
+                ``data["count"]`` is the total. ``status="error"`` if a
+                filter names a field the resource does not have.
+        """
         try:
             self.resolve_resource(resource)
         except KeyError as exc:
-            return self._error_result(str(exc))
+            return self._error_result(exc.args[0])
 
-        spec = self._resource_spec(resource)
-        if spec.transition_method is None:
-            return self._error_result(f"{resource!r} does not support status transitions")
+        known = get_entity_class(resource).__dataclass_fields__
+        unknown = sorted(set(filters) - set(known))
+        if unknown:
+            return self._error_result(
+                f"Cannot filter {resource} by {unknown}: no such field (it has {', '.join(known)})"
+            )
 
-        entity = self._lookup_entity(resource, identifier)
-        if entity is None:
-            return self._error_result(f"{resource} {identifier!r} not found")
-
-        status_cls = status_enum_type(resource)
-        try:
-            target_status = status_cls(new_status)
-        except ValueError:
-            return self._error_result(f"Invalid status {new_status!r} for {resource}")
-
-        typed_id = self._typed_identifier(resource, identifier)
-        try:
-            new_graph = getattr(self._graph, spec.transition_method)(typed_id, target_status)
-        except EpistemicError as exc:
-            return self._error_result(str(exc))
-
-        return self._finalize_mutation(
-            operation=f"transition_{resource}",
-            resource=resource,
-            identifier=identifier,
-            new_graph=new_graph,
-            dry_run=dry_run,
-            message=f"Transitioned {resource} {identifier!r} to {new_status!r}",
+        collection = getattr(self._graph, RESOURCE_SPECS[resource].collection_attr)
+        wanted = normalize_payload(filters)
+        items = [
+            item
+            for item in (entity_to_dict(entity) for entity in collection.values())
+            if self._matches_filters(item, wanted)
+        ]
+        items.sort(key=lambda item: str(item["id"]))
+        return GatewayResult(
+            status="ok",
+            changed=False,
+            message=f"Listed {len(items)} {resource}(s)",
+            data={"items": items, "count": len(items)},
         )
 
     def query(self, query_type: str, **params: object) -> GatewayResult:
@@ -354,27 +469,29 @@ class Gateway:
             **params: Named query parameters matching the spec.
 
         Returns:
-            GatewayResult: ``data`` holds the serialized query result.
-                ``status="error"`` if query type is unknown.
+            GatewayResult: ``data["result"]`` holds the serialized query
+                result. ``status="error"`` if the query type or an ID is
+                unknown, or the parameters do not match the query's.
         """
-        if query_type not in QUERY_SPECS:
-            return self._error_result(f"Unknown query type: {query_type!r}")
+        spec = QUERY_SPECS.get(query_type)
+        if spec is None:
+            return self._error_result(
+                f"Unknown query type: {query_type!r} (use one of {', '.join(QUERY_SPECS)})"
+            )
+        if set(params) != set(spec.parameter_resources):
+            expected = ", ".join(
+                f"{name}=<{resource} ID>" for name, resource in spec.parameter_resources.items()
+            )
+            return self._error_result(f"Query {query_type!r} takes {expected}; got {sorted(params)}")
 
-        spec = QUERY_SPECS[query_type]
-
-        coerced: dict[str, object] = {}
-        for key, value in params.items():
-            res = spec.parameter_resources.get(key)
-            if res is not None:
-                coerced[key] = entity_id_type(res)(value)
-            else:
-                coerced[key] = value
-
+        typed: dict[str, object] = {}
         try:
-            result = getattr(self._graph, spec.method_name)(**coerced)
-        except EpistemicError as exc:
-            return self._error_result(str(exc))
+            for name, resource in spec.parameter_resources.items():
+                typed[name] = self._require_entity(self._graph, resource, params[name]).id
+        except _Rejected as exc:
+            return self._error_result(exc.message)
 
+        result = getattr(self._graph, spec.method_name)(**typed)
         return GatewayResult(
             status="ok",
             changed=False,
@@ -382,67 +499,425 @@ class Gateway:
             data={"result": serialize_value(result)},
         )
 
+    def describe(self, resource: str | None = None) -> GatewayResult:
+        """Describe what can be recorded and asked, for discovery by agents.
+
+        Args:
+            resource: Canonical resource key, or ``None`` for an overview.
+
+        Returns:
+            GatewayResult: For a resource, its fields (type, allowed values,
+                whether required) and status transitions. Otherwise the
+                resource keys and the available queries.
+        """
+        if resource is None:
+            data = {"resources": sorted(RESOURCE_SPECS), "queries": describe_queries()}
+            return GatewayResult("ok", False, "Described the catalog", data=data)
+        try:
+            self.resolve_resource(resource)
+        except KeyError as exc:
+            return self._error_result(exc.args[0])
+        return GatewayResult(
+            "ok", False, f"Described {resource}", data=describe_resource(resource)
+        )
+
+    # ── Working with stored graphs ────────────────────────────────
+
+    def adopt(self, graph: EpistemicGraphPort) -> None:
+        """Hold a graph that matches storage, having nothing left to save.
+
+        Called by the persistence layer after a load or a successful save.
+        Not a way to make changes.
+
+        Args:
+            graph: The graph as it is in storage.
+        """
+        self._graph = graph
+        self._unsaved = []
+
+    def rebase(self, graph: EpistemicGraphPort) -> GatewayResult:
+        """Replay this session's unsaved mutations on top of a newer graph.
+
+        Used when another session has saved in the meantime. Changes to
+        different things combine. A change to something the other session
+        also changed is a conflict, and so is a combination that breaks an
+        invariant: then nothing happens here and the caller decides.
+
+        Args:
+            graph: The newer graph, as loaded from storage.
+
+        Returns:
+            GatewayResult: ``"ok"`` with the gateway now holding the combined
+                graph, or ``"error"``/``"BLOCKED"`` with the gateway as it
+                was.
+        """
+        steps: list[_Step] = []
+        current = graph
+        for original in self._unsaved:
+            mutation = original.mutation
+            what = f"{mutation.verb} {mutation.resource} {original.identifier!r}"
+            if mutation.verb == "restore":
+                return self._error_result(f"Conflict: {what} would discard newer changes")
+            try:
+                step = self._step(current, mutation)
+            except _Rejected as exc:
+                return self._error_result(f"Conflict: {what}: {exc.message}", findings=exc.findings)
+            changed = sorted(
+                name for name, value in original.before.items()
+                if content_hash(step.before.get(name)) != content_hash(value)
+            )
+            if changed:
+                return self._error_result(
+                    f"Conflict: {what}: another session has changed {', '.join(changed)}"
+                )
+            steps.append(step)
+            current = step.graph
+
+        existing = self._validator.validate(graph)
+        after, introduced, blocking = self._check(existing, steps) if steps else (existing, [], [])
+        if blocking:
+            return self._blocked_result(blocking, introduced)
+        self._graph = current
+        self._known = (current, after)
+        self._unsaved = [_Unsaved.of(step) for step in steps]
+        return GatewayResult("ok", bool(steps), f"Rebased {len(steps)} mutation(s)", introduced)
+
+    def restore(self, graph: EpistemicGraphPort, label: str) -> GatewayResult:
+        """Replace the whole graph with an earlier snapshot of it.
+
+        The snapshot was a valid state of this graph, so it is taken as it
+        is, open findings included.
+
+        Args:
+            graph: The snapshot's graph.
+            label: The snapshot's label, for the transaction log.
+
+        Returns:
+            GatewayResult: ``"ok"``, with findings that the current graph
+                does not have.
+        """
+        step = _Step(
+            mutation=Mutation("restore", "graph", label, {"content": content_hash(graph)}),
+            before={},
+            previous=self._graph,
+            graph=graph,
+            operation="restore_snapshot",
+            identifier=label,
+            entity={},
+            message=f"Restored snapshot {label!r}",
+            invalidates=True,
+        )
+        return self._commit([step], False, message=step.message, data=None)
+
     # ── Private helpers ───────────────────────────────────────────
+
+    def _apply_one(self, mutation: Mutation, dry_run: bool) -> GatewayResult:
+        """Run a single mutation through the shared commit path."""
+        try:
+            step = self._step(self._graph, mutation)
+        except _Rejected as exc:
+            return self._error_result(exc.message, findings=exc.findings)
+        return self._commit(
+            [step], dry_run, message=step.message, data={"resource": step.entity}
+        )
+
+    def _step(self, graph: EpistemicGraphPort, mutation: Mutation) -> _Step:
+        """Work out the effect of one mutation on a graph.
+
+        Raises:
+            _Rejected: If the mutation is malformed or the graph refuses it.
+        """
+        handlers = {
+            "register": self._step_register,
+            "set": self._step_set,
+            "transition": self._step_transition,
+            "remove": self._step_remove,
+            "record_result": self._step_record_result,
+        }
+        handler = handlers.get(mutation.verb)
+        if handler is None:
+            raise _Rejected(f"Unknown verb: {mutation.verb!r} (use one of {', '.join(handlers)})")
+        try:
+            self.resolve_resource(mutation.resource)
+            return handler(graph, mutation, self._resource_spec(mutation.resource))
+        except KeyError as exc:
+            raise _Rejected(str(exc.args[0])) from exc
+        except EpistemicError as exc:
+            raise _Rejected(str(exc)) from exc
+
+    def _step_register(
+        self, graph: EpistemicGraphPort, mutation: Mutation, spec: ResourceSpec
+    ) -> _Step:
+        resource = mutation.resource
+        self._require_valid_payload(resource, mutation.payload)
+        entity = self._build(resource, mutation.payload)
+        self._stamp_author(entity, spec, mutation.payload, registering=True)
+        return self._made_step(
+            graph, mutation, getattr(graph, spec.register_method)(entity),
+            operation=f"register_{resource}",
+            identifier=entity.id,
+            message=f"Registered {resource} {entity.id!r}",
+        )
+
+    def _step_set(
+        self, graph: EpistemicGraphPort, mutation: Mutation, spec: ResourceSpec
+    ) -> _Step:
+        resource, identifier = mutation.resource, mutation.identifier
+        entity = self._require_entity(graph, resource, identifier)
+        changes = normalize_payload(mutation.payload)
+        if changes.get("id", identifier) != identifier:
+            raise _Rejected(
+                f"Cannot change the id of {resource} {identifier!r}: "
+                f"other entities refer to it. Register a new one instead"
+            )
+        self._require_valid_payload(resource, changes, partial=True)
+
+        current = entity_to_dict(entity)
+        for field_name, date_field in spec.change_stamps.items():
+            if (
+                date_field not in changes
+                and field_name in changes
+                and changes[field_name] != current[field_name]
+            ):
+                changes[date_field] = date.today().isoformat()
+        updated = self._build(resource, {**current, **changes})
+        self._stamp_author(updated, spec, changes, registering=False)
+        return self._made_step(
+            graph, mutation, getattr(graph, spec.update_method)(updated),
+            operation=f"update_{resource}",
+            identifier=identifier,
+            message=f"Updated {resource} {identifier!r}",
+            before={name: current[name] for name in changes},
+        )
+
+    def _step_transition(
+        self, graph: EpistemicGraphPort, mutation: Mutation, spec: ResourceSpec
+    ) -> _Step:
+        resource, identifier = mutation.resource, mutation.identifier
+        if spec.transition_method is None:
+            raise _Rejected(f"{resource!r} does not support status transitions")
+        entity = self._require_entity(graph, resource, identifier)
+        new_status = mutation.payload.get("status")
+        status_type = status_enum_type(resource)
+        try:
+            target = status_type(serialize_value(new_status))
+        except ValueError:
+            allowed = ", ".join(repr(member.value) for member in status_type)
+            raise _Rejected(
+                f"Invalid status {new_status!r} for {resource} (use one of {allowed})"
+            ) from None
+        return self._made_step(
+            graph, mutation, getattr(graph, spec.transition_method)(entity.id, target),
+            operation=f"transition_{resource}",
+            identifier=identifier,
+            message=f"Transitioned {resource} {identifier!r} to {target.value!r}",
+            before={"status": entity.status.value},
+        )
+
+    def _step_remove(
+        self, graph: EpistemicGraphPort, mutation: Mutation, spec: ResourceSpec
+    ) -> _Step:
+        resource, identifier = mutation.resource, mutation.identifier
+        entity = self._require_entity(graph, resource, identifier)
+        removed = entity_to_dict(entity)
+        return _Step(
+            mutation=mutation,
+            before=removed,
+            previous=graph,
+            graph=getattr(graph, spec.remove_method)(entity.id),
+            operation=f"remove_{resource}",
+            identifier=identifier,
+            entity=removed,
+            message=f"Removed {resource} {identifier!r}",
+        )
+
+    def _step_record_result(
+        self, graph: EpistemicGraphPort, mutation: Mutation, spec: ResourceSpec
+    ) -> _Step:
+        resource, identifier = mutation.resource, mutation.identifier
+        if resource != "analysis":
+            raise _Rejected(f"Results are recorded on an analysis, not on {resource!r}")
+        entity = self._require_entity(graph, resource, identifier)
+        if mutation.payload.get("result") is None:
+            raise _Rejected("A result is required")
+        changes = {
+            "last_result": mutation.payload["result"],
+            "last_result_sha": mutation.payload.get("git_sha"),
+            "last_result_date": mutation.payload.get("result_date"),
+        }
+        self._require_valid_payload(resource, changes, partial=True)
+        current = entity_to_dict(entity)
+        parsed = self._build(resource, {**current, **changes})
+        return self._made_step(
+            graph, mutation,
+            graph.record_analysis_result(
+                entity.id,
+                parsed.last_result,
+                git_sha=parsed.last_result_sha,
+                result_date=parsed.last_result_date,
+            ),
+            operation="record_analysis_result",
+            identifier=identifier,
+            message=f"Recorded result of analysis {identifier!r}",
+            before={name: current[name] for name in changes},
+        )
+
+    def _made_step(
+        self,
+        previous: EpistemicGraphPort,
+        mutation: Mutation,
+        graph: EpistemicGraphPort,
+        *,
+        operation: str,
+        identifier: str,
+        message: str,
+        before: Mapping[str, object] | None = None,
+    ) -> _Step:
+        """Assemble a step whose entity is still in the graph afterwards."""
+        entity = entity_to_dict(self._require_entity(graph, mutation.resource, identifier))
+        before = before or {}
+        status = entity.get("status")
+        invalidating = self._resource_spec(mutation.resource).invalidating_statuses
+        return _Step(
+            mutation=mutation,
+            before=before,
+            previous=previous,
+            graph=graph,
+            operation=operation,
+            identifier=identifier,
+            entity=entity,
+            message=message,
+            invalidates=status in invalidating and before.get("status", status) != status,
+        )
+
+    def _commit(
+        self,
+        steps: list[_Step],
+        dry_run: bool,
+        *,
+        message: str,
+        data: Mapping[str, object] | None,
+    ) -> GatewayResult:
+        """Enforce invariants on the outcome of the steps and commit it.
+
+        Nothing changes if an invariant blocks the outcome, if ``dry_run``
+        is ``True``, or if the transaction log cannot be written.
+        Persistence (``repo.save()``) is NOT performed here. That belongs to
+        ``EpistemeClient.save()``.
+        """
+        if self._known is None or self._known[0] is not self._graph:
+            self._known = (self._graph, self._validator.validate(self._graph))
+        after, introduced, blocking = self._check(self._known[1], steps)
+        if blocking:
+            return self._blocked_result(blocking, introduced)
+
+        tolerated = sum(1 for f in introduced if f.severity == Severity.CRITICAL)
+        if tolerated:
+            message += f"; {tolerated} CRITICAL finding(s) need attention as a result"
+        if dry_run:
+            return GatewayResult("ok", False, message, introduced, data=data)
+
+        transaction_id: str | None = None
+        if self._transaction_log is not None:
+            try:
+                for step in steps:
+                    transaction_id = self._transaction_log.append(
+                        step.operation,
+                        step.identifier,
+                        step.mutation.resource,
+                        payload_hash=content_hash(step.mutation.payload),
+                        agent_id=self._agent_id,
+                    )
+            except OSError as exc:
+                return self._error_result(f"Could not write the transaction log: {exc}")
+        self._graph = steps[-1].graph
+        self._known = (self._graph, after)
+        self._unsaved.extend(_Unsaved.of(step) for step in steps)
+        return GatewayResult("ok", True, message, introduced, transaction_id, data)
+
+    def _check(
+        self, existing: list[Finding], steps: list[_Step]
+    ) -> tuple[list[Finding], list[Finding], list[Finding]]:
+        """Validate the outcome of the steps against what was already true.
+
+        Only CRITICAL findings the steps introduce can block. Otherwise one
+        existing problem would freeze the graph, including against the very
+        changes that would fix it. Findings that follow from recording that
+        something is wrong do not block either (see
+        ``ResourceSpec.invalidating_statuses``).
+
+        Args:
+            existing: Findings on the graph before the steps.
+            steps: The steps, in order.
+
+        Returns:
+            tuple: All findings afterwards, the introduced ones, and the
+                introduced ones that block.
+        """
+        after = self._validator.validate(steps[-1].graph)
+        introduced = _new_findings(after, existing)
+        excused: Counter = Counter()
+        for step in steps:
+            if step.invalidates:
+                excused += Counter(map(_finding_key, _new_findings(
+                    self._validator.validate(step.graph),
+                    self._validator.validate(step.previous),
+                )))
+        blocking = [
+            f for f in introduced
+            if f.severity == Severity.CRITICAL and not excused[_finding_key(f)]
+        ]
+        return after, introduced, blocking
 
     def _resource_spec(self, resource: str) -> ResourceSpec:
         """Look up the ``ResourceSpec`` for a canonical resource key.
-
-        Args:
-            resource: Canonical resource key (e.g. ``"hypothesis"``).
-
-        Returns:
-            ResourceSpec: The metadata descriptor for the resource.
 
         Raises:
             KeyError: If ``resource`` is not in ``RESOURCE_SPECS``.
         """
         return RESOURCE_SPECS[resource]
 
-    def _typed_identifier(self, resource: str, identifier: str) -> object:
-        """Coerce a string identifier to the resource's typed ID NewType.
-
-        Args:
-            resource: Canonical resource key (e.g. ``"hypothesis"``).
-            identifier: Raw string form of the entity ID.
-
-        Returns:
-            object: The typed NewType instance (e.g. ``HypothesisId("C-001")``).
+    def _require_entity(
+        self, graph: EpistemicGraphPort, resource: str, identifier: object
+    ) -> object:
+        """Find an entity by resource key and string ID.
 
         Raises:
-            KeyError: If ``resource`` is not recognized.
+            _Rejected: If the resource is unknown or the entity is absent.
         """
-        id_constructor = entity_id_type(resource)
-        return id_constructor(identifier)
+        try:
+            self.resolve_resource(resource)
+        except KeyError as exc:
+            raise _Rejected(exc.args[0]) from exc
+        collection = getattr(graph, self._resource_spec(resource).collection_attr)
+        entity = (
+            collection.get(entity_id_type(resource)(identifier))
+            if isinstance(identifier, str) else None
+        )
+        if entity is None:
+            raise _Rejected(f"{resource} {identifier!r} not found")
+        return entity
 
-    def _lookup_entity(self, resource: str, identifier: str) -> object | None:
-        """Find an entity in the in-memory graph by resource key and string ID.
-
-        Args:
-            resource: Canonical resource key (e.g. ``"prediction"``).
-            identifier: Raw string form of the entity ID.
-
-        Returns:
-            object | None: The domain entity instance, or ``None`` if the
-                entity does not exist in the graph.
-        """
-        spec = self._resource_spec(resource)
-        collection = getattr(self._graph, spec.collection_attr)
-        typed_id = self._typed_identifier(resource, identifier)
-        return collection.get(typed_id)
+    def _build(self, resource: str, payload: Mapping[str, object]) -> object:
+        """Construct the typed entity, or reject the payload."""
+        try:
+            return build_entity(resource, payload)
+        except (TypeError, ValueError) as exc:
+            raise _Rejected(f"Invalid payload: {exc}") from exc
 
     def _validate_payload(
         self,
         resource: str,
         payload: Mapping[str, object],
+        *,
+        partial: bool = False,
     ) -> list[Finding]:
         """Run schema validation if a ``PayloadValidator`` is configured.
-
-        When no ``PayloadValidator`` was injected at construction time,
-        returns an empty list (validation is skipped).
 
         Args:
             resource: Canonical resource key (e.g. ``"hypothesis"``).
             payload: Inbound mutation payload to validate.
+            partial: Whether the payload holds only changed fields.
 
         Returns:
             list[Finding]: Zero or more schema findings. Empty when
@@ -450,72 +925,56 @@ class Gateway:
         """
         if self._payload_validator is None:
             return []
+        if partial:
+            return self._payload_validator.validate(resource, payload, partial=True)
         return self._payload_validator.validate(resource, payload)
 
-    def _finalize_mutation(
-        self,
-        *,
-        operation: str,
-        resource: str,
-        identifier: str,
-        new_graph: EpistemicGraphPort,
-        dry_run: bool,
-        message: str,
-    ) -> GatewayResult:
-        """Enforce invariants and, if clean, commit the new graph to memory.
-
-        Runs the ``GraphValidator`` against ``new_graph``. If any CRITICAL
-        findings are produced, returns a ``BLOCKED`` result without
-        updating ``self._graph``. If ``dry_run`` is ``True``, validates
-        but does not update ``self._graph`` regardless of findings.
-        Otherwise sets ``self._graph = new_graph``.
-
-        Persistence (``repo.save()``) is NOT performed here. That
-        belongs to ``EpistemeClient.save()``.
-
-        Args:
-            operation: Human-readable operation name for the result message.
-            resource: Canonical resource key (used in log/message context).
-            identifier: The entity ID affected by the operation.
-            new_graph: The candidate new graph state produced by the mutation.
-            dry_run: When ``True``, validate without committing the new graph.
-            message: Success message to include in the result when no
-                CRITICAL findings are present.
-
-        Returns:
-            GatewayResult: ``"ok"`` with ``changed=True`` on clean commit;
-                ``"ok"`` with ``changed=False`` on a clean dry_run;
-                ``"BLOCKED"`` if any CRITICAL findings were produced.
-        """
-        findings = self._validator.validate(new_graph)
+    def _require_valid_payload(
+        self, resource: str, payload: Mapping[str, object], *, partial: bool = False
+    ) -> None:
+        """Reject the payload if schema validation finds anything CRITICAL."""
+        findings = self._validate_payload(resource, payload, partial=partial)
         critical = [f for f in findings if f.severity == Severity.CRITICAL]
         if critical:
-            return GatewayResult(
-                status="BLOCKED",
-                changed=False,
-                message=f"Mutation blocked: {len(critical)} CRITICAL finding(s)",
-                findings=findings,
-            )
-        if not dry_run:
-            self._graph = new_graph
-        # Hydrate the result with the entity from the post-mutation graph so
-        # that client callers receive the typed entity without a second round-trip.
-        spec = self._resource_spec(resource)
-        collection = getattr(new_graph, spec.collection_attr)
-        typed_id = self._typed_identifier(resource, identifier)
-        entity = collection.get(typed_id)
-        data = {"resource": entity_to_dict(entity)} if entity is not None else None
-        transaction_id: str | None = None
-        if not dry_run and self._transaction_log is not None:
-            transaction_id = self._transaction_log.append(operation, identifier, resource)
-        return GatewayResult(
-            status="ok",
-            changed=not dry_run,
-            message=message,
-            findings=findings,
-            transaction_id=transaction_id,
-            data=data,
-        )
+            details = "; ".join(f.message for f in critical)
+            raise _Rejected(f"Payload validation failed: {details}", findings)
+
+    def _stamp_author(
+        self,
+        entity: object,
+        spec: ResourceSpec,
+        payload: Mapping[str, object],
+        *,
+        registering: bool,
+    ) -> None:
+        """Record the session's agent as author, unless one was given.
+
+        An update stamps only what it writes: editing an entity does not
+        make someone the author of a part they did not touch.
+        """
+        if self._agent_id is None or not spec.author_path:
+            return
+        if not registering and spec.author_path[0] not in payload:
+            return
+        *parents, leaf = spec.author_path
+        target = entity
+        for name in parents:
+            target = getattr(target, name)
+            if target is None:
+                return
+        if getattr(target, leaf) is None:
+            setattr(target, leaf, self._agent_id)
+
+    @staticmethod
+    def _result_mutation(
+        identifier: str, result: object, git_sha: str | None, result_date: date | str | None
+    ) -> Mutation:
+        """Describe an analysis result, dating it today unless told otherwise."""
+        return Mutation("record_result", "analysis", identifier, {
+            "result": result,
+            "git_sha": git_sha,
+            "result_date": result_date or date.today(),
+        })
 
     def _matches_filters(
         self,
@@ -525,7 +984,8 @@ class Gateway:
         """Test whether a serialized entity dict matches all filter predicates.
 
         Matching semantics per field type:
-        - ``list`` field vs filter value: field must contain the value.
+        - ``list`` field vs filter value: field must contain the value, or
+          every value if the filter is itself a list.
         - ``dict`` field vs filter value: field must be a superset of the
           filter mapping.
         - Scalar field: equality comparison.
@@ -541,7 +1001,8 @@ class Gateway:
         for key, expected in filters.items():
             actual = item.get(key)
             if isinstance(actual, list):
-                if expected not in actual:
+                wanted = expected if isinstance(expected, list) else [expected]
+                if not all(value in actual for value in wanted):
                     return False
             elif isinstance(actual, dict):
                 if not isinstance(expected, dict):
@@ -552,6 +1013,18 @@ class Gateway:
                 if actual != expected:
                     return False
         return True
+
+    def _blocked_result(
+        self, blocking: list[Finding], introduced: list[Finding]
+    ) -> GatewayResult:
+        """Construct the result for a mutation an invariant has blocked."""
+        reasons = "; ".join(f"[{f.source}] {f.message}" for f in blocking)
+        return GatewayResult(
+            status="BLOCKED",
+            changed=False,
+            message=f"Mutation blocked: {len(blocking)} CRITICAL finding(s): {reasons}",
+            findings=introduced,
+        )
 
     def _error_result(
         self,
@@ -577,3 +1050,22 @@ class Gateway:
             findings=findings or [],
         )
 
+
+def _finding_key(finding: Finding) -> tuple[Severity, str, str]:
+    return finding.severity, finding.source, finding.message
+
+
+def _new_findings(after: list[Finding], before: list[Finding]) -> list[Finding]:
+    """Return the findings in ``after`` that ``before`` does not account for."""
+    remaining = Counter(map(_finding_key, before))
+    new = []
+    for finding in after:
+        key = _finding_key(finding)
+        if remaining[key]:
+            remaining[key] -= 1
+        else:
+            new.append(finding)
+    return new
+
+
+__all__ = ["QUERY_SPECS", "RESOURCE_SPECS", "Gateway", "GatewayResult", "Mutation"]

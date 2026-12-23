@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from episteme.adapters.json_repository import JsonRepository
+from episteme.epistemic.errors import VersionConflictError
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.model import (
     Assumption,
@@ -250,3 +251,40 @@ def test_base_graph_full_round_trip(tmp_path, base_graph):
 def test_supports_native_validation_is_false(tmp_path):
     repo = JsonRepository(tmp_path / "g.json")
     assert repo.supports_native_validation is False
+
+
+# ── Versioned saves ───────────────────────────────────────────────
+
+
+def test_save_if_version_increments_and_returns_the_stored_graph(tmp_path):
+    repo = JsonRepository(tmp_path / "graph.json")
+    stored = repo.save_if_version(EpistemicGraph(), 0)
+    assert stored.version == 1
+    assert repo.load() == stored
+
+
+def test_save_if_version_refuses_a_stale_version(tmp_path):
+    repo = JsonRepository(tmp_path / "graph.json")
+    first = repo.save_if_version(EpistemicGraph(), 0)
+    with pytest.raises(VersionConflictError) as caught:
+        repo.save_if_version(EpistemicGraph(), 0)
+    assert (caught.value.expected, caught.value.actual) == (0, 1)
+    assert repo.load() == first
+
+
+# ── Unreadable files fail loudly ──────────────────────────────────
+
+
+@pytest.mark.parametrize("content, message", [
+    ("{", "not valid JSON"),
+    ('{"predictions": [{"id": "P-1", "observable": "y", "predicted": 1, "analysis": "A"}]}',
+     "cannot read prediction 'P-1'.*analysis"),
+    ('{"parameters": [{"id": "X", "name": "n", "value": 1}, {"id": "X", "name": "n", "value": 2}]}',
+     "appears twice"),
+    ('{"parameters": ["X"]}', "cannot read parameter 'X'"),
+])
+def test_load_explains_what_is_wrong(tmp_path, content, message):
+    path = tmp_path / "graph.json"
+    path.write_text(content)
+    with pytest.raises(ValueError, match=message):
+        JsonRepository(path).load()

@@ -1029,7 +1029,7 @@ class GraphRepository(Protocol):
     rather than any specific storage format.
 
     Concrete implementations include:
-    - ``JsonRepository``. JSON files on the local filesystem.
+    - ``JsonRepository``. A JSON file on the local filesystem.
     - Future: database-backed, remote API, etc.
     """
 
@@ -1042,10 +1042,30 @@ class GraphRepository(Protocol):
         ...
 
     def save(self, graph: EpistemicGraphPort) -> None:
-        """Serialize and persist the epistemic graph to storage.
+        """Serialize and persist the epistemic graph, whatever is there now.
 
         Args:
             graph: The graph instance to persist.
+        """
+        ...
+
+    def save_if_version(
+        self, graph: EpistemicGraphPort, expected_version: int
+    ) -> EpistemicGraphPort:
+        """Persist the graph only if storage is still at the expected version.
+
+        The check and the write must be a single atomic step. This is what
+        keeps two sessions from overwriting each other's work.
+
+        Args:
+            graph: The graph instance to persist.
+            expected_version: The version the graph was loaded at.
+
+        Returns:
+            EpistemicGraphPort: The graph as stored, with its new version.
+
+        Raises:
+            VersionConflictError: If storage is at a different version.
         """
         ...
 
@@ -1063,4 +1083,28 @@ class GraphRepository(Protocol):
         return False
 
 
-__all__ = ["EpistemicGraphPort", "GraphRepository"]
+class SnapshotStore(Protocol):
+    """Storage for named copies of a graph, separate from the live one."""
+
+    def save(self, label: str, graph: EpistemicGraphPort, *, overwrite: bool = False) -> None:
+        """Store a graph under a label.
+
+        Raises:
+            FileExistsError: If the label is taken and ``overwrite`` is not set.
+        """
+        ...
+
+    def load(self, label: str) -> EpistemicGraphPort:
+        """Return the graph stored under a label.
+
+        Raises:
+            FileNotFoundError: If there is no such snapshot.
+        """
+        ...
+
+    def labels(self) -> list[str]:
+        """Return the labels of all snapshots, oldest first."""
+        ...
+
+
+__all__ = ["EpistemicGraphPort", "GraphRepository", "SnapshotStore"]

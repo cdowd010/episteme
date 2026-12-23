@@ -1,19 +1,24 @@
 """Dataclass-introspection-based payload validator.
 
-Validates mutation payloads before the gateway constructs domain entities.
-Checks that all fields with no default are present in the payload for the
-declared resource type.
+Validates mutation payloads before the gateway constructs domain entities:
+required fields are present and not blank, every field exists and is the
+caller's to write, and every value can be stored.
 
-This validator deliberately does not re-run domain invariant checks — those
-are the ``DomainValidator``'s responsibility.  It only catches missing
-required fields early, before ``build_entity`` raises a ``TypeError``.
+This validator deliberately does not re-run domain invariant checks. Those
+are the ``DomainValidator``'s responsibility.
 """
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import MISSING, fields
+from difflib import get_close_matches
 
-from ..epistemic.codec import get_entity_class
+from ..epistemic.codec import (
+    get_entity_class,
+    is_transportable,
+    managed_fields,
+    serialize_value,
+)
 from ..epistemic.types import Finding, Severity
 
 
@@ -22,24 +27,31 @@ class SchemaPayloadValidator:
 
     A field is considered *required* when both ``field.default`` and
     ``field.default_factory`` are ``MISSING``.  The validator reports one
-    ``CRITICAL`` finding per missing required field.
+    ``CRITICAL`` finding per problem.
 
     An unknown ``resource`` key also produces a single ``CRITICAL`` finding
     rather than raising an exception, so the gateway can surface it as a
     structured result.
     """
 
-    def validate(self, resource: str, payload: Mapping[str, object]) -> list[Finding]:
-        """Return findings for any required fields absent from ``payload``.
+    def validate(
+        self,
+        resource: str,
+        payload: Mapping[str, object],
+        *,
+        partial: bool = False,
+    ) -> list[Finding]:
+        """Return findings for anything in ``payload`` that cannot be recorded.
 
         Args:
             resource: Canonical resource key (e.g. ``"hypothesis"``).
             payload: Inbound mutation payload to validate.
+            partial: ``True`` when the payload holds only the fields being
+                changed, so that absent required fields are not an error.
 
         Returns:
-            list[Finding]: One ``CRITICAL`` finding per required field
-                that is missing from the payload.  Empty list means the
-                payload passes schema checks.
+            list[Finding]: One ``CRITICAL`` finding per problem.  Empty list
+                means the payload passes schema checks.
         """
         try:
             entity_cls = get_entity_class(resource)
@@ -53,14 +65,31 @@ class SchemaPayloadValidator:
             ]
 
         findings: list[Finding] = []
-        for f in fields(entity_cls):  # type: ignore[arg-type]
-            required = f.default is MISSING and f.default_factory is MISSING  # type: ignore[misc]
-            if required and f.name not in payload:
-                findings.append(
-                    Finding(
-                        severity=Severity.CRITICAL,
-                        source=f"payload/{resource}/{f.name}",
-                        message=f"Required field {f.name!r} is missing from the payload",
-                    )
-                )
+
+        def report(field: str, message: str) -> None:
+            findings.append(Finding(Severity.CRITICAL, f"payload/{resource}/{field}", message))
+
+        entity_fields = {f.name: f for f in fields(entity_cls)}  # type: ignore[arg-type]
+        managed = managed_fields(resource)
+
+        for name, f in entity_fields.items():
+            if f.default is not MISSING or f.default_factory is not MISSING:  # type: ignore[misc]
+                continue
+            if name not in payload:
+                if not partial:
+                    report(name, f"Required field {name!r} is missing from the payload")
+            elif payload[name] is None:
+                report(name, f"Required field {name!r} cannot be empty")
+            elif isinstance(payload[name], str) and not payload[name].strip():
+                report(name, f"Required field {name!r} cannot be blank")
+
+        for name, value in payload.items():
+            if name not in entity_fields:
+                close = get_close_matches(name, entity_fields, n=1)
+                hint = f" (did you mean {close[0]!r}?)" if close else ""
+                report(name, f"{resource} has no field {name!r}{hint}")
+            elif name in managed:
+                report(name, f"Field {name!r} cannot be set: it is maintained by {managed[name]}")
+            elif not is_transportable(serialize_value(value)):
+                report(name, f"Field {name!r} has a value that cannot be stored: {value!r}")
         return findings

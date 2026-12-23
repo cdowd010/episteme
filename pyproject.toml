@@ -4,18 +4,35 @@ build-backend = "hatchling.build"
 
 [project]
 name = "episteme"
-version = "0.0.2"
+dynamic = ["version"]
 description = "A control plane for managing research epistemic webs"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
 dependencies = []
 
+# The core needs nothing beyond the standard library. Each interface brings its
+# own dependencies as an extra.
 [project.optional-dependencies]
+cli = [
+    "click>=8.1",
+    "rich>=13.0",
+]
+mcp = [
+    "mcp>=2.0",
+]
 dev = [
+    "episteme[cli,mcp]",
     "pytest>=8.0",
     "pytest-cov>=5.0",
 ]
+
+[project.scripts]
+episteme = "episteme.interfaces.cli:main"
+episteme-mcp = "episteme.interfaces.mcp:main"
+
+[tool.hatch.version]
+path = "src/episteme/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/episteme"]

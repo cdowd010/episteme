@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from episteme.epistemic.model import (
+    AdjudicationRationale,
     Assumption,
     AssumptionId,
     AssumptionType,
@@ -724,7 +725,7 @@ def test_adjudicated_with_rationale_no_warning(base_graph):
         observed=0.14,
         measurement_regime=MeasurementRegime.MEASURED,
         hypothesis_ids={HypothesisId("C-001")},
-        adjudication_rationale="OBS-002 at 14.8 matches within 1-sigma",
+        adjudication_rationale=AdjudicationRationale("matches within 1-sigma", ["OBS-002"]),
     )
     graph = base_graph.register_prediction(pred)
     graph = graph.transition_prediction(PredictionId("P-RAT"), PredictionStatus.CONFIRMED)

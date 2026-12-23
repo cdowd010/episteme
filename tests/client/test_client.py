@@ -110,10 +110,19 @@ class TestConnect:
 class TestLifecycle:
     def test_save_calls_repo(self):
         repo = MagicMock()
-        repo.load.return_value = EpistemicGraph()
+        repo.load.return_value = EpistemicGraph(version=3)
         client = connect(repo=repo)
+        client.register_parameter("PAR-001", "threshold", 1)
+        saved = client.gateway.graph
         client.save()
-        repo.save.assert_called_once()
+        repo.save_if_version.assert_called_once_with(saved, 3)
+
+    def test_save_without_changes_does_not_write(self):
+        repo = MagicMock()
+        repo.load.return_value = EpistemicGraph()
+        with connect(repo=repo) as client:
+            client.list_parameters()
+        repo.save_if_version.assert_not_called()
 
     def test_save_without_repo_is_noop(self):
         client = _make_client()
@@ -129,8 +138,8 @@ class TestLifecycle:
         repo.load.return_value = EpistemicGraph()
         client = connect(repo=repo)
         with client:
-            pass
-        repo.save.assert_called_once()
+            client.register_parameter("PAR-001", "threshold", 1)
+        repo.save_if_version.assert_called_once()
 
     def test_gateway_property(self):
         g = EpistemicGraph()

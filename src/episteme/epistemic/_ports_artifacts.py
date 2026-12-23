@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+import json
 from typing import Protocol
 
 from ._ports_graph import EpistemicGraphPort
@@ -19,8 +20,8 @@ class Artifact:
 
     Attributes:
         name: Human-readable name for this artifact (e.g. a filename
-            or section identifier such as ``"claims_table.md"`` or
-            ``"web_export.json"``).
+            or section identifier such as ``"predictions.md"`` or
+            ``"graph.json"``).
         content: The artifact's body. Type depends on the renderer or
             exporter: commonly ``str`` for text, ``bytes`` for binary,
             or a plain dict for structured data.
@@ -34,6 +35,17 @@ class Artifact:
     content: object
     media_type: str | None = None
     metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def to_bytes(self) -> bytes:
+        """Return the content as it goes into a file.
+
+        Text is encoded as UTF-8, and structured data becomes JSON.
+        """
+        if isinstance(self.content, bytes):
+            return self.content
+        if isinstance(self.content, str):
+            return self.content.encode("utf-8")
+        return (json.dumps(self.content, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
 class ArtifactSink(Protocol):

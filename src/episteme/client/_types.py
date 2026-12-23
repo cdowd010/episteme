@@ -14,13 +14,22 @@ from ..epistemic.types import Finding
 ResultData = TypeVar("ResultData")
 
 
+def listed(values: object) -> object:
+    """Turn any iterable of IDs or labels into a list, for the payload.
+
+    A lone string is passed through for the gateway to reject. Splitting
+    ``"A-001"`` into characters would only produce a baffling error.
+    """
+    return values if values is None or isinstance(values, str) else list(values)
+
+
 @dataclass(frozen=True)
 class ClientResult(Generic[ResultData]):
     """Typed wrapper over a gateway result returned by every client operation.
 
     Callers inspect ``status`` to determine success or failure before
-    reading ``data``. No client operation raises ``EpistemeClientError``
-    by default; that behaviour must be explicitly requested.
+    reading ``data``. No operation raises ``EpistemeClientError`` by
+    default; ``connect(raise_on_error=True)`` asks for that.
 
     Attributes:
         status: Outcome of the operation. Mirrors ``GatewayResult.status``.
@@ -29,14 +38,14 @@ class ClientResult(Generic[ResultData]):
         changed: ``True`` when the in-memory graph was modified. Always
             ``False`` for ``dry_run=True`` calls and read operations.
         message: Human-readable summary of the outcome.
-        findings: Structured findings produced during the operation
-            (schema violations, invariant failures, coverage warnings).
-            Empty for successful non-validating operations.
+        findings: What the operation gave rise to (schema violations,
+            invariant failures, coverage warnings). Findings that were
+            already true beforehand are left to ``client.validate()``.
         transaction_id: Opaque string from the transaction log for
             successful mutations, or ``None``.
         data: The typed operation output: a domain entity for ``get``
-            and mutation operations; a list for ``list``; a dict for
-            ``query``. ``None`` for error results.
+            and mutation operations; a list for ``list`` and ``apply``; a
+            dict for ``query``. ``None`` for error results.
     """
 
     status: str
@@ -50,13 +59,15 @@ class ClientResult(Generic[ResultData]):
 class EpistemeClientError(Exception):
     """Raised when the gateway returns a non-success status.
 
-    Not raised by default. Callers must opt in to this behaviour.
+    Not raised by default. Callers opt in with
+    ``connect(raise_on_error=True)``.
     When raised, the ``status``, ``message``, and ``findings`` fields
     carry the same information that would appear in a ``ClientResult``.
 
     Attributes:
         status: The gateway status string that triggered the error
-            (e.g. ``"BLOCKED"`` or ``"error"``).\n        message: Human-readable error description.
+            (e.g. ``"BLOCKED"`` or ``"error"``).
+        message: Human-readable error description.
         findings: Structured findings associated with the error, if any.
     """
 
@@ -80,4 +91,15 @@ class EpistemeClientError(Exception):
         self.findings = findings or []
 
 
-__all__ = ["ClientResult", "EpistemeClientError"]
+class SaveConflictError(EpistemeClientError):
+    """Raised by ``save()`` when another session changed the same things.
+
+    Nothing was written, and this session's changes are still in memory.
+    Call ``client.refresh()`` to start again from the stored graph.
+    """
+
+    def __init__(self, message: str, findings: list[Finding] | None = None) -> None:
+        super().__init__("conflict", message, findings)
+
+
+__all__ = ["ClientResult", "EpistemeClientError", "SaveConflictError"]

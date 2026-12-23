@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+import tomllib
 
 from .epistemic.types import Finding, Severity
 
@@ -30,8 +31,11 @@ class EpistemeConfig:
     Attributes:
         project_dir: Project directory relative to the workspace root.
             Defaults to ``"project"``.
+        prose: Markdown documents with managed blocks, as paths or glob
+            patterns relative to the workspace root. Defaults to none.
     """
     project_dir: Path = field(default_factory=lambda: Path("project"))
+    prose: tuple[str, ...] = ()
 
 
 # ── Derived paths ────────────────────────────────────────────────
@@ -53,6 +57,11 @@ class ProjectPaths:
     project_dir: Path
     data_dir: Path
     cache_dir: Path
+
+    @property
+    def views_dir(self) -> Path:
+        """Directory for generated, human-readable files."""
+        return self.project_dir / "views"
 
 
 # ── Runtime context ──────────────────────────────────────────────
@@ -89,22 +98,29 @@ def load_config(root: Path) -> EpistemeConfig:
 
     Returns:
         EpistemeConfig: Parsed configuration with defaults.
+
+    Raises:
+        ValueError: If the file is not valid TOML, or a setting has the
+            wrong type.
     """
     config_path = root / _CONFIG_FILENAME
     if not config_path.exists():
         return EpistemeConfig()
 
     try:
-        import tomllib          # Python 3.11+
-    except ImportError:
-        import tomli as tomllib  # type: ignore[no-redef]
-
-    raw = tomllib.loads(config_path.read_text(encoding="utf-8"))
+        raw = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"{config_path} is not valid TOML: {exc}") from exc
     episteme = raw.get("episteme", {})
+    if not isinstance(episteme, dict):
+        raise ValueError(f"{config_path}: episteme must be a table, [episteme]")
 
-    return EpistemeConfig(
-        project_dir=Path(episteme.get("project_dir", "project")),
-    )
+    project_dir, prose = episteme.get("project_dir", "project"), episteme.get("prose", [])
+    if not isinstance(project_dir, str):
+        raise ValueError(f"{config_path}: project_dir must be text")
+    if not isinstance(prose, list) or not all(isinstance(item, str) for item in prose):
+        raise ValueError(f"{config_path}: prose must be a list of paths")
+    return EpistemeConfig(project_dir=Path(project_dir), prose=tuple(prose))
 
 
 def build_context(
@@ -136,6 +152,30 @@ def build_context(
         cache_dir=cache_dir,
     )
     return ProjectContext(workspace=root, config=resolved_config, paths=paths)
+
+
+def prose_files(context: ProjectContext) -> list[Path]:
+    """Find the documents that the ``prose`` setting names.
+
+    Args:
+        context: The runtime context.
+
+    Returns:
+        list[Path]: The files, without duplicates, sorted by path.
+
+    Raises:
+        ValueError: If an entry matches no file, which is most likely a typo.
+    """
+    found: set[Path] = set()
+    for pattern in context.config.prose:
+        try:
+            matches = {path for path in context.workspace.glob(pattern) if path.is_file()}
+        except NotImplementedError:
+            raise ValueError(f"prose: {pattern!r} must be relative to the workspace") from None
+        if not matches:
+            raise ValueError(f"prose: no file matches {pattern!r}")
+        found |= matches
+    return sorted(found)
 
 
 def validate_workspace(context: ProjectContext) -> list[Finding]:

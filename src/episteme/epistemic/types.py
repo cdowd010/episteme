@@ -452,6 +452,7 @@ PREDICTION_TRANSITIONS: dict[PredictionStatus, frozenset[PredictionStatus]] = {
     }),
     PredictionStatus.NOT_YET_TESTABLE: frozenset({
         PredictionStatus.PENDING,
+        PredictionStatus.SUPERSEDED,        # replaced before it could be tested
     }),
     PredictionStatus.CONFIRMED: frozenset({
         PredictionStatus.STRESSED,

@@ -43,6 +43,32 @@ from .types import (
     ObjectiveStatus,
 )
 
+BACKLINK = {"managed_by": "the graph, from the entities that link here"}
+"""Field metadata marking a reverse link that only the graph may write."""
+
+
+@dataclass
+class AdjudicationRationale:
+    """Why a prediction was adjudicated the way it was, in checkable form.
+
+    A free-text rationale is easy to write after the fact. Pointing at the
+    evidence by content, and naming the author, is what makes the decision
+    auditable.
+
+    Attributes:
+        text: Human-readable explanation of the decision.
+        evidence_refs: What the decision rests on. A bare observation or
+            analysis ID is pinned to a hash of its content when the
+            rationale is recorded (``"OBS-001@sha256:..."``), so later edits
+            to the evidence are detectable. Anything outside the graph must
+            carry a scheme, e.g. ``"doi:..."`` or ``"sha256:..."``.
+        authored_by: Identity of the person or agent who wrote it. Compared
+            with ``Observation.recorded_by`` to surface self-attestation.
+    """
+    text: str
+    evidence_refs: list[str] = field(default_factory=list)
+    authored_by: str | None = None
+
 
 @dataclass
 class Hypothesis:
@@ -168,9 +194,9 @@ class Assumption:
     criticality: Criticality = Criticality.MODERATE
     status: AssumptionStatus = AssumptionStatus.ACTIVE
     falsifiable_consequence: str | None = None
-    used_in_hypotheses: set[HypothesisId] = field(default_factory=set)
+    used_in_hypotheses: set[HypothesisId] = field(default_factory=set, metadata=BACKLINK)
     depends_on: set[AssumptionId] = field(default_factory=set)
-    tested_by: set[PredictionId] = field(default_factory=set)
+    tested_by: set[PredictionId] = field(default_factory=set, metadata=BACKLINK)
     source: str | None = None                    # doi:..., arxiv:..., url, citation, or "derived from ..."
     notes: str | None = None
     created: date | None = None
@@ -179,7 +205,7 @@ class Assumption:
 
 @dataclass
 class Prediction:
-    """A testable consequence of one or more hypotheses.
+    r"""A testable consequence of one or more hypotheses.
 
     Predictions are the empirical interface between the epistemic graph
     and the real world. Each prediction derives from a set of hypotheses
@@ -195,7 +221,7 @@ class Prediction:
     - ``tests_assumptions``: Assumptions this prediction was explicitly
       designed to test. Its outcome bears on whether those assumptions
       hold. Bidirectional with ``Assumption.tested_by``.
-    - ``conditional_on``: Assumptions this prediction is conditioned on .
+    - ``conditional_on``: Assumptions this prediction is conditioned on:
       it is valid only if these assumptions hold. Unlike
       ``tests_assumptions``, these are taken as given. A prediction
       cannot both test and condition on the same assumption.
@@ -213,7 +239,7 @@ class Prediction:
         tier: Confidence classification. ``FULLY_SPECIFIED``,
             ``CONDITIONAL``, or ``FIT_CHECK``. Defaults to
             ``FULLY_SPECIFIED``.
-        evidence_kind: Temporal/methodological classification .
+        evidence_kind: Temporal/methodological classification.
             ``NOVEL_PREDICTION``, ``RETRODICTION``, or ``FIT_CONSISTENCY``.
             Defaults to ``NOVEL_PREDICTION``.
         measurement_regime: Evidence form. ``MEASURED``, ``BOUND_ONLY``,
@@ -222,7 +248,6 @@ class Prediction:
         derivation: Why ``hypothesis_ids`` jointly imply this prediction (the "why").
         hypothesis_ids: IDs of hypotheses forming the derivation chain.
         tests_assumptions: IDs of assumptions under active test.
-        analysis: Optional analysis ID linked to this prediction.
         independence_group: Optional group ID. Bidirectional with
             ``IndependenceGroup.member_predictions``.
         correlation_tags: Free-form tags marking potential correlations.
@@ -261,11 +286,11 @@ class Prediction:
             ``predicted_uncertainty`` so the adjudication comparison
             is symmetric: $\hat{y} \pm \delta_\text{pred}$ vs
             $y \pm \delta_\text{obs}$.
-        adjudication_rationale: Prose explaining *why* the prediction was
-            adjudicated to its current status (CONFIRMED, STRESSED, or
+        adjudication_rationale: Structured record of *why* the prediction
+            was adjudicated to its current status (CONFIRMED, STRESSED, or
             REFUTED). Distinct from ``refutation_criteria`` (threshold)
             and ``stress_criteria`` (threshold). This records the actual
-            reasoning and evidence that led to the decision.
+            reasoning, the evidence, and who made the call.
         tags: Free-form labels for filtering, grouping, or cross-cutting
             concerns.
     """
@@ -289,7 +314,7 @@ class Prediction:
     conditional_on: set[AssumptionId] = field(default_factory=set)
     refutation_criteria: str | None = None
     stress_criteria: str | None = None
-    observations: set[ObservationId] = field(default_factory=set)
+    observations: set[ObservationId] = field(default_factory=set, metadata=BACKLINK)
     benchmark_source: str | None = None
     source: str | None = None                    # doi:..., arxiv:..., url, citation, or "derived from ..."
     notes: str | None = None
@@ -297,7 +322,7 @@ class Prediction:
     supersedes: PredictionId | None = None
     predicted_uncertainty: Any = None
     observed_uncertainty: Any = None
-    adjudication_rationale: str | None = None
+    adjudication_rationale: AdjudicationRationale | None = None
     tags: set[str] = field(default_factory=set)
 
 
@@ -331,7 +356,7 @@ class IndependenceGroup:
     label: str
     hypothesis_lineage: set[HypothesisId] = field(default_factory=set)
     assumption_lineage: set[AssumptionId] = field(default_factory=set)
-    member_predictions: set[PredictionId] = field(default_factory=set)
+    member_predictions: set[PredictionId] = field(default_factory=set, metadata=BACKLINK)
     measurement_regime: MeasurementRegime | None = None
     notes: str | None = None
 
@@ -364,16 +389,17 @@ class Analysis:
 
     Episteme does not run analyses. The researcher runs them using their
     preferred tools (SageMath, Python, R, Jupyter, etc.) and records the
-    result via ``ds record`` or the ``record_result`` MCP tool.
+    result via ``client.record_analysis_result`` or, together with the
+    observation it produced, ``client.record_run``.
 
     ``path`` and ``command`` are provenance pointers: they tell the researcher
     (or agent) where the code lives and how to run it. Episteme never invokes
     them. The most recently recorded result stores its git SHA directly on the
     analysis, giving a clear provenance chain: path + SHA + recorded value.
 
-    ``uses_parameters`` enables staleness detection: when a Parameter changes,
-    ``health_check`` can identify which analyses (and therefore which
-    predictions) need to be re-run.
+    ``uses_parameters`` enables staleness detection. Recording a result also
+    records the parameter values it was computed with, so a later change to
+    any of them marks the analysis (and the predictions downstream) stale.
 
     ``hypotheses_covered`` is a backlink maintained by hypothesis operations. It
     starts empty on registration and is populated when hypotheses reference
@@ -391,11 +417,13 @@ class Analysis:
         last_result: The recorded output value from the most recent run.
         last_result_sha: Git SHA of the analysis code at run time.
         last_result_date: Date when the result was recorded.
+        last_result_parameters: The value, unit, and uncertainty each
+            parameter had when the result was recorded. Written by the graph.
     """
     id: AnalysisId
     command: str | None = None                   # how to invoke it (documentation)
     path: str | None = None                      # path to the file, relative to workspace root
-    hypotheses_covered: set[HypothesisId] = field(default_factory=set)
+    hypotheses_covered: set[HypothesisId] = field(default_factory=set, metadata=BACKLINK)
     uses_parameters: set[ParameterId] = field(default_factory=set)
     notes: str | None = None
     # Result fields. Populated by record_analysis_result once the researcher
@@ -403,6 +431,11 @@ class Analysis:
     last_result: Any = None                      # the recorded output value
     last_result_sha: str | None = None           # git SHA of the code at run time
     last_result_date: date | None = None         # date the result was recorded
+    # Keyed by plain text, not ParameterId: this is a record, not a live link.
+    last_result_parameters: dict[str, Any] = field(
+        default_factory=dict,
+        metadata={"managed_by": "the graph, when a result is recorded"},
+    )
 
 
 @dataclass
@@ -460,7 +493,7 @@ class Objective:
     status: ObjectiveStatus = ObjectiveStatus.ACTIVE
     success_criteria: str | None = None          # what counts as achieved
     summary: str | None = None
-    motivates_hypotheses: set[HypothesisId] = field(default_factory=set)
+    motivates_hypotheses: set[HypothesisId] = field(default_factory=set, metadata=BACKLINK)
     related_predictions: set[PredictionId] = field(default_factory=set)
     related_dead_ends: set[DeadEndId] = field(default_factory=set)
     related_discoveries: set[DiscoveryId] = field(default_factory=set)
@@ -556,16 +589,14 @@ class DeadEnd:
 class Parameter:
     """A physical or mathematical constant referenced by analyses.
 
-    Parameters live in ``project/data/parameters.json`` and are
-    available to the researcher when running analyses. They keep
-    constants out of scripts and in a single version-controlled
-    location.
+    Parameters keep constants out of scripts and in a single
+    version-controlled location.
 
     ``used_in_analyses`` is a backlink to ``Analysis.uses_parameters``
     maintained automatically by the EpistemicGraph when analyses are
     registered. It enables staleness detection: when this parameter
-    changes, ``health_check`` surfaces all analyses (and linked
-    predictions) that need to be re-run.
+    changes, validation surfaces all analyses (and linked predictions)
+    that need to be re-run.
 
     Attributes:
         id: Unique identifier (e.g. ``"PAR-001"``).
@@ -578,8 +609,8 @@ class Parameter:
             Backlink maintained by analysis operations. Not set by
             callers.
         last_modified: Date when the parameter value was last changed.
-            Used by ``check_stale`` to identify analyses whose results
-            predate the most recent parameter change.
+            Stamped by the gateway when an update changes the value without
+            giving a date.
         notes: Free-form notes for the researcher.
     """
     id: ParameterId
@@ -588,7 +619,7 @@ class Parameter:
     unit: str | None = None             # SI or domain unit, human-readable
     uncertainty: Any = None             # absolute uncertainty, same type as value
     source: str | None = None           # citation or derivation note
-    used_in_analyses: set[AnalysisId] = field(default_factory=set)
+    used_in_analyses: set[AnalysisId] = field(default_factory=set, metadata=BACKLINK)
     last_modified: date | None = None   # when the value was last changed
     notes: str | None = None
 
@@ -652,7 +683,7 @@ class Experiment:
     protocol: str | None = None             # what was done / how to replicate
     predictions_tested: set[PredictionId] = field(default_factory=set)
     assumptions_tested: set[AssumptionId] = field(default_factory=set)
-    observations: set[ObservationId] = field(default_factory=set)  # backlink
+    observations: set[ObservationId] = field(default_factory=set, metadata=BACKLINK)
     replicate_of: ExperimentId | None = None  # ID of the experiment this replicates
     instrument: str | None = None
     conditions: str | None = None           # environmental / experimental conditions
@@ -664,7 +695,7 @@ class Experiment:
 
 @dataclass
 class Observation:
-    """A recorded empirical observation or measurement.
+    r"""A recorded empirical observation or measurement.
 
     Observations capture raw empirical data that may exist before any
     prediction or hypothesis is formulated. This supports inductive and
@@ -689,11 +720,11 @@ class Observation:
         date: When the observation was made or recorded.
         status: Lifecycle state ``PRELIMINARY``, ``VALIDATED``,
             ``DISPUTED``, or ``RETRACTED``.
-        uncertainty: Statistical (random) measurement uncertainty .
+        uncertainty: Statistical (random) measurement uncertainty, i.e.
             precision. Same type as ``value``. For example,
             ``value=1.23, uncertainty=0.05`` represents
             $1.23 \pm 0.05_\text{stat}$.
-        systematic_uncertainty: Systematic measurement uncertainty .
+        systematic_uncertainty: Systematic measurement uncertainty, i.e.
             accuracy/bias. Same type as ``value``. When both are
             present the total error budget is
             $\sigma_\text{total}^2 = \sigma_\text{stat}^2 + \sigma_\text{sys}^2$.
@@ -712,6 +743,8 @@ class Observation:
             ``Experiment.observations``. ``None`` for observations not
             produced by a registered experiment (e.g. literature values,
             exploratory data).
+        recorded_by: Identity of the person or agent who registered this
+            observation. Filled in from the session's ``agent_id``.
         source: Provenance string DOI, arXiv ID, URL, lab notebook ref.
         notes: Free-form notes for the researcher.
         tags: Free-form labels for filtering, grouping, or cross-cutting
@@ -732,5 +765,6 @@ class Observation:
     source: str | None = None
     notes: str | None = None
     tags: set[str] = field(default_factory=set)
+    recorded_by: str | None = None
 
 
