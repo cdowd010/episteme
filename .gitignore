@@ -5,3 +5,4 @@ __pycache__/
 .local.*
 .DS_Store
 .venv/
+*.cover
