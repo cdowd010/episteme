@@ -39,11 +39,16 @@ episteme-mcp --workspace path/to/project --agent-id researcher-1
 |---|---|
 | `describe`, `get`, `list`, `search`, `query`, `evidence`, `history`, `status`, `validate` | `register`, `record_run`, `review`, `set`, `transition`, `remove`, `apply` |
 
-An agent should start each session with `status`. It gives the aims, the hypotheses and how their evidence stands, the predictions that await evidence or a verdict, the verdicts that await review, the problems and the latest changes, in a few hundred tokens. In a folder without a project, every tool but `describe` says so, and nothing is written. Whether to start one there is for a person to decide, and `episteme init` does it.
+An agent should start each session with `status`. It gives what was found, the hypotheses and how their evidence stands, those that were dropped and why, open objections, what awaits evidence, a verdict or a review, the problems and the latest changes. In a folder without a project, every tool but `describe` says so, and nothing is written. Whether to start one there is for a person to decide, and `episteme init` does it.
 
-Each call opens the graph, does one thing, and saves. Agents and people can work on the same project at the same time: changes to different things are combined, and changes to the same thing come back as a `conflict`, with nothing saved.
+Each call opens the graph, does one thing, and saves. Agents and people can work on the same project at the same time: changes to different things are combined, and changes to the same thing come back as a `conflict`, with nothing saved. So does a change that would replace something the agent has not seen, such as a note that a colleague wrote in the meantime. The reply shows what is there now, and the agent can decide again.
 
-Replies are kept short, because an agent has to read all of them. Fields without a value are left out, `list` says in short what each entity is about, and long lists come in parts. An entity registered without an `id` gets the next free one.
+Replies are kept short, because an agent has to read all of them. Fields without a value are left out, `list` says in short what each entity is about, and long lists come in parts. 
+### IDs
+
+An ID should say what it stands for: `H-runoff-feeds-algae` rather than `H-12`. Agents that cite it get it right more often, and people can follow along. Registered without an `id`, an entity gets one made from its own words, and the reply says which. If someone has taken that name already, four random characters are added, as in `H-runoff-feeds-algae-4hb9`. So agents never have to agree on a number, and two branches of a record don't hand out the same one.
+
+When something is registered that says much the same as what is there already, the reply lists it under `similar`. The agent can then remove its own entry, and go on with the other.
 
 ### What an agent cannot do
 
@@ -52,10 +57,14 @@ An agent's account of its own work should not have to be taken on trust. Where a
 | Refused | What to do instead |
 |---|---|
 | Confirm, stress or refute a prediction without a reason and an observation to rest it on | `set` the status together with an `adjudication_rationale` whose `evidence_refs` name an observation of that prediction |
-| Give a verdict that its prediction's own criterion contradicts, such as confirming "< 0.03" with 0.041 | Give the verdict the numbers support. `stressed` is for tension rather than failure |
+| Give a verdict that its prediction's own criterion contradicts, such as confirming "< 0.03" with 0.041 | Give the verdict the numbers support: `inconclusive` if the evidence cannot tell, and `stressed` only if the prediction said beforehand what would count as tension |
+| Give other numbers than the evidence does, such as a wider uncertainty | Leave out `observed`: it is taken from the observation the verdict cites |
+| Predict without saying whether the outcome was known | Give `evidence_kind`: `novel_prediction`, `retrodiction` or `fit_consistency` |
+| Reword a hypothesis that has been tested | Register the new wording as a hypothesis of its own, and set the old one to `revised` with `superseded_by` |
+| Close or change someone else's objection | Answer it with `reply`. Whoever raised it can withdraw it, and so can a person |
 | Review a verdict it gave, or one that rests on evidence it recorded, or review without saying why | Leave the review to another agent or a person. A review always comes with a `reason` |
 | Change what a prediction claims, or its criteria, once it has evidence | Register a new prediction with `supersedes`. The old one keeps its verdict |
-| Reopen a refuted prediction | Record new evidence on it first |
+| Decide a refuted prediction otherwise | Record new evidence on it first |
 | Edit, unlink or remove an observation that bears on a prediction | `transition` it to `retracted` or `disputed`, and register a corrected one |
 | Log a run without its outcome | `record_run`, which records the result and its observation together |
 | Remove an analysis that has been run | Nothing: it stays on record |
@@ -72,9 +81,9 @@ What remains possible is not to mention a run at all. Episteme cannot see that. 
 A few agents can share a project that is kept in files. For hundreds or thousands, keep the record in a database: `episteme move sqlite` if they all run on one computer, `episteme move 'postgresql://...'` if they do not. [Where the record is kept](docs/storage.md) says how far each goes. Nothing changes for the agents. What to know when you deploy them:
 
 - **One server for each agent, each with its own `--agent-id`.** The servers share nothing but the database, so they can run anywhere that reaches it.
-- **Leave out `id` when registering.** The database hands out the next one, and never the same one twice.
+- **Let IDs be made from the words**, or let agents choose telling ones. Two entries never get the same one.
 - **Most collisions sort themselves out.** If someone else saved in the meantime, the change is checked again on top of theirs and then saved. Only a change to the very thing that someone else has just changed comes back as a `conflict`. The agent should read it again, and decide whether it still wants the change.
-- **Let agents `search` before they register.** With so many at work, someone may have had the same idea. Dead ends turn up there too.
+- **Let agents `search` before they register**, and look at what is `similar` afterwards. With so many at work, someone may have had the same idea. Dead ends turn up there too.
 - **Allow enough connections.** A server holds one only while it reads or saves, and for half a second after. With PostgreSQL, set `max_connections` to about a tenth of the number of agents if each does something every ten seconds, and never below 100. If they run out, calls wait up to a minute for a free one.
 
 Episteme does not start agents, or tell them what to work on. That is up to you, or to whatever runs them.
@@ -96,7 +105,8 @@ A read-only server does not have the writing tools at all. What the reviewer sho
 | Does any conclusion rest on something retracted or falsified? | `validate`, CRITICAL findings |
 | Was a prediction adjudicated by whoever recorded the evidence? | `validate`: "awaits review by someone else" |
 | Does a verdict contradict the numbers? | `validate`: "outside the predicted", or "combined uncertainties apart" |
-| Does a reviewer disagree with a verdict? | `validate`: "disagrees with this verdict" |
+| Does someone object to a verdict, a hypothesis or an assumption? | `status`, open objections |
+| Was a hypothesis reworded after it was tested? | `validate`: "Reworded after" |
 | Was a prediction reworded, or made, once the outcome was known? | `validate`: "Changed after its evidence was in", "registered after" |
 | Was some of the evidence left out? | `validate`: "does not mention other evidence", "Evidence was taken away" |
 | Was a refutation followed up? | `validate`: "everything it follows from is still upheld" |
@@ -107,7 +117,7 @@ A read-only server does not have the writing tools at all. What the reviewer sho
 | What did this say before, and who changed it? | `history` with the entity's ID |
 | Has the record been altered? | `validate`, findings whose source is `transactions.jsonl` or `graph.json` |
 
-A verdict given by whoever recorded all of its evidence waits for someone else to look at it. A second party with its own ID reviews it: they agree, or they disagree and say why. A disagreement stays on record as a finding until the verdict changes.
+A verdict waits for someone else to look at it, unless it is `inconclusive`. Those given by whoever recorded all of the evidence come first. A second party with its own ID reviews it: they agree, or they object and say why.
 
 ```python
 import episteme as ep
@@ -133,6 +143,19 @@ with ep.connect(agent_id="reviewer-1") as reviewer:
     assert not any("awaits review" in f.message for f in reviewer.validate())
 ```
 
+Each review is kept as an entry of its own, so a later one never takes the place of an earlier one. An objection stays open, and shows in `status`, until whoever raised it withdraws it, or the verdict changes. Whoever it concerns can answer it, but not close it. Hypotheses and assumptions can be objected to as well.
+
+```python
+with ep.connect(agent_id="reviewer-1") as reviewer:
+    reviewer.review("H-001", agree=False, note="Yield of what? Say which product is meant")
+
+with ep.connect(agent_id="researcher-1") as researcher:
+    researcher.reply_to_review("R-H-001", "Of the ester. The hypothesis is only about that one")
+
+with ep.connect(agent_id="reviewer-1") as reviewer:
+    reviewer.withdraw_review("R-H-001")
+```
+
 A person goes through the verdicts that are waiting with `episteme review`, which shows each claim next to what was observed, the reason given and the evidence behind it. Over MCP the tool is `review`, and the reviewer needs a server with the writing tools.
 
 A review belongs to the verdict as it was. If the verdict, the claim or the evidence changes afterwards, the review no longer counts. Where there is no second party, a person can accept the finding and say so: `episteme accept CODE --reason "..."`. Which findings were accepted, and why, is itself something to review: `list` with `resource: "acceptance"`.
@@ -149,7 +172,7 @@ episteme validate --json   # exit code 1 if anything is CRITICAL
 
 Several agents defend rival hypotheses in one graph. Each has its own ID and registers its own hypotheses, predictions and runs. The graph is the referee for one question in particular: when several results support a hypothesis, are they really separate evidence?
 
-Predictions that share a derivation or a data source belong to one independence group. As soon as predictions from two groups bear on the same hypothesis, a pairwise separation has to say why the groups are independent. Without it, the write is blocked.
+Predictions that share a derivation or a data source belong to one independence group. As soon as predictions from two groups bear on the same hypothesis, a pairwise separation has to say why the groups are independent. Without it, the write is blocked. If the same reason holds for more groups, one separation covers them all: name them in `others`.
 
 ```python
 import episteme as ep
@@ -205,7 +228,7 @@ An agent that meets a CRITICAL finding it cannot resolve needs a way to give up 
 |---|---|---|---|
 | **Retract** | The hypothesis is wrong | `transition` the hypothesis to `retracted` | CRITICAL for everything that still rests on it, until that has been dealt with too |
 | **Dead end** | The approach failed, and others should not repeat it | `register` a `dead_end` saying what was tried and why it failed | The record remains, linked to the hypotheses and predictions concerned |
-| **Supersede** | A better version exists | `register` a prediction with `supersedes` set to the old one | The old one moves to `superseded`, unless it was refuted: that verdict stands. The chain stays traceable |
+| **Supersede** | A better version exists | `register` a prediction with `supersedes` set to the old one. For a hypothesis, register the new one and set the old one to `revised`, with `superseded_by` | The old prediction moves to `superseded`, unless it was refuted: that verdict stands. The chain stays traceable |
 | **Escalate** | The decision is not the agent's to make | Leave the graph as it is, and report the finding to a person | It keeps being reported, and `episteme validate` keeps exiting with 1 |
 
 Recording bad news is never blocked by the CRITICAL findings it causes downstream. Building on what has been retracted is.
@@ -225,8 +248,9 @@ A policy might read: *supersede when the prediction was badly specified; retract
 | Editing the graph file directly, or cutting entries off the end of the log | The two no longer agree, and `validate` names each difference |
 | Editing evidence after a decision was based on it | The rationale holds a hash of the evidence as it was |
 | Confirming your own results | WARNING until someone else reviews the verdict. Nobody can review their own |
+| Ignoring an objection | It stays open in `status` and `validate` until whoever raised it withdraws it, or what it is about changes |
 | Confirming what the numbers contradict | WARNING that shows the claim and what was observed. Refused for agents |
-| Rewording a prediction to fit its evidence | WARNING with the old and new wording. Refused for agents |
+| Rewording a prediction to fit its evidence, or a hypothesis once it was tested | WARNING with the old wording. Refused for agents |
 | Dropping an inconvenient observation | WARNING that names it. Refused for agents |
 | Waving a finding through | The acceptance keeps the reason and who gave it. CRITICAL findings cannot be accepted. Refused for agents |
 | Counting the same evidence twice | Blocked, unless a pairwise separation gives a reason that others can judge. WARNING if both sides rest on the same observation |

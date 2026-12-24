@@ -426,6 +426,21 @@ def test_making_the_same_change_again_goes_through(ran, other):
     assert [ran.set(**change)["status"] for _ in range(2)] == ["conflict", "ok"]
 
 
+def test_a_refusal_shows_the_first_reasons_and_counts_the_rest(ran):
+    groups = [f"IG-{number}" for number in range(10)]
+    refused = ran.apply(mutations=[
+        {"verb": "register", "resource": "independence_group", "payload": {"id": gid, "label": gid}}
+        for gid in groups
+    ] + [
+        {"verb": "register", "resource": "prediction", "payload": {
+            **PREDICTION, "id": f"P-{gid}", "independence_group": gid}}
+        for gid in groups
+    ])
+    assert refused["status"] == "BLOCKED" and len(json.dumps(refused)) < 5_000
+    assert len(refused["findings"]) == 10 and refused["more_findings"] >= 35
+    assert {finding["severity"] for finding in refused["findings"]} == {"CRITICAL"}
+
+
 def test_a_dry_run_does_not_count_as_having_written(ran):
     assert ran.get(resource="hypothesis", id="H-1")["status"] == "ok"
     change = {"resource": "hypothesis", "id": "H-1", "fields": {"notes": "mine"}}

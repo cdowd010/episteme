@@ -1,7 +1,7 @@
 {
   "name": "episteme",
   "displayName": "Episteme",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Keep hypotheses, predictions and evidence in a record that checks itself, and have Claude work through it: say what would count as a result before running anything, record every run, and leave verdicts to be reviewed",
   "homepage": "https://github.com/cdowd010/episteme",
   "repository": "https://github.com/cdowd010/episteme",

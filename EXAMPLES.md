@@ -28,7 +28,7 @@ The calls have one form for every kind of entity:
 | `gateway.transition(resource, id, status)` | Move an entity to a new status |
 | `gateway.remove(resource, id)` | Take out something entered by mistake |
 | `gateway.record_run(analysis_id, result, {...})` | Record an analysis result and the observation it gave, together |
-| `gateway.review(prediction_id, agrees, note)` | Agree or disagree with someone else's verdict |
+| `gateway.review(id, agrees, note)` | Agree with someone else's verdict, or object to it, to a hypothesis or to an assumption |
 | `gateway.apply([...])` | Several changes as one: all or nothing |
 | `gateway.query(name, ...)` | Follow the graph's links |
 

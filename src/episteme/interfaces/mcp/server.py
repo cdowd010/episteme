@@ -672,11 +672,17 @@ def _part(result: GatewayResult, offset: int | None = None) -> GatewayResult:
     return GatewayResult("ok", False, message, data=result.data)
 
 
+_FINDINGS = 10
+"""How many kinds of finding a reply shows, the worst first."""
+
+
 def _envelope(result: GatewayResult) -> dict[str, Any]:
     """Turn a gateway result into what a tool returns."""
+    findings = format_grouped(sorted(result.findings, key=lambda f: -f.severity.value))
     return {
         "status": result.status, "changed": result.changed, "message": result.message,
-        **_held({"findings": format_grouped(result.findings), "data": result.data}),
+        **_held({"findings": findings[:_FINDINGS], "data": result.data}),
+        **({"more_findings": len(findings) - _FINDINGS} if len(findings) > _FINDINGS else {}),
     }
 
 

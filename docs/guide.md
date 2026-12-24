@@ -16,8 +16,8 @@ How to work with Episteme, and everything it does. If you are new here, start wi
 1. **Predict.** Register a prediction before you run anything, with what would count as a result.
 2. **Run** the analysis with your own tools.
 3. **Record** every run, whether it came out well or not. When one run measures several things, give each its own observation and predictions.
-4. **Decide.** Set the prediction's status, with a reason that cites the evidence. Episteme compares the outcome with the claim.
-5. **Review.** A verdict on evidence that only its author recorded waits for someone else. `episteme review` goes through them: you agree, or you disagree and say why.
+4. **Decide.** Set the prediction's status, with a reason that cites the evidence. Episteme takes the numbers from there, and compares them with the claim.
+5. **Review.** A verdict waits for someone else to look at it. `episteme review` goes through them: you agree, or you object and say why.
 
 Here is one round, with a name on it, so that the record knows who did what:
 
@@ -59,6 +59,34 @@ Write it as `"< 0.03"`, `"between 0.1 and 0.2"`, `"0.15 ± 0.01"`, or `True`. Te
 
 Once a prediction has evidence, what it claims should stay as it is. To change your mind, register a new prediction that `supersedes` it. The old one keeps its verdict.
 
+### Verdicts
+
+| | When |
+|---|---|
+| `confirmed` | It came out as predicted |
+| `refuted` | It did not |
+| `inconclusive` | There is evidence, and it cannot tell: too close to call, or the test was not a fair one. More evidence can settle it |
+| `stressed` | There is real tension, short of a refutation. Say beforehand in `stress_criteria` what would count as that |
+
+A range is met only if it holds the value together with its uncertainty. So make the uncertainty as wide as you want to be sure: one standard error, or half of a 95% interval.
+
+Say in `evidence_kind` what was known when you wrote the prediction down: nothing (`novel_prediction`), the outcome (`retrodiction`), or data that the model was fitted to (`fit_consistency`).
+
+### Reviews and objections
+
+You can agree with someone else's verdict, or object to it. You can also object to a hypothesis or an assumption. Each review is kept, with the reply to it. An objection stays open until whoever raised it withdraws it, or what it is about changes:
+
+```bash
+episteme review P-001 --by ben --agree
+episteme review P-001 --by ben --disagree --note "The seeds share their data"
+episteme review R-P-001 --by ada --reply "They do not: see OBS-002"
+episteme review R-P-001 --by ben --withdraw
+```
+
+### IDs
+
+An ID should say what it stands for, as in `H-runoff-feeds-algae`. Leave it out, or give `None` in Python, and it is made from the entry's own words. If that name is taken, four random characters are added. IDs like `H-001` work too, and are what the examples here use to stay short.
+
 ## What is in the record
 
 | Entity | What it is |
@@ -73,6 +101,7 @@ Once a prediction has evidence, what it claims should stay as it is. To change y
 | **Objective** | Why the work is done: to explain, to reach a goal, or to explore |
 | **Discovery**, **Dead end** | What was found along the way, and what was tried and failed |
 | **Independence group**, **Pairwise separation** | Which predictions share a derivation, and why two groups are independent |
+| **Review** | What someone else makes of a verdict, a hypothesis or an assumption, and the reply |
 | **Acceptance** | A finding accepted as it is, by whom, and why |
 
 You need very little of this to start: a hypothesis, a prediction and an observation. Statuses change through allowed transitions only, and links are kept in both directions. Queries follow them, for example to what would fall if a prediction were refuted. [EXAMPLES.md](../EXAMPLES.md) shows complete projects.
@@ -84,8 +113,10 @@ Every change is checked as it is made. `INFO` is a suggestion, `WARNING` a quest
 | What happened | What Episteme does |
 |---|---|
 | A verdict that its own claim contradicts | WARNING that shows the claim and the outcome. Refused for agents |
+| A verdict with other numbers than its evidence | WARNING that shows both. Refused for agents |
 | A verdict by whoever recorded all of its evidence | WARNING until someone else reviews it. Nobody can review their own |
-| A prediction reworded after its evidence came in | WARNING with the old and new wording. Refused for agents |
+| An objection that nobody has settled | WARNING with the objection and the reply |
+| A prediction reworded after its evidence came in, or a hypothesis after it was tested | WARNING with the old wording. Refused for agents |
 | An observation left out of a verdict, or taken away | WARNING that names it. Refused for agents |
 | A run logged without its outcome | Refused for agents: `record_run` records the result and what was observed together |
 | A refutation after which nothing was given up | WARNING until a hypothesis is revised or an assumption questioned |
@@ -104,7 +135,7 @@ A warning that is all right as it is can be accepted with a reason, which stays 
 
 Each call returns a result with the entity in `data`, and in `findings` what the change newly gave rise to. A call that fails or is refused raises `EpistemeClientError` and says why. With `ep.connect(raise_on_error=False)` it returns a result with that `status` and `message` instead, which suits notebooks.
 
-Give `None` as the ID to have the next free one assigned. In a script that you run more than once, name your entities, so that a second run is told they exist rather than adding them again.
+Give `None` as the ID to have one made from the text; the entity in `data` has it. In a script that you run more than once, name your entities, so that a second run is told they exist rather than adding them again.
 
 ## From the command line
 
