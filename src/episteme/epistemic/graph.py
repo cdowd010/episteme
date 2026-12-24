@@ -8,7 +8,7 @@ eliminates state corruption.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 import copy
 from dataclasses import dataclass, field
 from datetime import date
@@ -163,6 +163,15 @@ class EpistemicGraph:
         self._last_sequence = place
 
     # ── Links ─────────────────────────────────────────────────────
+
+    def expect(self, records: Iterable[tuple[str, str]]) -> None:
+        """Say which records are about to be read, so that storage can fetch them at once.
+
+        Args:
+            records: Resource and ID of each. They need not exist.
+        """
+        for resource, identifier in records:
+            getattr(self, COLLECTIONS[resource]).expect(identifier)
 
     def referrers(self, resource: str, identifier: str) -> set[tuple[str, str, str]]:
         """Return the records that link to a record.

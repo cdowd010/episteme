@@ -11,7 +11,8 @@ how predictions were judged are in ``_invariants_adjudication.py``.
 """
 from __future__ import annotations
 
-from itertools import chain, combinations
+from collections.abc import Callable, Iterable
+from itertools import combinations
 
 from . import _invariants_adjudication
 from .criteria import checkable
@@ -38,6 +39,7 @@ from .types import (
     Severity,
     ObjectiveStatus,
 )
+from .model import Prediction
 from .codec import COLLECTIONS
 from .ports import EpistemicGraphPort
 from . import links
@@ -324,19 +326,25 @@ def validate_untested_assumptions(graph: EpistemicGraphPort, only: Scope | None 
             falsified, or retired with no active prediction resting on them.
     """
     findings: list[Finding] = []
-    for aid, assumption in each(graph, "assumption", only):
-        if assumption.tested_by or assumption.status == AssumptionStatus.FALSIFIED:
-            continue
-        relied_on = actively = False
-        for _, pid in chain.from_iterable(
-            links.each(graph, ("assumption", aid), path) for path in (RESTING_ON, CONDITIONED)
-        ):
-            relied_on = True
-            if graph.predictions[pid].status not in (
-                PredictionStatus.REFUTED, PredictionStatus.SUPERSEDED
-            ):
-                actively = True
-                break
+    untested = {
+        aid: assumption for aid, assumption in each(graph, "assumption", only)
+        if not assumption.tested_by and assumption.status != AssumptionStatus.FALSIFIED
+    }
+
+    def resting(assumptions: Iterable[str], wanted: Callable[[Prediction], bool]) -> set[str]:
+        """Return those that a prediction rests on which is one of the wanted ones."""
+        starts = [("assumption", aid) for aid in assumptions]
+        return {aid for _, aid in links.leading_to(
+            graph, starts, (RESTING_ON, CONDITIONED),
+            lambda ref: wanted(graph.predictions[ref[1]]),
+        )}
+
+    in_use = resting(untested, lambda prediction: prediction.status not in (
+        PredictionStatus.REFUTED, PredictionStatus.SUPERSEDED
+    ))
+    once_used = resting(untested.keys() - in_use, lambda prediction: True)
+    for aid, assumption in untested.items():
+        actively = aid in in_use
         if assumption.status == AssumptionStatus.RETIRED and not actively:
             continue
         if assumption.criticality == Criticality.LOAD_BEARING:
@@ -355,7 +363,7 @@ def validate_untested_assumptions(graph: EpistemicGraphPort, only: Scope | None 
             severity, message = Severity.WARNING, (
                 "Nothing tests this assumption, although its falsifiable_consequence says how"
             )
-        elif relied_on:
+        elif actively or aid in once_used:
             severity, message = Severity.INFO, "Predictions rest on this assumption, and nothing tests it"
         else:
             continue

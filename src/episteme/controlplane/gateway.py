@@ -48,6 +48,7 @@ from ..epistemic.codec import (
 )
 from ..epistemic.evidence import ADJUDICATED, parties, verdict_hash
 from ..epistemic.history import Changes, changes_between, visible_changes
+from ..epistemic.links import outgoing
 from ..epistemic.model import Review
 from ..epistemic.ports import (
     EpistemicGraphPort,
@@ -861,6 +862,7 @@ class Gateway:
         self._stamp_author(entity, spec, mutation.payload, registering=True)
         if getattr(entity, "created", _NO_FIELD) is None:
             entity.created = date.today()
+        graph.expect((kind, other) for _, kind, other in outgoing(resource, entity))
         registered = getattr(graph, spec.register_method)(entity)
         return self._made_step(
             graph, mutation, _without_acceptances(registered, resource, entity.id),

@@ -66,7 +66,9 @@ def each(
     if only is None:
         yield from collection.items()
         return
-    for identifier in sorted(only.get(resource, ())):
+    identifiers = sorted(only.get(resource, ()))
+    graph.expect((resource, identifier) for identifier in identifiers)
+    for identifier in identifiers:
         entity = collection.get(identifier)
         if entity is not None:
             yield identifier, entity

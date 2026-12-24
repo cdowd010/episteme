@@ -36,7 +36,6 @@ class SqliteRepository(SqlRepository):
 
 class _SqliteDatabase:
     prefix = ""
-    lock = ""       # writing() locks the file
 
     def __init__(self, path: Path) -> None:
         self._path = path
@@ -57,6 +56,12 @@ class _SqliteDatabase:
             finally:
                 if connection.in_transaction:
                     connection.execute("ROLLBACK")
+
+    def change(self, query: Query) -> list[tuple]:
+        with self.writing() as writer:
+            [rows] = writer.read(query)
+            writer.finish()
+        return rows
 
     def among(self, column: str) -> str:
         return f"{column} IN (SELECT value FROM json_each(?))"

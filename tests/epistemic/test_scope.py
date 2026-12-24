@@ -194,6 +194,9 @@ class _Watched(Mapping):
     def next_id(self, prefix, taken):
         raise NotImplementedError
 
+    def expect(self, identifier):
+        pass
+
     def referrers(self, target):
         return self._records.referrers(target)
 

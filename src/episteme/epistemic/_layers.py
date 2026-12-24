@@ -35,6 +35,10 @@ class StoredCollection(Protocol):
     say two more things without going through all of it.
     """
 
+    def expect(self, identifier: str) -> None:
+        """Take note that a record is about to be read, to fetch several at once."""
+        ...
+
     def referrers(self, target: tuple[str, str]) -> list[tuple[str, str]]:
         """Return ``(ID, field)`` for each record here that links to ``target``.
 
@@ -253,6 +257,11 @@ class Layer(MutableMapping):
                 for name, kind, other in outgoing(self.resource, value):
                     index[(kind, other)] = [*index.get((kind, other), ()), (key, name)]
         return index
+
+    def expect(self, identifier: str) -> None:
+        """Say that a record is about to be read. It need not exist."""
+        if self._base.stored:
+            self._base.mapping.expect(identifier)
 
     # ── Links ─────────────────────────────────────────────────────
 

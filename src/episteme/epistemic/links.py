@@ -18,9 +18,9 @@ may end with the fields that are read there: ``"hypothesis_ids:status"``, or
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cache, lru_cache
 
 from .codec import COLLECTIONS, ENTITY_TYPES, reference_fields
 from .evidence import cited_ids
@@ -201,6 +201,8 @@ def follow(graph: EpistemicGraphPort, ref: Ref, step: Step) -> set[Ref]:
         step: Which link to follow.
     """
     resource, identifier = ref
+    if not _lands(resource, step):
+        return set()
     if step.backward:
         return {
             (owner, owner_id) for owner, owner_id, name in graph.referrers(resource, identifier)
@@ -217,9 +219,7 @@ def follow(graph: EpistemicGraphPort, ref: Ref, step: Step) -> set[Ref]:
             elif cited in graph.analyses:
                 found.add(("analysis", cited))
         return found
-    target = reference_fields(resource).get(step.field)
-    if target is None:
-        return set()
+    [target] = _lands(resource, step)
     return {(target, other) for other in ids_in(getattr(entity, step.field))}
 
 
@@ -236,18 +236,21 @@ def walk(graph: EpistemicGraphPort, starts: Iterable[Ref], steps: Iterable[Step]
     """
     current = set(starts)
     for step in steps:
+        found = _onward(graph, current, step)
         if step.repeated:
-            reached = set(current)
-            frontier = list(current)
-            while frontier:
-                for found in follow(graph, frontier.pop(), Step(step.field, step.backward)):
-                    if found not in reached:
-                        reached.add(found)
-                        frontier.append(found)
-            current = reached
+            while found := found - current:
+                current |= found
+                found = _onward(graph, found, step)
         else:
-            current = {found for ref in current for found in follow(graph, ref, step)}
+            current = found
     return current
+
+
+def _onward(graph: EpistemicGraphPort, refs: set[Ref], step: Step) -> set[Ref]:
+    """Return the records one step away from any of several."""
+    from_here = [ref for ref in refs if _lands(ref[0], step)]
+    graph.expect(from_here)
+    return {found for ref in from_here for found in follow(graph, ref, step)}
 
 
 def reach(graph: EpistemicGraphPort, ref: Ref, path: str) -> set[Ref]:
@@ -255,36 +258,52 @@ def reach(graph: EpistemicGraphPort, ref: Ref, path: str) -> set[Ref]:
     return walk(graph, (ref,), parse(path))
 
 
-def each(graph: EpistemicGraphPort, ref: Ref, path: str) -> Iterator[Ref]:
-    """Yield where ``path`` leads from one record, as each is found.
+def leading_to(
+    graph: EpistemicGraphPort, starts: Iterable[Ref], paths: Iterable[str],
+    wanted: Callable[[Ref], bool],
+) -> set[Ref]:
+    """Return those of several records from which a path leads to one that is wanted.
 
-    For a question that a few of them can settle: it goes to the end of the
-    path before it looks around.
+    One is enough, so each search goes to the end of a path before it looks
+    around. The searches go on side by side, so that storage can fetch what
+    the next step of each of them needs at once.
 
     Args:
         graph: The graph to follow links in.
-        ref: Where to start.
-        path: The path.
-
-    Yields:
-        Ref: Each record at its end, once.
+        starts: Where to start.
+        paths: The paths. Any of them will do. The first is followed first.
+        wanted: Whether a record is one of those looked for.
     """
-    steps = parse(path)
-    seen, waiting = {(ref, 0)}, [(ref, 0)]
-    while waiting:
-        current, taken = waiting.pop()
-        if taken == len(steps):
-            yield current
-            continue
-        step = steps[taken]
-        found = follow(graph, current, Step(step.field, step.backward))
-        onward = [(other, taken if step.repeated else taken + 1) for other in found]
-        if step.repeated:
-            onward.append((current, taken + 1))
-        for place in onward:
-            if place not in seen:
-                seen.add(place)
-                waiting.append(place)
+    ways = [parse(path) for path in paths]
+    searches = {
+        start: ([(start, way, 0) for way in reversed(range(len(ways)))], set())
+        for start in starts
+    }
+    found = set()
+    while searches:
+        places = {start: waiting.pop() for start, (waiting, _) in searches.items()}
+        graph.expect(ref for ref, _, _ in places.values())
+        for start, (ref, way, taken) in places.items():
+            waiting, seen = searches[start]
+            onward = []
+            if taken < len(ways[way]):
+                step = ways[way][taken]
+                # The first by ID is next, so that it is always the same one,
+                # but going on along the path comes before repeating a step.
+                onward = [
+                    (other, way, taken if step.repeated else taken + 1)
+                    for other in sorted(follow(graph, ref, step), reverse=True)
+                ]
+                if step.repeated:
+                    onward.append((ref, way, taken + 1))
+            elif wanted(ref):
+                found.add(start)
+                waiting.clear()
+            waiting.extend(place for place in onward if place not in seen)
+            seen.update(onward)
+            if not waiting:
+                del searches[start]
+    return found
 
 
 def ids(graph: EpistemicGraphPort, ref: Ref, path: str, resource: str) -> set[str]:
@@ -371,6 +390,7 @@ def back(graph: EpistemicGraphPort, ref: Ref, undo: tuple[Either, ...]) -> set[R
     return current
 
 
+@cache
 def _lands(resource: str, step: Step) -> tuple[str, ...]:
     """Return the resources a step from ``resource`` can lead to."""
     if step.field == CITED and not step.backward:
@@ -388,6 +408,6 @@ def _lands(resource: str, step: Step) -> tuple[str, ...]:
 
 __all__ = [
     "ABOUT", "BACKLINKS", "CITED", "CONDITIONED", "Either", "Point", "RESTING_ON", "Ref", "Step", "back",
-    "each", "fields_read", "follow", "forward_fields", "ids", "ids_in", "linkers", "outgoing", "parse", "reach", "reverse",
+    "fields_read", "follow", "forward_fields", "ids", "ids_in", "leading_to", "linkers", "outgoing", "parse", "reach", "reverse",
     "walk",
 ]

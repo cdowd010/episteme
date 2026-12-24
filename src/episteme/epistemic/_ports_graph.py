@@ -1,7 +1,7 @@
 """The protocol of the epistemic graph."""
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import date
 from typing import Protocol
 
@@ -107,6 +107,14 @@ class EpistemicGraphPort(Protocol):
     acceptances: Mapping[AcceptanceId, Acceptance]
 
     # ── Links ─────────────────────────────────────────────────────
+
+    def expect(self, records: Iterable[tuple[str, str]]) -> None:
+        """Say which records are about to be read, so that storage can fetch them at once.
+
+        Args:
+            records: Resource and ID of each. They need not exist.
+        """
+        ...
 
     def referrers(self, resource: str, identifier: str) -> set[tuple[str, str, str]]:
         """Return the records that link to a record.

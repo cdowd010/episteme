@@ -4,11 +4,11 @@ No row is ever overwritten. Each holds from one version of the record up to
 another, so a session goes on seeing exactly the version it started from,
 whatever others save meanwhile, and without keeping a transaction open.
 
-A save takes its turn on the ``head`` row. It looks up what has been touched
-since the version it started from, and if that includes anything the session
-has read, nothing is written and the session starts again from the newer
-version. So sessions that work on different parts of the record do not get in
-each other's way, and those that do cannot miss it.
+Saves take turns. Each looks up what has been touched since the version it
+started from, and if that includes anything the session has read, nothing is
+written and the session starts again from the newer version. So sessions that
+work on different parts of the record do not get in each other's way, and
+those that do cannot miss it.
 
 What an entity links to is kept in ``links`` as well as in the entity. The
 links the graph mirrors at the other end (``links.BACKLINKS``) are stored only
@@ -23,7 +23,6 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 import copy
 from dataclasses import dataclass, field
-from itertools import islice
 import json
 from typing import Any, Protocol
 
@@ -86,8 +85,8 @@ _EVERYTHING = "*"
 _MANY = 5_000
 """How many touched records to list one by one."""
 
-_AHEAD = 64
-"""How many records to fetch at once, until more than that have been asked for."""
+_SHORT = 64
+"""Up to how many linked records make a list that is likely to be gone through."""
 
 _TURNS = 3
 """How often a save may be overtaken before it makes the others wait for it."""
@@ -125,11 +124,16 @@ class Database(Reader, Protocol):
     prefix: str
     """What goes before the name of a table."""
 
-    lock: str
-    """What to add to a query to lock the row it returns."""
-
     def writing(self) -> AbstractContextManager[Writer]:
-        """Start a transaction."""
+        """Start a transaction once no other is under way. Others wait for this one."""
+        ...
+
+    def change(self, query: Query) -> list[tuple]:
+        """Run one statement in a transaction of its own, for the rows it returns.
+
+        It need not wait for ``writing``. If the server crashes just after, it
+        may be undone.
+        """
         ...
 
     def among(self, column: str) -> str:
@@ -200,6 +204,7 @@ class _Snapshot:
         self.unused: dict[str, list[str]] = {}
         self.handed_out: set[str] = set()
         self._expected: dict[str, None] = {}
+        self._listed: dict[str, list[str]] = {}
 
     # ── Reading ───────────────────────────────────────────────────
 
@@ -232,18 +237,21 @@ class _Snapshot:
         return self.whole[resource]
 
     def _fetch(self, ref: str) -> None:
-        """Fetch a record, and others that are likely to be asked for next.
+        """Fetch a record, and others that will be asked for next.
 
-        Those are the ones that the records fetched so far link to, or are
-        linked from. That way, following links takes about as many trips to
+        Those are the ones it was told to expect. If this one was not among
+        them, then also those that are listed with it in a record that has
+        been fetched. That way, following links takes about as many trips to
         the database as there are steps, not as there are records.
         """
-        wanted = {ref: None}
-        limit = max(_AHEAD, len(self.read))
-        while self._expected and len(wanted) < limit:
-            other, _ = self._expected.popitem()
-            if other not in self.nodes and other.partition("/")[0] not in self.whole:
-                wanted[other] = None
+        others = () if ref in self._expected else self._listed.get(ref, ())
+        wanted = dict.fromkeys((ref, *others))
+        while self._expected and len(wanted) < _MANY:
+            wanted[self._expected.popitem()[0]] = None
+        wanted = [
+            each for each in wanted
+            if each not in self.nodes and each.partition("/")[0] not in self.whole
+        ]
         refs, version = self.repository.database.several(wanted), self.head.version
         among = self.repository.database.among
         fetched = self._nodes(*self.source.read(
@@ -259,17 +267,25 @@ class _Snapshot:
         for each in wanted:
             self.nodes[each] = fetched.get(each, _ABSENT)
         for each, node in fetched.items():
-            self._expect(each, node)
+            self._look_around(each, node)
 
-    def _expect(self, ref: str, node: _Node) -> None:
-        if node.entity is None:
-            return
-        near = [
-            f"{kind}/{other}" for _, kind, other in outgoing(ref.partition("/")[0], node.entity)
-        ]
+    def expect(self, ref: str) -> None:
+        """Take note that a record is about to be asked for."""
+        if ref not in self.nodes:
+            self._expected[ref] = None
+
+    def _look_around(self, ref: str, node: _Node) -> None:
+        """Take note of what a record links to, and of what links to it, by field."""
+        lists: dict[tuple[str, str], list[str]] = {}
+        if node.entity is not None:
+            for name, kind, other in outgoing(ref.partition("/")[0], node.entity):
+                lists.setdefault(("", name), []).append(f"{kind}/{other}")
         for owner, owners in node.linked.items():
-            near.extend(f"{owner}/{owner_id}" for owner_id, _ in islice(owners, _AHEAD))
-        self._expected.update((other, None) for other in near if other not in self.nodes)
+            for owner_id, name in owners if len(owners) <= _SHORT else ():
+                lists.setdefault((owner, name), []).append(f"{owner}/{owner_id}")
+        for listed in lists.values():
+            if 1 < len(listed) <= _SHORT:
+                self._listed.update(dict.fromkeys(listed, listed))
 
     @staticmethod
     def _nodes(
@@ -316,7 +332,7 @@ class _Snapshot:
             touched: The refs of what is different there.
         """
         nodes, whole = self.nodes, self.whole
-        self.nodes, self.whole, self._expected = {}, {}, {}
+        self.nodes, self.whole, self._expected, self._listed = {}, {}, {}, {}
         for ref in touched:
             if ref == _EVERYTHING:
                 nodes, whole = {}, {}
@@ -378,6 +394,9 @@ class _Collection(Mapping):
         """
         return self.snapshot.head.counts.get(self._resource, 0)
 
+    def expect(self, identifier: str) -> None:
+        self.snapshot.expect(f"{self._resource}/{identifier}")
+
     def referrers(self, target: tuple[str, str]) -> list[tuple[str, str]]:
         ref = "/".join(target)
         self.snapshot.read.add(f"~{ref}")
@@ -427,7 +446,7 @@ class SqlRepository:
             ValueError: If there is a record here already.
         """
         with self.database.writing() as writer:
-            head = self.head(writer, lock=True)
+            head = self.head(writer)
             if head.logged or any(head.counts.values()):
                 raise ValueError(f"There is a record in {self.database.name} already")
             self._replace(writer, graph, lines)
@@ -435,7 +454,7 @@ class SqlRepository:
     def _replace(
         self, writer: Writer, graph: EpistemicGraphPort, lines: Iterable[str] = ()
     ) -> None:
-        snapshot = _Snapshot(self, self.head(writer, lock=True))
+        snapshot = _Snapshot(self, self.head(writer))
         snapshot.source = writer
         work = _Work(self, snapshot, snapshot.head)
         version = max(snapshot.head.version, graph.version - 1)
@@ -504,10 +523,9 @@ class SqlRepository:
 
     # ── For what it is made of ────────────────────────────────────
 
-    def head(self, reader: Reader | None = None, *, lock: bool = False) -> _Head:
-        """Return the latest version, and keep it the latest if locked."""
-        sql = _HEAD.format(s=self.database.prefix) + (self.database.lock if lock else "")
-        [[row]] = (reader or self.database).read((sql, ()))
+    def head(self, reader: Reader | None = None) -> _Head:
+        """Return the latest version. It stays the latest for whoever is writing."""
+        [[row]] = (reader or self.database).read((_HEAD.format(s=self.database.prefix), ()))
         return _Head.of(row)
 
     def reserve_id(self, resource: str, prefix: str) -> str:
@@ -517,21 +535,19 @@ class SqlRepository:
             f"UPDATE {s}counters SET value = value + 1 WHERE resource = ? "
             "RETURNING start, digits, value", (resource,),
         )
-        with self.database.writing() as writer:
-            [rows] = writer.read(count)
-            if not rows:
+        rows = self.database.change(count)
+        if not rows:
+            with self.database.writing() as writer:
                 [taken] = writer.read((
                     f"SELECT ref FROM {s}records WHERE ref >= ? AND ref < ? AND ended = ?",
                     (f"{resource}/", f"{resource}0", FOREVER),
                 ))
                 start, number = numbering(next_id((r.partition("/")[2] for r, in taken), prefix))
-                writer.read((
-                    f"INSERT INTO {s}counters VALUES (?, ?, ?, ?) "
-                    "ON CONFLICT DO NOTHING RETURNING value",
-                    (resource, start, len(number), int(number) - 1),
+                writer.finish((
+                    f"INSERT INTO {s}counters VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                    [(resource, start, len(number), int(number) - 1)],
                 ))
-                [rows] = writer.read(count)
-            writer.finish()
+            rows = self.database.change(count)
         [(start, digits, value)] = rows
         return f"{start}{value:0{digits}d}"
 
@@ -551,14 +567,19 @@ class SqlRepository:
         return base.snapshot if ours else None
 
     def _changed_since(self, writer: Writer, snapshot: _Snapshot) -> tuple[_Head, list[str]]:
-        """Take a turn, and return the latest version and what it differs in."""
-        s = self.database.prefix
-        [row], touched = writer.read(
-            (_HEAD.format(s=s) + self.database.lock, ()),
-            (f"SELECT ref FROM {s}touched WHERE version > ? LIMIT ?",
-             (snapshot.head.version, _MANY + 1)),
+        """Return the latest version, and what it differs in from a snapshot."""
+        s, then = self.database.prefix, snapshot.head
+        [row], touched, last = writer.read(
+            (_HEAD.format(s=s), ()),
+            (f"SELECT ref FROM {s}touched WHERE version > ? LIMIT ?", (then.version, _MANY + 1)),
+            (f"SELECT entry FROM {s}log WHERE position = ?", (then.logged,)),
         )
-        if len(touched) > _MANY:
+        # The database may have been set back to a backup, and have gone on
+        # from there with other versions by the same numbers.
+        still_there = not then.logged or (
+            last and own_hash(last[0][0], parsed(last[0][0])) == then.hash
+        )
+        if len(touched) > _MANY or not still_there:
             return _Head.of(row), [_EVERYTHING]
         return _Head.of(row), [ref for ref, in touched]
 
@@ -813,7 +834,7 @@ class SqlTransactionLog(HashChainedTransactionLog):
     def _write(self, entry: dict[str, object]) -> None:
         database = self._repository.database
         with database.writing() as writer:
-            head = self._repository.head(writer, lock=True)
+            head = self._repository.head(writer)
             entry = chained(entry, head.hash)
             position = head.logged + 1
             writer.finish(
