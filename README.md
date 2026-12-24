@@ -124,7 +124,7 @@ People get a warning, which they can answer or accept with a reason. Agents are 
 
 ```text
 P-3 cannot be confirmed: observed 17.8 is outside the predicted > 20.
-Set it to refuted, or stressed if it is in tension rather than wrong
+Set it to refuted
 ```
 
 ## From a notebook to thousands of agents

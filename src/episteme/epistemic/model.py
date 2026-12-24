@@ -329,8 +329,8 @@ class Prediction:
             is symmetric: $\hat{y} \pm \delta_\text{pred}$ vs
             $y \pm \delta_\text{obs}$.
         adjudication_rationale: Structured record of *why* the prediction
-            was adjudicated to its current status (CONFIRMED, STRESSED, or
-            REFUTED). Distinct from ``refutation_criteria`` (threshold)
+            was adjudicated to its current status (CONFIRMED, STRESSED,
+            REFUTED or INCONCLUSIVE). Distinct from ``refutation_criteria`` (threshold)
             and ``stress_criteria`` (threshold). This records the actual
             reasoning, the evidence, and who made the call.
         tags: Free-form labels for filtering, grouping, or cross-cutting
@@ -338,6 +338,10 @@ class Prediction:
         terms_at_evidence: What the prediction said when its first evidence
             arrived: the claim, the criteria, and what they rest on. Compared
             with the current fields to show what was changed afterwards.
+        grounds: What each of its hypotheses said, and which assumptions it
+            made, when the prediction was first decided: ``statement`` and
+            ``assumptions`` by hypothesis ID. Shows whether a hypothesis was
+            changed once it was known how its test came out.
         withdrawn_observations: IDs of observations that bore on this
             prediction, and have since been removed or unlinked.
         sequence: Place in the order in which predictions and observations
@@ -377,6 +381,9 @@ class Prediction:
     tags: set[str] = field(default_factory=set)
     terms_at_evidence: dict[str, Any] | None = field(
         default=None, metadata={"managed_by": "the graph, when the first evidence arrives"},
+    )
+    grounds: dict[str, Any] = field(
+        default_factory=dict, metadata={"managed_by": "the graph, when a prediction is decided"},
     )
     withdrawn_observations: set[str] = field(default_factory=set, metadata=BACKLINK)
     sequence: int | None = field(default=None, metadata=SEQUENCE)

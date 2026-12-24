@@ -9,14 +9,14 @@ that a decision is wrong, only what does not add up without an explanation.
 """
 from __future__ import annotations
 
+from . import links
 from .criteria import FAR, NEAR, observed_conflict, outcome
-from .evidence import ADJUDICATED, changed_terms, cited_ids, standing_observations
+from .evidence import (
+    ADJUDICATED, changed_terms, cited_ids, standing_observations, tests_decided,
+)
 from .model import Observation, Prediction
 from .ports import EpistemicGraphPort
 from .scope import Scope, each, reads
-
-_PREMISES = "hypothesis_ids.depends_on*.assumptions.depends_on*"
-"""From a prediction to the assumptions under its hypotheses."""
 from .types import (
     AssumptionStatus,
     EvidenceKind,
@@ -26,45 +26,62 @@ from .types import (
     Severity,
 )
 
+_FIRM = frozenset({PredictionStatus.CONFIRMED, PredictionStatus.REFUTED})
+
+_PREMISES = "hypothesis_ids.depends_on*.assumptions.depends_on*"
+"""From a prediction to the assumptions under its hypotheses."""
+
 
 @reads(prediction=())
 def validate_verdict_against_numbers(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
-    """Flag verdicts that what was observed speaks against.
+    """Flag verdicts that what was observed speaks against, or does not settle.
 
     A range is compared with the observed value, and so are true and false.
     Numbers are compared only when at least one of them has an uncertainty.
     There may be good reasons to decide otherwise, such as an asymmetric
     error, which is why this does not block.
 
-    Severity: WARNING.
+    Severity: WARNING. INFO if there was nothing to compare, because what was
+    predicted is a sentence.
 
     Args:
         graph: The epistemic graph to validate.
         only: Only these records, or ``None`` for all of them (see ``scope.each``).
 
     Returns:
-        list[Finding]: One WARNING per confirmed prediction whose outcome
-            does not meet what it predicted, and per refuted one whose
-            outcome does (see ``criteria.outcome``).
+        list[Finding]: One per verdict that its outcome does not bear out (see
+            ``criteria.outcome``): confirmed, stressed or inconclusive when
+            the prediction failed, refuted when it did not, and either
+            confirmed or refuted when it is too close to call.
     """
     findings: list[Finding] = []
     for pid, pred in each(graph, "prediction", only):
-        confirmed = pred.status == PredictionStatus.CONFIRMED
-        if not confirmed and pred.status != PredictionStatus.REFUTED:
+        if pred.status not in ADJUDICATED:
             continue
-        result = outcome(pred)
-        if result is not None and result.met is not None and result.met != confirmed:
-            findings.append(Finding(
-                Severity.WARNING,
-                f"predictions/{pid}",
-                f"{pred.status.value} prediction, but {result.text}",
-            ))
+        result, severity = outcome(pred), Severity.WARNING
+        if result is None:
+            if not isinstance(pred.predicted, str) or pred.status == PredictionStatus.INCONCLUSIVE:
+                continue
+            if not any(letter.isdigit() for letter in pred.predicted):
+                severity = Severity.INFO
+            said = "nothing could check this verdict, because what was predicted is text"
+        elif result.met is None and pred.status in _FIRM:
+            said = f"{result.text}. That is what 'inconclusive' is for"
+        elif result.met is False and pred.status != PredictionStatus.REFUTED:
+            said = result.text
+        elif result.met and pred.status == PredictionStatus.REFUTED:
+            said = result.text
+        else:
+            continue
+        findings.append(
+            Finding(severity, f"predictions/{pid}", f"{pred.status.value} prediction, but {said}")
+        )
     return findings
 
 
 @reads(prediction=("observations",))
 def validate_observed_against_observations(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
-    """Flag an ``observed`` value that the linked observations do not support.
+    """Flag an ``observed`` value, or its uncertainty, that is not what the evidence says.
 
     Severity: WARNING.
 
@@ -198,6 +215,56 @@ def validate_terms_after_evidence(graph: EpistemicGraphPort, only: Scope | None 
                 Severity.WARNING,
                 f"predictions/{pid}",
                 f"Changed after its evidence was in: {details}",
+            ))
+    return findings
+
+
+@reads(hypothesis=("~hypothesis_ids:id,sequence,grounds",))
+def validate_hypothesis_after_verdicts(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+    """Flag hypotheses that say something else than when a prediction of theirs was decided.
+
+    A verdict says something about the hypothesis as it was. Rewording it with
+    the outcome in sight, or no longer naming an assumption it rests on, makes
+    it look as if that was what had been tested. A new hypothesis that takes
+    the place of the old one does not.
+
+    Severity: WARNING.
+
+    Args:
+        graph: The epistemic graph to validate.
+        only: Only these records, or ``None`` for all of them (see ``scope.each``).
+
+    Returns:
+        list[Finding]: Up to two WARNINGs per hypothesis: one if it was
+            reworded, and one if assumptions were dropped.
+    """
+    findings: list[Finding] = []
+    for hid, hypothesis in each(graph, "hypothesis", only):
+        decided = tests_decided(
+            graph, hid, links.ids(graph, ("hypothesis", hid), "~hypothesis_ids", "prediction")
+        )
+        before = {pid: graph.predictions[pid].grounds[hid] for pid in decided}
+        for pid, then in before.items():
+            if then["statement"] != hypothesis.statement:
+                findings.append(Finding(
+                    Severity.WARNING,
+                    f"hypotheses/{hid}",
+                    f"Reworded after {pid} was decided. It said {_brief(then['statement'], 200)}. "
+                    f"What was not tested as it now reads belongs in a hypothesis of its own",
+                ))
+                break
+        dropped = {
+            aid: pid for pid, then in reversed(before.items())
+            for aid in then["assumptions"] if aid not in hypothesis.assumptions
+        }
+        if dropped:
+            findings.append(Finding(
+                Severity.WARNING,
+                f"hypotheses/{hid}",
+                "No longer names " + ", ".join(
+                    f"{aid}, which it rested on when {dropped[aid]} was decided"
+                    for aid in sorted(dropped)
+                ),
             ))
     return findings
 
@@ -345,12 +412,12 @@ def _preceded(obs: Observation, pred: Prediction) -> bool:
     )
 
 
-def _brief(value: object) -> str:
+def _brief(value: object, longest: int = 60) -> str:
     """Show a value in a few words."""
     if value in (None, [], ""):
         return "empty"
     text = repr(value)
-    return text if len(text) <= 60 else f"{text[:57]}..."
+    return text if len(text) <= longest else f"{text[:longest - 3]}..."
 
 
 VALIDATORS = (
@@ -359,6 +426,7 @@ VALIDATORS = (
     validate_refutation_consequences,
     validate_refuted_assumption_tests,
     validate_terms_after_evidence,
+    validate_hypothesis_after_verdicts,
     validate_prediction_novelty,
     validate_uncited_observations,
     validate_withdrawn_observations,

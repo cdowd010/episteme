@@ -14,6 +14,7 @@ from collections.abc import Mapping
 
 from ._gateway_catalog import RESOURCE_SPECS
 from ._gateway_results import Mutation
+from ..epistemic import links
 from ..epistemic.criteria import observed_conflict, outcome
 from ..epistemic.evidence import (
     ADJUDICATED,
@@ -21,8 +22,9 @@ from ..epistemic.evidence import (
     cited_ids,
     evidence_changes,
     has_evidence,
+    tests_decided,
 )
-from ..epistemic.model import Analysis, Observation, Prediction
+from ..epistemic.model import Analysis, Hypothesis, Observation, Prediction
 from ..epistemic.ports import EpistemicGraphPort
 from ..epistemic.types import MeasurementRegime, ObservationStatus, PredictionStatus
 
@@ -88,6 +90,12 @@ def _judge_prediction(
                 f"Register a replacement with 'supersedes' set to it"
             )
         return None
+    if old is None and payload.get("evidence_kind") is None:
+        return (
+            "Say with 'evidence_kind' what was known when this was written: 'novel_prediction' if "
+            "nobody had seen the outcome, 'retrodiction' if the data or the result was there "
+            "already, 'fit_consistency' if something was tuned to it"
+        )
     if "created" in payload:
         return (
             "Leave out 'created': it is filled in with today's date. For a prediction made "
@@ -99,16 +107,36 @@ def _judge_prediction(
             f"Prediction {new.id} has evidence, so {', '.join(sorted(reworded))} can no longer "
             f"be changed. Register a replacement with 'supersedes' set to it"
         )
-    if old and old.status == PredictionStatus.REFUTED and new.status == PredictionStatus.PENDING:
+    if old and old.status == PredictionStatus.REFUTED != new.status and not _too_close(new):
         known = cited_ids(old.adjudication_rationale) if old.adjudication_rationale else set()
         if not _standing(graph, new) - known:
             return (
                 f"Prediction {new.id} was refuted. Record new evidence that bears on it "
-                f"before reopening it"
+                f"before deciding otherwise"
             )
     if new.status in ADJUDICATED:
         return _judge_adjudication(graph, old, new)
     return None
+
+
+def _judge_hypothesis(
+    graph: EpistemicGraphPort,
+    old: Hypothesis | None,
+    new: Hypothesis | None,
+    payload: Mapping[str, object],
+) -> str | None:
+    if old is None or new is None or old.statement == new.statement:
+        return None
+    decided = tests_decided(
+        graph, new.id, links.ids(graph, ("hypothesis", new.id), "~hypothesis_ids", "prediction")
+    )
+    if not decided:
+        return None
+    return (
+        f"{', '.join(decided[:5])} said something about hypothesis {new.id} as it is worded, so "
+        f"that stays. Register the new wording as a hypothesis of its own, then set the status "
+        f"of {new.id} to 'revised' and its 'superseded_by' to the new one"
+    )
 
 
 def _judge_adjudication(
@@ -144,22 +172,46 @@ def _judge_adjudication(
         )
     conflict = observed_conflict(graph, new)
     if conflict:
-        return f"'observed' has to agree with the observations on {new.id}: {conflict}"
+        return (
+            f"The verdict on {new.id} has to give what was observed as its evidence does: "
+            f"{conflict}. Leave out 'observed' and 'observed_uncertainty' to take them from a "
+            f"single observation, or record the value you mean as an observation"
+        )
     return _against_outcome(new)
 
 
 def _against_outcome(prediction: Prediction) -> str | None:
-    """Object to a verdict that the prediction's own terms speak against."""
-    confirmed = prediction.status == PredictionStatus.CONFIRMED
-    if not confirmed and prediction.status != PredictionStatus.REFUTED:
-        return None
+    """Object to a verdict that the prediction's own terms speak against.
+
+    A prediction that failed may be called stressed only if it said beforehand
+    what would count as that.
+    """
     result = outcome(prediction)
-    if result is None or result.met is None or result.met == confirmed:
+    if result is None or result.met is None:
         return None
-    instead = "refuted, or stressed if it is in tension rather than wrong" if confirmed else "confirmed"
+    if result.met:
+        if prediction.status != PredictionStatus.REFUTED:
+            return None
+        instead = "confirmed"
+    else:
+        lenient = bool(prediction.stress_criteria)
+        if prediction.status == PredictionStatus.REFUTED or (
+            lenient and prediction.status == PredictionStatus.STRESSED
+        ):
+            return None
+        instead = "refuted" + (", or to stressed if its stress_criteria say so" if lenient else "")
     return (
         f"{prediction.id} cannot be {prediction.status.value}: {result.text}. "
         f"Set it to {instead}"
+    )
+
+
+def _too_close(prediction: Prediction) -> bool:
+    """Whether a verdict only admits that the outcome does not settle it."""
+    result = outcome(prediction)
+    return (
+        prediction.status == PredictionStatus.INCONCLUSIVE
+        and result is not None and result.met is None
     )
 
 
@@ -214,6 +266,7 @@ def _standing(graph: EpistemicGraphPort, prediction: Prediction) -> set[str]:
 
 
 _JUDGES = {
+    "hypothesis": _judge_hypothesis,
     "prediction": _judge_prediction,
     "observation": _judge_observation,
     "analysis": _judge_analysis,

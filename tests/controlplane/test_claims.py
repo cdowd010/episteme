@@ -90,7 +90,8 @@ def test_claims_are_read_in_a_batch_and_on_replay():
 @pytest.fixture(params=["< 0.03", {"between": [0, 0.03]}])
 def agent(request):
     client = session(agent_id="bot", agent_rules=True)
-    client.register_prediction("P-1", "ECE", request.param, hypothesis_ids=["H-1"])
+    client.register_prediction(
+        "P-1", "ECE", request.param, hypothesis_ids=["H-1"], evidence_kind="novel_prediction")
     return client
 
 
@@ -119,15 +120,16 @@ def test_an_agent_cannot_quote_another_value_than_was_observed(agent):
     oid = run(agent, 0.041)
     result = decide(agent, "confirmed", 0.02, oid)
     assert result.status == "error"
-    assert "'observed' has to agree with the observations on P-1" in result.message
+    assert "observed is 0.02, but the evidence says 0.041 ± 0.002" in result.message
     assert decide(agent, "refuted", 0.041, oid).status == "ok"
     result = agent.set_prediction("P-1", observed=0.02)
-    assert result.status == "error" and "linked observations say 0.041" in result.message
+    assert result.status == "error" and "the evidence says 0.041" in result.message
 
 
 def test_an_agent_is_held_to_numbers_as_well_as_ranges():
     agent = session(agent_id="bot", agent_rules=True)
-    agent.register_prediction("P-1", "yield", 0.15, predicted_uncertainty=0.01, hypothesis_ids=["H-1"])
+    agent.register_prediction("P-1", "yield", 0.15, predicted_uncertainty=0.01, hypothesis_ids=["H-1"],
+                              evidence_kind="novel_prediction")
     oid = run(agent, 0.30, uncertainty=0.01)
     assert "combined uncertainties apart" in decide(agent, "confirmed", 0.30, oid, 0.01).message
 

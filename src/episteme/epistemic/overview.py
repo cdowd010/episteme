@@ -27,7 +27,7 @@ from .types import (
     Severity,
 )
 
-CHECKS = 1
+CHECKS = 2
 """Goes up whenever the same graph would get other notes than before.
 
 Notes that were made by an older version are then made anew, and that version
@@ -108,7 +108,10 @@ def _awaiting_review(graph: EpistemicGraphPort, only: Scope | None = None) -> li
     ]
 
 
-SETTLED = (PredictionStatus.CONFIRMED, PredictionStatus.STRESSED, PredictionStatus.REFUTED)
+SETTLED = (
+    PredictionStatus.CONFIRMED, PredictionStatus.STRESSED, PredictionStatus.INCONCLUSIVE,
+    PredictionStatus.REFUTED,
+)
 """The verdicts there can be on a prediction. Each has a list by its name."""
 
 LISTS: dict[str, Check] = {

@@ -193,6 +193,7 @@ class _Maker:
         status = self.chance.choice([
             PredictionStatus.CONFIRMED, PredictionStatus.REFUTED, PredictionStatus.STRESSED,
             PredictionStatus.SUPERSEDED, PredictionStatus.NOT_YET_TESTABLE,
+            PredictionStatus.INCONCLUSIVE,
         ])
         cited = sorted(self.chance.sample(sorted(pred.observations), len(pred.observations) // 2 + 1)) \
             if pred.observations else []
@@ -253,6 +254,9 @@ def random_graph(seed: int, size: int = 6) -> EpistemicGraph:
             maker.add("update_prediction", replace(pred, predicted=2.0, refutation_criteria="moved"))
     for oid in maker.chance.sample(sorted(maker.graph.observations), len(maker.graph.observations) // 8):
         maker.add("remove_observation", oid)
+    for hid in maker.chance.sample(sorted(maker.graph.hypotheses), len(maker.graph.hypotheses) // 4):
+        held = maker.graph.hypotheses[hid]
+        maker.add("update_hypothesis", replace(held, statement="moved", assumptions=set()))
     return hand_edited(maker.graph, maker.chance) if maker.chance.random() < 0.5 else maker.graph
 
 
@@ -359,7 +363,7 @@ def _edited(maker: _Maker, resource: str, entity) -> EpistemicGraph:
     candidates = [f.name for f in fields(entity) if f.name not in (
         "id", "observations", "used_in_hypotheses", "tested_by", "hypotheses_covered",
         "motivates_hypotheses", "used_in_analyses", "member_predictions", "terms_at_evidence",
-        "withdrawn_observations", "sequence", "review", "last_result_parameters",
+        "withdrawn_observations", "grounds", "sequence", "review", "last_result_parameters",
     )]
     name = chance.choice(candidates)
     current = getattr(entity, name)

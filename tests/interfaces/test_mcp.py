@@ -25,7 +25,7 @@ WRITE_TOOLS = {"register", "record_run", "review", "set", "transition", "remove"
 
 PREDICTION = {
     "id": "P-1", "observable": "yield", "predicted": 1.0, "tier": "fully_specified",
-    "hypothesis_ids": ["H-1"],
+    "hypothesis_ids": ["H-1"], "evidence_kind": "novel_prediction",
 }
 
 
@@ -237,7 +237,8 @@ def test_a_run_is_recorded_together_with_its_observation(ran, tmp_path):
 
 
 def test_a_run_that_measured_several_things_records_each(ran, tmp_path):
-    ran.register(resource="prediction", fields={"id": "P-2", "observable": "acc", "predicted": "> 0.9"})
+    ran.register(resource="prediction", fields={
+        "id": "P-2", "observable": "acc", "predicted": "> 0.9", "evidence_kind": "novel_prediction"})
     result = ran.record_run(analysis_id="AN-1", result={"loss": 0.2, "acc": 0.93}, observations=[
         {"description": "loss", "value": 0.2, "uncertainty": 0.05, "predictions": "P-1"},
         {"description": "accuracy", "value": 0.93, "predictions": ["P-2"]},

@@ -101,6 +101,7 @@ class Standing:
         fitted: Confirmed, but only in that they agree with data they were
             tuned to. That says little about whether the hypothesis is true.
         stressed: In tension with the evidence.
+        inconclusive: The evidence there is cannot tell.
         refuted: Contradicted by the evidence.
         open: Not decided yet, or not testable yet.
         superseded: Replaced by a later prediction.
@@ -109,6 +110,7 @@ class Standing:
     confirmed: list[PredictionId] = field(default_factory=list)
     fitted: list[PredictionId] = field(default_factory=list)
     stressed: list[PredictionId] = field(default_factory=list)
+    inconclusive: list[PredictionId] = field(default_factory=list)
     refuted: list[PredictionId] = field(default_factory=list)
     open: list[PredictionId] = field(default_factory=list)
     superseded: list[PredictionId] = field(default_factory=list)
@@ -206,6 +208,7 @@ class EvidenceSummary:
 _PLACE = {
     PredictionStatus.CONFIRMED: "confirmed",
     PredictionStatus.STRESSED: "stressed",
+    PredictionStatus.INCONCLUSIVE: "inconclusive",
     PredictionStatus.REFUTED: "refuted",
     PredictionStatus.PENDING: "open",
     PredictionStatus.NOT_YET_TESTABLE: "open",
@@ -385,7 +388,9 @@ def _independent_lines(
 
 def _in_words(standing: Standing, about_confirmed: str = "") -> str:
     parts = []
-    for name in ("confirmed", "refuted", "stressed", "fitted", "open", "superseded"):
+    for name in (
+        "confirmed", "refuted", "stressed", "inconclusive", "fitted", "open", "superseded",
+    ):
         count = len(getattr(standing, name))
         if count:
             label = "fitted to the data" if name == "fitted" else name

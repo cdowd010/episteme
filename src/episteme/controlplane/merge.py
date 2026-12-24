@@ -231,6 +231,12 @@ def _rename(state: State, names: dict[str, str]) -> State:
                 fields = {**fields, **updated}
             else:
                 fields["terms_at_evidence"] = {**holder, **updated}
+        if fields.get("grounds"):
+            fields["grounds"] = {
+                current("hypothesis")(hid): {
+                    **then, "assumptions": _map_ids(then["assumptions"], current("assumption")),
+                } for hid, then in fields["grounds"].items()
+            }
         if resource == "acceptance":
             fields["source"] = _rename_source(fields["source"], names)
         rationale = fields.get("adjudication_rationale")

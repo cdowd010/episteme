@@ -32,7 +32,10 @@ from .model import (
 )
 from ._layers import Layer
 from .codec import COLLECTIONS
-from .evidence import has_evidence, parameter_snapshot, pin_evidence, prediction_terms
+from .evidence import (
+    ADJUDICATED, current_grounds, has_evidence, parameter_snapshot, pin_evidence,
+    prediction_terms,
+)
 from .links import CONDITIONED, RESTING_ON, forward_fields, ids, linkers
 from .errors import (
     BrokenReferenceError,
@@ -640,6 +643,8 @@ class EpistemicGraph:
         stored.withdrawn_observations = set()
         stored.sequence = new.last_sequence = self.last_sequence + 1
         stored.terms_at_evidence = None
+        stored.grounds = {}
+        self._note_grounds(stored)
         stored.adjudication_rationale = pin_evidence(self, stored.adjudication_rationale)
         new.predictions[prediction.id] = stored
 
@@ -938,6 +943,7 @@ class EpistemicGraph:
         new = self._copy()
         new.predictions[pid] = copy.deepcopy(new.predictions[pid])
         new.predictions[pid].status = new_status
+        new._note_grounds(new.predictions[pid])
         return new
 
     def transition_dead_end(
@@ -1271,6 +1277,8 @@ class EpistemicGraph:
         updated.terms_at_evidence = old.terms_at_evidence
         if updated.terms_at_evidence is None and (has_evidence(old) or has_evidence(updated)):
             updated.terms_at_evidence = prediction_terms(old)
+        updated.grounds = dict(old.grounds)
+        self._note_grounds(updated)
         if updated.adjudication_rationale != old.adjudication_rationale:
             updated.adjudication_rationale = pin_evidence(self, updated.adjudication_rationale)
         new.predictions[new_prediction.id] = updated
@@ -2135,11 +2143,7 @@ class EpistemicGraph:
             InvariantViolation: If ``status`` is an adjudicated one and the
                 evidence its measurement regime calls for is missing.
         """
-        if status not in {
-            PredictionStatus.CONFIRMED,
-            PredictionStatus.STRESSED,
-            PredictionStatus.REFUTED,
-        }:
+        if status not in ADJUDICATED:
             return
         if (
             prediction.measurement_regime == MeasurementRegime.MEASURED
@@ -2147,7 +2151,8 @@ class EpistemicGraph:
         ):
             raise InvariantViolation(
                 f"Cannot transition prediction {prediction.id} to {status.value}: "
-                f"MEASURED regime requires an observed value"
+                f"MEASURED regime requires an observed value. Set 'status', 'observed' and "
+                f"'adjudication_rationale' in one call"
             )
         if (
             prediction.measurement_regime == MeasurementRegime.BOUND_ONLY
@@ -2208,6 +2213,14 @@ class EpistemicGraph:
         prediction.observations.add(oid)
         prediction.withdrawn_observations.discard(oid)
 
+    def _note_grounds(self, prediction: Prediction) -> None:
+        """Keep what a decided prediction's hypotheses say, unless that is known, in place.
+
+        Only for use on a fresh copy inside a mutation.
+        """
+        if prediction.status in ADJUDICATED:
+            prediction.grounds = {**current_grounds(self, prediction), **prediction.grounds}
+
     def _withdraw_observation(self, pid: PredictionId, oid: ObservationId) -> None:
         """Take an observation off a prediction and note that it was there, in place.
 
@@ -2241,9 +2254,12 @@ class EpistemicGraph:
         """
         allowed = table.get(current, frozenset())
         if new not in allowed:
+            reachable = " or ".join(sorted(status.value for status in allowed))
             raise InvariantViolation(
                 f"Cannot transition {entity_label} {entity_id} from "
-                f"{current.value} to {new.value}"
+                f"{current.value} to {new.value}: it can go to {reachable}" if allowed else
+                f"Cannot transition {entity_label} {entity_id} from "
+                f"{current.value} to {new.value}: {current.value} is final"
             )
 
     def _check_refs_exist(self, ids: set, registry: dict, label: str) -> None:

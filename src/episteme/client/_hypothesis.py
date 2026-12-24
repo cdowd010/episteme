@@ -175,7 +175,7 @@ class _EpistemeClientHypothesisHelpers:
         *,
         tier: ConfidenceTier | str = ConfidenceTier.FULLY_SPECIFIED,
         status: PredictionStatus | str = PredictionStatus.PENDING,
-        evidence_kind: EvidenceKind | str = EvidenceKind.NOVEL_PREDICTION,
+        evidence_kind: EvidenceKind | str | None = None,
         measurement_regime: MeasurementRegime | str = MeasurementRegime.MEASURED,
         specification: str | None = None,
         derivation: str | None = None,
@@ -201,7 +201,11 @@ class _EpistemeClientHypothesisHelpers:
         tags: Iterable[str] | None = None,
         dry_run: bool = False,
     ) -> ClientResult[Prediction]:
-        """Register a testable consequence of one or more hypotheses."""
+        """Register a testable consequence of one or more hypotheses.
+
+        Without an ``evidence_kind`` it counts as a novel prediction. An
+        agent has to say which it is.
+        """
         return self.register(
             "prediction",
             dry_run=dry_run,

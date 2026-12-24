@@ -612,6 +612,7 @@ agent.register("prediction", {
     "id":             "P-001",
     "observable":     "expected calibration error",
     "predicted":      "< 0.03",
+    "evidence_kind":  "novel_prediction",      # an agent has to say what was known beforehand
     "hypothesis_ids": ["H-001"],
 })
 # → ok | Registered prediction 'P-001'; read '< 0.03' as {"below": 0.03}
@@ -634,7 +635,7 @@ agent.set("prediction", "P-001", {
     "adjudication_rationale": {"text": "Close enough", "evidence_refs": ["OBS-001"]},
 })
 # → error | P-001 cannot be confirmed: observed 0.041 ± 0.002 is outside the predicted < 0.03.
-# Set it to refuted, or stressed if it is in tension rather than wrong
+# Set it to refuted
 ```
 
 A person who does the same gets a WARNING that says the same thing, and the verdict goes through.

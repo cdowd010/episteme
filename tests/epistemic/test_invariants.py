@@ -1249,4 +1249,4 @@ def test_each_stressed_prediction_is_flagged_on_its_own():
     stressed = [f for f in validate_coverage(graph) if "STRESSED" in f.message]
 
     assert [f.source for f in stressed] == ["predictions/P-1", "predictions/P-3"]
-    assert {f.severity for f in stressed} == {Severity.WARNING}
+    assert {f.severity for f in stressed} == {Severity.INFO}

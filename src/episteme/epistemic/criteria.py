@@ -9,10 +9,16 @@ or a range:
 
 ``below`` and ``above`` leave the bound itself out, ``at_most`` and
 ``at_least`` take it in. Short forms are read as well, such as ``"< 0.03"``,
-``"at least 0.8"``, ``"0.1 to 0.2"`` and ``"0.15 ± 0.01"``.
+``"at least 0.8"``, ``"0.1 to 0.2"`` and ``"0.15 ± 0.01"``. What looks like one
+of them but cannot be read, such as ``"< 5%"``, is refused: units belong in the
+prediction's ``observable``.
 
 Anything else, such as a sentence, is kept as it is. No verdict can then be
 checked against it.
+
+An observed value counts together with its uncertainty: it meets ``"< 0.03"``
+if all of ``observed ± uncertainty`` lies below 0.03, and fails it if none does.
+In between, it is too close to call.
 
 Pure functions. No I/O.
 """
@@ -20,13 +26,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 import json
-from math import isclose
+from math import isclose, sqrt
 import re
 from typing import TYPE_CHECKING
 
-from .evidence import as_number, deviation, standing_observations
-from .model import Prediction
+from .evidence import as_number, cited_ids, deviation, standing_observations
+from .model import Observation, Prediction
 
 if TYPE_CHECKING:
     from .ports import EpistemicGraphPort
@@ -46,7 +53,14 @@ UPPER = {"below": "<", "at_most": "≤"}
 _ROUNDING = 0.01
 """Relative difference allowed between an observation and a quoted value."""
 
-_NUMBER = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
+_ROUGHLY = 0.05
+"""The same for a value that was rounded to fewer digits."""
+
+_ABOUT = 0.1
+"""Relative difference allowed between an uncertainty and a quoted one."""
+
+_POSITIVE = r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
+_NUMBER = rf"[-+]?{_POSITIVE}"
 
 _SYMBOLS = {
     "<": "below", "<=": "at_most", "=<": "at_most", "≤": "at_most",
@@ -71,11 +85,17 @@ _BOUND = re.compile(
 _SPAN = re.compile(
     rf"^(?:between\s+({_NUMBER})\s+and\s+({_NUMBER})"
     rf"|(?:from\s+)?({_NUMBER})\s*(?:\bto\b|–|—)\s*({_NUMBER})"
+    rf"|({_POSITIVE})\s*-\s*({_POSITIVE})"
     rf"|\[\s*({_NUMBER})\s*,\s*({_NUMBER})\s*\])$",
     re.IGNORECASE,
 )
 _PLUS_MINUS = re.compile(rf"^({_NUMBER})\s*(?:±|\+/-|\+-)\s*({_NUMBER})$")
 _PLAIN = re.compile(rf"^{_NUMBER}$")
+
+_COMMA = re.compile(r"\d,\d")
+_ROUND_ABOUT = re.compile(rf"^(?:~|≈|∼|about|around|approx\.?|approximately|roughly)\s*({_NUMBER})$", re.I)
+_WITH_UNIT = re.compile(r"^(.*\d\.?)(\s*[%‰°]\S*|\s*[^\W\d]\S*(?:\s[^\W\d]\S*)?)$")
+"""Something that ends in a number, but for a unit of one or two words."""
 
 
 @dataclass(frozen=True)
@@ -218,45 +238,103 @@ def outcome(prediction: Prediction) -> Outcome | None:
 
 
 def observed_conflict(graph: EpistemicGraphPort, prediction: Prediction) -> str | None:
-    """Say how ``observed`` differs from the observations it is drawn from.
+    """Say how what a verdict takes as observed differs from its evidence.
 
-    ``observed`` is the value distilled from the observations, so it should
-    lie between the lowest and the highest of them, give or take their
-    uncertainties and rounding.
+    ``observed`` is distilled from the observations, so it should be what the
+    observation says if there is one, and lie between the lowest and the
+    highest if there are several. The same goes for its uncertainty. Several
+    observations may combine to a smaller one, but not to any smaller one,
+    and may lie further apart than each of them says.
 
     Args:
         graph: The graph holding the observations.
         prediction: The prediction.
 
     Returns:
-        str | None: What the observations say, if ``observed`` lies outside
-            them. ``None`` if it does not, or there is nothing to compare.
+        str | None: What the observations say, if ``observed`` or
+            ``observed_uncertainty`` does not follow from them. ``None`` if
+            they do, or there is nothing to compare.
     """
     observed = as_number(prediction.observed)
     if observed is None:
         return None
     measured = [
-        (value, as_number(obs.uncertainty) or 0.0)
-        for obs in standing_observations(graph, prediction)
-        if (value := as_number(obs.value)) is not None
+        (as_number(obs.value), as_number(obs.uncertainty) or None)
+        for obs in weighed(graph, prediction) if as_number(obs.value) is not None
     ]
     if not measured:
         return None
-    rounding = _ROUNDING * max(abs(value) for value, _ in measured)
-    low = min(value - uncertainty for value, uncertainty in measured) - rounding
-    high = max(value + uncertainty for value, uncertainty in measured) + rounding
-    if low <= observed <= high:
+    said = "the evidence says " + ", ".join(
+        describe_predicted(value, uncertainty) for value, uncertainty in sorted(
+            measured, key=lambda each: each[0]
+        )
+    )
+    low, high = (pick(value for value, _ in measured) for pick in (min, max))
+    slack = max(_ROUNDING * max(abs(low), abs(high)), _rounding_of(prediction.observed, observed))
+    if not low - slack <= observed <= high + slack:
+        return f"observed is {_show(prediction.observed)}, but {said}"
+
+    known = [uncertainty for _, uncertainty in measured if uncertainty]
+    if not known:
         return None
-    values = ", ".join(_show(value) for value in sorted(value for value, _ in measured))
-    return f"observed is {_show(prediction.observed)}, but the linked observations say {values}"
+    given = as_number(prediction.observed_uncertainty)
+    if given is None:
+        return f"no observed_uncertainty is given, but {said}"
+    widest = max(*known, high - low)
+    narrowest = 1 / sqrt(sum(uncertainty ** -2 for uncertainty in known))
+    if not (1 - _ABOUT) * narrowest <= given <= (1 + _ABOUT) * widest:
+        return f"observed_uncertainty is {_show(prediction.observed_uncertainty)}, but {said}"
+    return None
+
+
+def weighed(graph: EpistemicGraphPort, prediction: Prediction) -> list[Observation]:
+    """Return the observations that a verdict on a prediction rests on.
+
+    Those its rationale cites, or all there are if it cites none of them.
+    Retracted ones are left out.
+    """
+    standing = standing_observations(graph, prediction)
+    rationale = prediction.adjudication_rationale
+    cited = cited_ids(rationale) if rationale is not None else set()
+    return [obs for obs in standing if obs.id in cited] or standing
+
+
+def observed_in(graph: EpistemicGraphPort, prediction: Prediction) -> dict[str, object]:
+    """Return what a verdict leaves out that its evidence says.
+
+    Args:
+        graph: The graph holding the observations.
+        prediction: The prediction, with the verdict on it.
+
+    Returns:
+        dict[str, object]: ``observed`` and ``observed_uncertainty``, if they
+            are missing and a single observation gives them. Empty otherwise.
+    """
+    evidence = weighed(graph, prediction)
+    if len(evidence) != 1 or prediction.observed_uncertainty is not None:
+        return {}
+    [only] = evidence
+    if prediction.observed is None:
+        found = {"observed": only.value, "observed_uncertainty": only.uncertainty}
+    elif as_number(prediction.observed) is not None and prediction.observed == only.value:
+        found = {"observed_uncertainty": only.uncertainty}
+    else:
+        return {}
+    return {name: value for name, value in found.items() if value is not None}
 
 
 # ── Private helpers ───────────────────────────────────────────────
 
 
+def _rounding_of(given: object, number: float) -> float:
+    """Return how far a value may be off for having been rounded as it was given."""
+    exponent = Decimal(_show(given)).as_tuple().exponent
+    return min(0.5 * 10.0 ** exponent, _ROUGHLY * abs(number))
+
+
 def _read_text(text: str, uncertainty: object) -> Reading:
     """Read a predicted value written as text."""
-    stripped = " ".join(text.split())
+    stripped = " ".join(text.replace("\N{MINUS SIGN}", "-").split())
     if _PLAIN.match(stripped):
         number = _number(stripped)
         return Reading(number, uncertainty, f"read {text!r} as the number {_show(number)}")
@@ -274,13 +352,16 @@ def _read_text(text: str, uncertainty: object) -> Reading:
             number, spread,
             f"read {text!r} as predicted {_show(number)} with predicted_uncertainty {_show(spread)}",
         )
-    found = _BOUND.match(stripped)
-    if found:
+    span = None
+    if found := _BOUND.match(stripped):
         span = {(_SYMBOLS.get(found[1]) or _WORDS[found[1].lower()]): found[2]}
-    elif (found := _SPAN.match(stripped)):
+    elif found := _SPAN.match(stripped):
         low, high = (bound for bound in found.groups() if bound is not None)
         span = {"at_least": low, "at_most": high}
-    else:
+        if found[5] and _number(low) >= _number(high):
+            span = None     # such as "2024-06"
+    if span is None:
+        _refuse_near_miss(text, stripped)
         return Reading(
             text, uncertainty,
             "predicted is text, so no verdict can be checked against it. A number, "
@@ -288,6 +369,37 @@ def _read_text(text: str, uncertainty: object) -> Reading:
         )
     stored = _range(span, uncertainty)
     return Reading(stored, None, f"read {text!r} as {json.dumps(stored)}")
+
+
+def _refuse_near_miss(text: str, stripped: str) -> None:
+    """Refuse what was meant to be a number or a range, and would be kept as text.
+
+    Raises:
+        ValueError: Saying how to write it.
+    """
+    def readable(candidate: str) -> bool:
+        return any(
+            form.match(candidate) for form in (_PLAIN, _PLUS_MINUS, _BOUND, _SPAN, _ROUND_ABOUT)
+        )
+
+    if _COMMA.search(stripped):
+        found = _WITH_UNIT.match(stripped)
+        if readable(_COMMA.sub(lambda pair: pair[0].replace(",", "."), found[1] if found else stripped)):
+            raise ValueError(
+                f"A comma in a number can mean two things: write {text!r} without one"
+            )
+    if found := _ROUND_ABOUT.match(stripped):
+        raise ValueError(
+            f"{text!r} does not say how near is near enough: write \"{found[1]} ± ...\", or a range"
+        )
+    if (found := _WITH_UNIT.match(stripped)) and readable(value := found[1].strip()):
+        unit = found[2].strip()
+        if _PLAIN.match(value) and found[2] == unit and unit[0] not in "%‰°":
+            return      # such as "3D"
+        raise ValueError(
+            f"Leave the unit out of {text!r}, so that it can be compared: write {value!r}, "
+            f"and say in 'observable' that it is in {unit!r}"
+        )
 
 
 def _range(value: Mapping[str, object], uncertainty: object) -> dict[str, float]:
@@ -390,6 +502,8 @@ __all__ = [
     "checkable",
     "describe_predicted",
     "observed_conflict",
+    "observed_in",
     "outcome",
     "read_predicted",
+    "weighed",
 ]

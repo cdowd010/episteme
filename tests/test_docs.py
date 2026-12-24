@@ -116,7 +116,8 @@ def test_the_readme_shows_what_really_happens(tmp_path, monkeypatch):
     # The other hypothesis in the picture.
     agent = ep.connect(agent_id="claude", agent_rules=True)
     agent.register_hypothesis("H-3", "The water gets too warm in summer")
-    agent.register_prediction("P-3", "water temperature in July, in °C", "> 20", hypothesis_ids=["H-3"])
+    agent.register_prediction("P-3", "water temperature in July, in °C", "> 20", hypothesis_ids=["H-3"],
+                              evidence_kind="novel_prediction")
     agent.register_analysis("AN-1", path="temperature.py")
     agent.record_run(
         "AN-1", 17.8, observation_id="O-3", description="Mean of July", predictions=["P-3"], git_sha="4f1c2ab",

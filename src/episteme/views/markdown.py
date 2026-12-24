@@ -217,6 +217,7 @@ _DRAWN = 40
 _STYLES = {
     "confirmed": "fill:#dcfce7,stroke:#16a34a",
     "stressed": "fill:#fef9c3,stroke:#ca8a04",
+    "inconclusive": "fill:#e0e7ff,stroke:#6366f1",
     "refuted": "fill:#fee2e2,stroke:#dc2626",
     "open": "fill:#f3f4f6,stroke:#9ca3af",
     "withdrawn": "fill:#f3f4f6,stroke:#d1d5db,color:#9ca3af,stroke-dasharray:4",

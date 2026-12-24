@@ -36,7 +36,7 @@ from .agent_rules import RESULT_ALONE, objection
 from .schema import describe_queries, describe_resource
 from .search import search
 from .validate import validate_project
-from ..epistemic.criteria import read_predicted
+from ..epistemic.criteria import describe_predicted, observed_in, read_predicted
 from ..epistemic.codec import (
     build_entity,
     content_hash,
@@ -52,7 +52,7 @@ from ..epistemic.codec import (
 from ..epistemic.evidence import ADJUDICATED, parties, verdict_hash
 from ..epistemic.history import Changes, changes_between, visible_changes
 from ..epistemic.links import forward_fields, outgoing
-from ..epistemic.model import Review
+from ..epistemic.model import Prediction, Review
 from ..epistemic.naming import new_id
 from ..epistemic.ports import (
     EpistemicGraphPort,
@@ -60,7 +60,7 @@ from ..epistemic.ports import (
     GraphValidator,
     TransactionLog,
 )
-from ..epistemic.types import Finding, Severity
+from ..epistemic.types import Finding, MeasurementRegime, Severity
 from ..epistemic.errors import EpistemicError
 
 
@@ -934,6 +934,14 @@ class Gateway:
             ):
                 changes[date_field] = date.today().isoformat()
         updated = self._build(resource, {**current, **changes})
+        if resource == "prediction" and "adjudication_rationale" in changes:
+            found = _observed_in(graph, updated)
+            if found:
+                changes.update(found)
+                mutation = replace(mutation, payload=changes)
+                updated = self._build(resource, {**current, **changes})
+                taken = describe_predicted(updated.observed, updated.observed_uncertainty)
+                note = "; ".join(filter(None, (note, f"took observed {taken} from the evidence")))
         self._stamp_author(updated, spec, changes, registering=False)
         return self._made_step(
             graph, mutation, getattr(graph, spec.update_method)(updated),
@@ -1479,6 +1487,18 @@ def _read_prediction(
     if "predicted_uncertainty" in payload or reading.uncertainty != uncertainty:
         read["predicted_uncertainty"] = reading.uncertainty
     return read, reading.note if "predicted" in payload else None
+
+
+def _observed_in(graph: EpistemicGraphPort, prediction: Prediction) -> dict[str, object]:
+    """Return what a verdict leaves out that the evidence it cites says."""
+    if (
+        prediction.status not in ADJUDICATED
+        or prediction.measurement_regime != MeasurementRegime.MEASURED
+    ):
+        return {}
+    return {
+        name: serialize_value(value) for name, value in observed_in(graph, prediction).items()
+    }
 
 
 def _without_acceptances(

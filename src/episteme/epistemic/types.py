@@ -228,6 +228,9 @@ class PredictionStatus(Enum):
         Evidence introduces tension but does not yet decisively refute it.
     REFUTED:
         Evidence contradicts the prediction.
+    INCONCLUSIVE:
+        There is evidence, and it cannot tell. The outcome is too close to
+        call, or the test turned out not to be a fair one.
     PENDING:
         Awaiting decisive evidence.
     NOT_YET_TESTABLE:
@@ -239,6 +242,7 @@ class PredictionStatus(Enum):
     CONFIRMED = "confirmed"
     STRESSED = "stressed"
     REFUTED = "refuted"
+    INCONCLUSIVE = "inconclusive"
     PENDING = "pending"
     NOT_YET_TESTABLE = "not_yet_testable"
     SUPERSEDED = "superseded"
@@ -459,6 +463,7 @@ PREDICTION_TRANSITIONS: dict[PredictionStatus, frozenset[PredictionStatus]] = {
         PredictionStatus.CONFIRMED,
         PredictionStatus.STRESSED,
         PredictionStatus.REFUTED,
+        PredictionStatus.INCONCLUSIVE,
         PredictionStatus.NOT_YET_TESTABLE,
         PredictionStatus.SUPERSEDED,
     }),
@@ -469,17 +474,27 @@ PREDICTION_TRANSITIONS: dict[PredictionStatus, frozenset[PredictionStatus]] = {
     PredictionStatus.CONFIRMED: frozenset({
         PredictionStatus.STRESSED,
         PredictionStatus.REFUTED,
+        PredictionStatus.INCONCLUSIVE,
         PredictionStatus.PENDING,           # re-evaluation
         PredictionStatus.SUPERSEDED,
     }),
     PredictionStatus.STRESSED: frozenset({
         PredictionStatus.CONFIRMED,
         PredictionStatus.REFUTED,
+        PredictionStatus.INCONCLUSIVE,
         PredictionStatus.PENDING,           # re-evaluation
         PredictionStatus.SUPERSEDED,
     }),
+    PredictionStatus.INCONCLUSIVE: frozenset({
+        PredictionStatus.CONFIRMED,         # more evidence settled it
+        PredictionStatus.STRESSED,
+        PredictionStatus.REFUTED,
+        PredictionStatus.PENDING,
+        PredictionStatus.SUPERSEDED,        # replaced by a sharper test
+    }),
     # Not SUPERSEDED: a better prediction does not undo the refutation of this one.
     PredictionStatus.REFUTED: frozenset({
+        PredictionStatus.INCONCLUSIVE,      # the evidence was not that clear after all
         PredictionStatus.PENDING,           # re-test with new evidence
     }),
     PredictionStatus.SUPERSEDED: frozenset(),   # terminal

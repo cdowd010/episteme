@@ -26,9 +26,11 @@ from episteme.epistemic.types import (
     MeasurementRegime,
     ObservationStatus,
     PredictionStatus,
+    Severity,
 )
 
 CONFIRMED, REFUTED = PredictionStatus.CONFIRMED, PredictionStatus.REFUTED
+STRESSED, INCONCLUSIVE = PredictionStatus.STRESSED, PredictionStatus.INCONCLUSIVE
 
 
 def said(graph, about, phrase):
@@ -68,15 +70,30 @@ def judge(graph, status, cite=(), **fields):
 # ── The verdict and the numbers ───────────────────────────────────
 
 
+# 0.02 is far from the predicted 0.15, 0.16 is close to it, and 0.19 is in between.
 @pytest.mark.parametrize("status, observed, contradicted", [
-    (CONFIRMED, 0.02, True), (CONFIRMED, 0.16, False), (CONFIRMED, 0.19, False),
-    (REFUTED, 0.02, False), (REFUTED, 0.16, True), (REFUTED, 0.19, False),
+    (CONFIRMED, 0.02, True), (CONFIRMED, 0.16, False), (CONFIRMED, 0.19, True),
+    (STRESSED, 0.02, True), (STRESSED, 0.16, False), (STRESSED, 0.19, False),
+    (INCONCLUSIVE, 0.02, True), (INCONCLUSIVE, 0.16, False), (INCONCLUSIVE, 0.19, False),
+    (REFUTED, 0.02, False), (REFUTED, 0.16, True), (REFUTED, 0.19, True),
 ])
 def test_a_verdict_the_numbers_speak_against(status, observed, contradicted):
     graph = judge(
         start(predicted_uncertainty=0.012), status, observed=observed, observed_uncertainty=0.009
     )
-    assert bool(said(graph, "predictions/P-1", "combined uncertainties apart")) is contradicted
+    found = said(graph, "predictions/P-1", "combined uncertainties apart")
+    assert bool(found) is contradicted
+    assert bool(found and "'inconclusive' is for" in found[0]) is (contradicted and observed == 0.19)
+
+
+@pytest.mark.parametrize("predicted, severity", [
+    ("three times as many", Severity.INFO), ("about 3 times as many", Severity.WARNING),
+])
+def test_a_verdict_that_nothing_could_check_is_pointed_out(predicted, severity):
+    graph = judge(start(predicted=predicted), CONFIRMED)
+    [finding] = [f for f in validate_all(graph) if "nothing could check" in f.message]
+    assert finding.severity == severity
+    assert not said(judge(start(predicted=predicted), INCONCLUSIVE), "predictions/P-1", "could check")
 
 
 @pytest.mark.parametrize("fields", [
@@ -104,21 +121,21 @@ def test_yes_or_no_predictions(status, observed, contradicted):
 
 
 @pytest.mark.parametrize("observed, supported", [
-    (0.02, True), (0.025, True), (0.0202, True), (0.035, True), (0.15, False), (0.0, False),
+    (0.02, True), (0.025, True), (0.0302, True), (0.035, False), (0.15, False), (0.0, False),
 ])
 def test_the_quoted_value_has_to_come_from_the_observations(observed, supported):
     graph = observe(start(), value=0.02, uncertainty=0.005)
     graph = observe(graph, "O-2", value=0.03, uncertainty=0.005)
     graph = observe(graph, "O-3", value="hard to read")
-    graph = revise(graph, observed=observed)
-    assert bool(said(graph, "predictions/P-1", "linked observations say")) is not supported
+    graph = revise(graph, observed=observed, observed_uncertainty=0.004)
+    assert bool(said(graph, "predictions/P-1", "the evidence says")) is not supported
 
 
 def test_a_retracted_observation_supports_nothing():
     graph = observe(observe(start(), value=0.15), "O-2", value=0.02)
     graph = graph.transition_observation("O-1", ObservationStatus.RETRACTED)
     graph = revise(graph, observed=0.15)
-    assert said(graph, "predictions/P-1", "linked observations say 0.02")
+    assert said(graph, "predictions/P-1", "the evidence says 0.02")
 
 
 # ── What a refutation leads to ────────────────────────────────────
@@ -241,6 +258,46 @@ def test_claiming_less_is_not_held_against_anyone():
     graph = observe(start(**made))
     assert changed_terms(revise(graph, **modest).predictions["P-1"]) == {}
     assert set(changed_terms(revise(graph, **bold).predictions["P-1"])) == set(bold)
+
+
+# ── What the hypothesis said ──────────────────────────────────────
+
+
+def reworded(graph, **fields):
+    return graph.update_hypothesis(replace(graph.hypotheses["H-1"], **fields))
+
+
+def test_a_hypothesis_can_change_until_a_prediction_of_it_is_decided():
+    graph = reworded(observe(start()), statement="better", assumptions=set())
+    graph = judge(graph, REFUTED)
+    assert not said(graph, "hypotheses/H-1", "decided")
+    assert "It said 'better'" in said(reworded(graph, statement="best"), "hypotheses/H-1", "Reworded")[0]
+
+
+@pytest.mark.parametrize("status", [CONFIRMED, STRESSED, INCONCLUSIVE, REFUTED])
+def test_a_hypothesis_reworded_after_a_verdict_is_pointed_out(status):
+    graph = reworded(judge(observe(start()), status), statement="h, mostly")
+    [message] = said(graph, "hypotheses/H-1", "Reworded")
+    assert "after P-1 was decided" in message and "'h'" in message
+    assert not said(reworded(graph, statement="h"), "hypotheses/H-1", "Reworded")
+
+
+def test_an_assumption_dropped_after_a_verdict_is_named():
+    graph = reworded(judge(observe(start()), CONFIRMED), assumptions=set())
+    assert "A-1, which it rested on when P-1 was decided" in \
+        said(graph, "hypotheses/H-1", "No longer names")[0]
+
+
+def test_what_was_tested_first_is_what_counts():
+    graph = reworded(judge(observe(start()), CONFIRMED), statement="second")
+    graph = graph.register_prediction(Prediction("P-2", "y", 1, hypothesis_ids={"H-1"}))
+    graph = graph.update_prediction(replace(
+        graph.predictions["P-2"], status=REFUTED, observed=5,
+        adjudication_rationale=AdjudicationRationale("because"),
+    ))
+    graph = judge(graph, REFUTED)
+    [message] = said(graph, "hypotheses/H-1", "Reworded")
+    assert "after P-1 was decided. It said 'h'" in message
 
 
 # ── What came first ───────────────────────────────────────────────

@@ -16,7 +16,9 @@ from itertools import combinations
 
 from . import _invariants_adjudication
 from .criteria import checkable
-from .evidence import awaiting_review, current_review, evidence_drift, stale_parameters
+from .evidence import (
+    ADJUDICATED, awaiting_review, current_review, evidence_drift, stale_parameters,
+)
 from .types import (
     AssumptionId,
     AssumptionStatus,
@@ -103,8 +105,8 @@ def validate_tier_constraints(graph: EpistemicGraphPort, only: Scope | None = No
     - ``CONDITIONAL`` predictions should declare at least one assumption in
       ``conditional_on``. Violation severity: WARNING.
     - For ``MEASURED`` regime, an ``observed`` value is required once the
-      prediction reaches an adjudicated status (CONFIRMED, STRESSED, or
-      REFUTED). Violation severity: CRITICAL.
+      prediction reaches an adjudicated status (see ``evidence.ADJUDICATED``).
+      Violation severity: CRITICAL.
     - For ``BOUND_ONLY`` regime, an ``observed_bound`` is required once
       adjudicated. Violation severity: CRITICAL.
 
@@ -135,11 +137,7 @@ def validate_tier_constraints(graph: EpistemicGraphPort, only: Scope | None = No
                 "nor free parameters: expected at least one source of conditionality",
             ))
 
-        requires_recorded_evidence = pred.status in {
-            PredictionStatus.CONFIRMED,
-            PredictionStatus.STRESSED,
-            PredictionStatus.REFUTED,
-        }
+        requires_recorded_evidence = pred.status in ADJUDICATED
 
         if (
             requires_recorded_evidence
@@ -254,15 +252,16 @@ def validate_separated_evidence(graph: EpistemicGraphPort, only: Scope | None = 
     return findings
 
 
-@reads(hypothesis=(), assumption=(), prediction=())
+@reads(hypothesis=("~hypothesis_ids:analyses",), assumption=(), prediction=())
 def validate_coverage(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
     """Check for analysis and prediction coverage gaps across the graph.
 
     Reports advisory findings for structural blind spots:
 
-    - ``QUANTITATIVE`` hypotheses with no linked analyses (INFO).
+    - ``QUANTITATIVE`` hypotheses with no analyses linked to them or to a
+      prediction that follows from them (INFO).
     - ``EMPIRICAL`` assumptions with no ``falsifiable_consequence`` (WARNING).
-    - Any predictions in ``STRESSED`` status requiring vigilance (WARNING).
+    - Any predictions in ``STRESSED`` status requiring vigilance (INFO).
 
     Args:
         graph: The epistemic graph to validate.
@@ -274,7 +273,13 @@ def validate_coverage(graph: EpistemicGraphPort, only: Scope | None = None) -> l
     findings: list[Finding] = []
 
     for cid, hypothesis in each(graph, "hypothesis", only):
-        if hypothesis.category == HypothesisCategory.QUANTITATIVE and not hypothesis.analyses:
+        if (
+            hypothesis.category == HypothesisCategory.QUANTITATIVE and not hypothesis.analyses
+            and not any(
+                graph.predictions[pid].analyses
+                for pid in links.ids(graph, ("hypothesis", cid), "~hypothesis_ids", "prediction")
+            )
+        ):
             findings.append(Finding(
                 Severity.INFO,
                 f"hypotheses/{cid}",
@@ -292,7 +297,7 @@ def validate_coverage(graph: EpistemicGraphPort, only: Scope | None = None) -> l
     for pid, prediction in each(graph, "prediction", only):
         if prediction.status == PredictionStatus.STRESSED:
             findings.append(Finding(
-                Severity.WARNING,
+                Severity.INFO,
                 f"predictions/{pid}",
                 "STRESSED prediction requiring vigilance",
             ))
@@ -376,11 +381,12 @@ def validate_retracted_hypothesis_citations(graph: EpistemicGraphPort, only: Sco
     """Flag predictions or hypotheses that still cite a retracted hypothesis.
 
     Retracted hypotheses are invalidated assertions that should not be relied
-    upon. Active predictions (PENDING, CONFIRMED, STRESSED, NOT_YET_TESTABLE)
-    and active hypotheses (ACTIVE, REVISED, DEFERRED) citing a retracted
-    hypothesis are CRITICAL. They need remediation. Terminal predictions
-    (REFUTED, SUPERSEDED) and terminal hypotheses (RETRACTED) are downgraded
-    to INFO since they are historical records requiring no action.
+    upon. Predictions that are open (PENDING, NOT_YET_TESTABLE) or CONFIRMED,
+    and active hypotheses (ACTIVE, REVISED, DEFERRED), citing a retracted
+    hypothesis are CRITICAL. They need remediation. Predictions that lend it no
+    support (REFUTED, STRESSED, INCONCLUSIVE, SUPERSEDED) and terminal
+    hypotheses (RETRACTED) are downgraded to INFO: they are part of the record
+    of how it fell, and nothing has to be done about them.
 
     Args:
         graph: The epistemic graph to validate.
@@ -391,7 +397,10 @@ def validate_retracted_hypothesis_citations(graph: EpistemicGraphPort, only: Sco
             hypothesis to a retracted hypothesis.
     """
     findings: list[Finding] = []
-    terminal_pred_statuses = {PredictionStatus.REFUTED, PredictionStatus.SUPERSEDED}
+    unsupportive = {
+        PredictionStatus.REFUTED, PredictionStatus.STRESSED, PredictionStatus.INCONCLUSIVE,
+        PredictionStatus.SUPERSEDED,
+    }
     terminal_hyp_statuses = {HypothesisStatus.RETRACTED}
 
     # One finding per link, so that repairing links one at a time removes
@@ -399,13 +408,16 @@ def validate_retracted_hypothesis_citations(graph: EpistemicGraphPort, only: Sco
     for pid, pred in each(graph, "prediction", only):
         for cited in sorted(_retracted(graph, pred.hypothesis_ids)):
             severity = (
-                Severity.INFO if pred.status in terminal_pred_statuses
+                Severity.INFO if pred.status in unsupportive
                 else Severity.CRITICAL
             )
             findings.append(Finding(
                 severity,
                 f"predictions/{pid}",
-                f"Prediction cites retracted hypothesis(s): {cited}",
+                f"Prediction cites retracted hypothesis(s): {cited}"
+                if severity == Severity.INFO else
+                f"Prediction cites retracted hypothesis(s): {cited}. If another hypothesis took "
+                f"its place, register the prediction for that one with 'supersedes'",
             ))
     for cid, hypothesis in each(graph, "hypothesis", only):
         for dep in sorted(_retracted(graph, hypothesis.depends_on)):
@@ -585,24 +597,24 @@ def validate_stress_criteria(graph: EpistemicGraphPort, only: Scope | None = Non
     ambiguous. Making the researcher declare ``stress_criteria`` upfront
     (what evidence would constitute tension without full refutation)
     ensures the adjudication is explicit and auditable rather than
-    ad-hoc. Severity: WARNING.
+    ad-hoc. Severity: INFO, since it cannot be made up for afterwards.
 
     Args:
         graph: The epistemic graph to validate.
         only: Only these records, or ``None`` for all of them (see ``scope.each``).
 
     Returns:
-        list[Finding]: One WARNING per STRESSED prediction missing
+        list[Finding]: One INFO per STRESSED prediction missing
             ``stress_criteria``.
     """
     findings: list[Finding] = []
     for pid, pred in each(graph, "prediction", only):
         if pred.status == PredictionStatus.STRESSED and not pred.stress_criteria:
             findings.append(Finding(
-                Severity.WARNING,
+                Severity.INFO,
                 f"predictions/{pid}",
-                "STRESSED prediction has no stress_criteria: the boundary "
-                "between CONFIRMED and STRESSED should be declared explicitly",
+                "STRESSED prediction has no stress_criteria: nothing said beforehand "
+                "what would count as tension",
             ))
     return findings
 
@@ -612,7 +624,8 @@ def validate_retracted_observation_citations(graph: EpistemicGraphPort, only: Sc
     """Flag observations that still link to retracted hypotheses or retracted observations linked to predictions.
 
     If an observation's ``related_hypotheses`` includes hypotheses that have been
-    retracted, the observation's interpretation may be compromised.
+    retracted, that is worth knowing when reading it, and no more than that:
+    observations are often what a hypothesis is retracted for (INFO).
     Also flags observations in RETRACTED status that are still linked to
     predictions. Active predictions (PENDING, CONFIRMED, STRESSED,
     NOT_YET_TESTABLE) are WARNING; terminal predictions (REFUTED, SUPERSEDED)
@@ -631,7 +644,7 @@ def validate_retracted_observation_citations(graph: EpistemicGraphPort, only: Sc
         cited = _retracted(graph, obs.related_hypotheses)
         if cited:
             findings.append(Finding(
-                Severity.WARNING,
+                Severity.INFO,
                 f"observations/{oid}",
                 f"Observation references retracted hypothesis(s): {sorted(cited)}",
             ))
@@ -1202,10 +1215,9 @@ def validate_adjudication_has_observations(graph: EpistemicGraphPort, only: Scop
             ``observations``.
     """
     findings: list[Finding] = []
-    adjudicated = {PredictionStatus.CONFIRMED, PredictionStatus.STRESSED, PredictionStatus.REFUTED}
     for pid, pred in each(graph, "prediction", only):
         if (
-            pred.status in adjudicated
+            pred.status in ADJUDICATED
             and pred.measurement_regime != MeasurementRegime.UNMEASURED
             and not pred.observations
         ):
@@ -1243,9 +1255,8 @@ def validate_adjudication_rationale(graph: EpistemicGraphPort, only: Scope | Non
             is missing, cites nothing, or cites evidence that has changed.
     """
     findings: list[Finding] = []
-    adjudicated = {PredictionStatus.CONFIRMED, PredictionStatus.STRESSED, PredictionStatus.REFUTED}
     for pid, pred in each(graph, "prediction", only):
-        if pred.status not in adjudicated:
+        if pred.status not in ADJUDICATED:
             continue
         rationale = pred.adjudication_rationale
         if rationale is None or not rationale.text.strip():

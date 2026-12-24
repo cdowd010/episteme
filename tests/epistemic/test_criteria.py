@@ -57,7 +57,7 @@ def test_a_number_written_as_text_is_a_number():
 
 
 def test_text_that_is_no_claim_on_a_number_is_kept_and_said_to_be_uncheckable():
-    for text in ("goes up", "> 80%", "positive"):
+    for text in ("goes up", "mostly green", "3D structure"):
         reading = read_predicted(text)
         assert reading.predicted == text
         assert "no verdict can be checked" in reading.note
@@ -181,12 +181,20 @@ def test_observed_has_to_lie_among_the_observations_it_is_drawn_from():
         ))
     graph = graph.transition_observation("O-3", ObservationStatus.RETRACTED)
 
-    def conflict(observed):
+    def conflict(observed, uncertainty=0.01):
         prediction = Prediction(
-            "P-1", "y", {"below": 1}, observed=observed, observations={"O-1", "O-2", "O-3"},
+            "P-1", "y", {"below": 1}, observed=observed, observed_uncertainty=uncertainty,
+            observations={"O-1", "O-2", "O-3"},
         )
         return observed_conflict(graph, prediction)
 
-    assert conflict(0.41) is None and conflict(0.432) is None
+    assert conflict(0.41) is None and conflict(0.4) is None
     assert conflict(None) is None and conflict("low") is None
-    assert conflict(9.0) == "observed is 9.0, but the linked observations say 0.4, 0.42"
+    said = "the evidence says 0.4 ± 0.01, 0.42 ± 0.01"
+    assert conflict(9.0) == f"observed is 9.0, but {said}"
+    assert conflict(0.432) == f"observed is 0.432, but {said}"
+    # Two of them together can be a bit more precise than each, or as far off as they are apart.
+    assert conflict(0.41, 0.0071) is None and conflict(0.41, 0.02) is None
+    assert conflict(0.41, 0.001) == f"observed_uncertainty is 0.001, but {said}"
+    assert conflict(0.41, 0.5) == f"observed_uncertainty is 0.5, but {said}"
+    assert conflict(0.41, None) == f"no observed_uncertainty is given, but {said}"

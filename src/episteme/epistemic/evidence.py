@@ -11,6 +11,7 @@ Pure functions. No I/O.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import replace
 from math import hypot, isfinite
 from typing import TYPE_CHECKING
@@ -64,7 +65,11 @@ _VERDICT = (
 
 ADJUDICATED = frozenset({
     PredictionStatus.CONFIRMED, PredictionStatus.STRESSED, PredictionStatus.REFUTED,
+    PredictionStatus.INCONCLUSIVE,
 })
+"""Statuses that say what the evidence on a prediction comes to."""
+
+SETTLED = ADJUDICATED - {PredictionStatus.INCONCLUSIVE}
 """Statuses that pass judgement on a prediction."""
 
 
@@ -228,6 +233,43 @@ def changed_terms(prediction: Prediction) -> dict[str, tuple[object, object]]:
         and content_hash(then[name]) != content_hash(now[name])
         and not _is_more_modest(name, then[name], now[name])
     }
+
+
+def current_grounds(graph: EpistemicGraphPort, prediction: Prediction) -> dict[str, object]:
+    """Return what a prediction's hypotheses say and assume at present.
+
+    Args:
+        graph: The graph holding the hypotheses.
+        prediction: The prediction.
+
+    Returns:
+        dict[str, object]: ``statement`` and ``assumptions`` by hypothesis ID.
+    """
+    return {
+        hid: {
+            "statement": graph.hypotheses[hid].statement,
+            "assumptions": sorted(graph.hypotheses[hid].assumptions),
+        }
+        for hid in sorted(prediction.hypothesis_ids) if hid in graph.hypotheses
+    }
+
+
+def tests_decided(graph: EpistemicGraphPort, hid: str, predictions: Iterable[str]) -> list[str]:
+    """Return the predictions that were decided on what a hypothesis said then.
+
+    Args:
+        graph: The graph holding the predictions.
+        hid: ID of the hypothesis.
+        predictions: IDs of the predictions that follow from it.
+
+    Returns:
+        list[str]: Their IDs, in the order they were registered.
+    """
+    decided = [graph.predictions[pid] for pid in predictions]
+    return [
+        pred.id for pred in sorted(decided, key=lambda pred: (pred.sequence or 0, pred.id))
+        if hid in pred.grounds
+    ]
 
 
 def deviation(prediction: Prediction) -> float | None:
@@ -453,6 +495,7 @@ def _find_evidence(
 __all__ = [
     "ADJUDICATED",
     "awaiting_review",
+    "current_grounds",
     "current_review",
     "parties",
     "verdict_hash",
@@ -469,4 +512,5 @@ __all__ = [
     "prediction_terms",
     "stale_parameters",
     "standing_observations",
+    "tests_decided",
 ]
