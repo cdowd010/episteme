@@ -1,7 +1,9 @@
 """Where a project stands: what someone arriving at it needs to read first.
 
-Short enough for an agent to read at the start of every session. Each
-section holds the most telling entries, and says how many it left out.
+First what was found, then what the project holds and what it has dropped,
+then what is waiting to be done. Short enough for an agent to read at the start
+of every session. Each section holds the most telling entries, and says how
+many it left out.
 """
 from __future__ import annotations
 
@@ -12,10 +14,11 @@ from datetime import datetime
 from ..epistemic.codec import COLLECTIONS
 from ..epistemic.criteria import describe_predicted, outcome
 from ..epistemic.evidence import standing_observations
-from ..epistemic.model import Hypothesis, Objective, Prediction
+from ..epistemic.model import Discovery, Hypothesis, Objective, Prediction
 from ..epistemic.overview import SETTLED, Overview, overview_of
 from ..epistemic.ports import EpistemicGraphPort
-from ..epistemic.types import Finding, HypothesisStatus, Severity
+from ..epistemic.reviews import decided_by, objections, target_of
+from ..epistemic.types import Finding, HypothesisStatus, PredictionStatus, Severity
 from .evidence import describe_evidence, evidence_summary
 from .health import group_findings, summarize_findings
 from .review import lay_out
@@ -32,11 +35,13 @@ class Line:
         id: The entity's ID.
         text: What it is, in a few words.
         detail: How it stands, if there is more to say.
+        source: Whose claim it is, if the record says so, such as a paper's.
     """
 
     id: str
     text: str
     detail: str = ""
+    source: str = ""
 
 
 @dataclass(frozen=True)
@@ -98,9 +103,17 @@ def brief(
         lines = [line(graph, collection[identifier]) for identifier in first]
         return Section(title, lines, overview.count(name) - len(lines))
 
+    disputed = [note.about for note in overview.first("objections", shown)]
     sections = [
+        listed("Discoveries", "discoveries", "discovery", _discovery),
         listed("Aims", "aims", "objective", _aim),
         listed("Hypotheses", "hypotheses", "hypothesis", _hypothesis),
+        listed("Dropped or replaced", "dropped", "hypothesis", _dropped),
+        Section(
+            "Open objections", [_objection(graph, identifier) for identifier in disputed],
+            overview.count("objections") - len(disputed),
+        ),
+        listed("Inconclusive", "inconclusive", "prediction", _inconclusive),
         listed("Awaiting a verdict", "awaiting_verdict", "prediction", _awaiting_verdict),
         listed("Awaiting evidence", "awaiting_evidence", "prediction", _awaiting_evidence),
         listed("Awaiting review", "awaiting_review", "prediction", _awaiting_review),
@@ -130,7 +143,11 @@ def format_brief(summary: Brief) -> dict[str, object]:
     for section in summary.sections:
         key = section.title.lower().replace(" ", "_")
         data[key] = [
-            {"id": line.id, "text": line.text, **({"detail": line.detail} if line.detail else {})}
+            {
+                "id": line.id, "text": line.text,
+                **({"detail": line.detail} if line.detail else {}),
+                **({"source": line.source} if line.source else {}),
+            }
             for line in section.lines
         ]
         if section.more:
@@ -145,6 +162,10 @@ def _section(title: str, lines: list[Line], shown: int) -> Section:
     return Section(title, lines[:shown], max(0, len(lines) - shown))
 
 
+def _discovery(graph: EpistemicGraphPort, discovery: Discovery) -> Line:
+    return Line(discovery.id, discovery.title, f"{discovery.date}: {_shortened(discovery.summary)}")
+
+
 def _aim(graph: EpistemicGraphPort, objective: Objective) -> Line:
     return Line(objective.id, objective.title, objective.kind.value)
 
@@ -152,7 +173,55 @@ def _aim(graph: EpistemicGraphPort, objective: Objective) -> Line:
 def _hypothesis(graph: EpistemicGraphPort, hypothesis: Hypothesis) -> Line:
     evidence = describe_evidence(evidence_summary(graph, hypothesis.id)).rstrip(".")
     status = "" if hypothesis.status == HypothesisStatus.ACTIVE else f"{hypothesis.status.value}. "
-    return Line(hypothesis.id, hypothesis.statement, status + evidence)
+    return Line(hypothesis.id, hypothesis.statement, status + evidence, hypothesis.source or "")
+
+
+def _dropped(graph: EpistemicGraphPort, hypothesis: Hypothesis) -> Line:
+    """Say why a hypothesis is out of play: what replaced it, or what refuted it."""
+    refuted = [
+        prediction for owner, pid, _ in sorted(graph.referrers("hypothesis", hypothesis.id))
+        if owner == "prediction"
+        and (prediction := graph.predictions[pid]).status == PredictionStatus.REFUTED
+    ]
+    reasons = [f"replaced by {hypothesis.superseded_by}"] if hypothesis.superseded_by else []
+    reasons += [f"{prediction.id} refuted: {_result(prediction)}" for prediction in refuted[:2]]
+    if len(refuted) > 2:
+        reasons.append(f"{len(refuted) - 2} more refuted")
+    if not reasons:
+        reasons = [f"{hypothesis.status.value}, though no prediction was refuted"]
+    return Line(
+        hypothesis.id, hypothesis.statement, "; ".join(reasons), hypothesis.source or "",
+    )
+
+
+def _objection(graph: EpistemicGraphPort, identifier: str) -> Line:
+    """Say who objects to what, and whether that was answered."""
+    review = graph.reviews.get(identifier) or next(
+        held for held in objections(graph, "prediction", identifier) if not held.id
+    )
+    resource, about = target_of(review)
+    if review.reply:
+        answer = f"{review.replied_by or 'Someone'} replied: {_shortened(review.reply)}"
+    else:
+        author = decided_by(graph.predictions[about]) if resource == "prediction" else None
+        answer = f"{author} has not replied" if author else "no reply yet"
+    return Line(
+        identifier, f"{review.by or 'Someone'} objects to {about}: {_shortened(review.note)}",
+        answer,
+    )
+
+
+def _inconclusive(graph: EpistemicGraphPort, prediction: Prediction) -> Line:
+    return Line(prediction.id, _claim(prediction), _result(prediction))
+
+
+def _result(prediction: Prediction) -> str:
+    """Say how a prediction came out, in numbers if it can be, or in the words given for it."""
+    reading = outcome(prediction)
+    if reading is not None:
+        return reading.text
+    rationale = prediction.adjudication_rationale
+    return _shortened(rationale.text) if rationale else "no reason given"
 
 
 def _awaiting_verdict(graph: EpistemicGraphPort, prediction: Prediction) -> Line:
@@ -207,11 +276,27 @@ def _recent(recent: Iterable[Mapping[str, object]]) -> list[Line]:
 
 
 def _local(when: object) -> str:
-    """A logged time in local time, to the minute, as ``episteme history`` shows it."""
     try:
-        return f"{datetime.fromisoformat(str(when)).astimezone():%Y-%m-%d %H:%M}"
+        return local_time(str(when))
     except ValueError:
         return str(when or "")
+
+
+def local_time(when: str) -> str:
+    """Return a logged time in local time, to the minute, and say which that is."""
+    here = datetime.fromisoformat(when).astimezone()
+    sign, minutes = "+", int(here.utcoffset().total_seconds() // 60)
+    if minutes < 0:
+        sign, minutes = "-", -minutes
+    hours, rest = divmod(minutes, 60)
+    zone = f"UTC{sign}{hours}" + (f":{rest:02}" if rest else "") if minutes else "UTC"
+    return f"{here:%Y-%m-%d %H:%M} {zone}"
+
+
+def _shortened(text: str | None, most: int = 200) -> str:
+    """Return the beginning of a text, on one line, cut between words."""
+    text = " ".join((text or "").split())
+    return text if len(text) <= most else text[:most].rsplit(" ", 1)[0] + " …"
 
 
 # ── The headline ─────────────────────────────────────────────────
@@ -220,15 +305,22 @@ def _local(when: object) -> str:
 def _headline(graph: EpistemicGraphPort, overview: Overview, findings: list[Finding]) -> str:
     counts = {status.value: overview.count(status.value) for status in SETTLED}
     counts["pending"] = overview.count("awaiting_verdict") + overview.count("awaiting_evidence")
+    counts["superseded"] = overview.count("superseded")
+    counts["not yet testable"] = len(graph.predictions) - sum(counts.values())
+    dropped = overview.count("dropped")
     stand = ", ".join(f"{number} {name}" for name, number in counts.items() if number)
     parts = [
-        _count(overview.count("hypotheses"), "hypothesis", "hypotheses"),
+        _count(len(graph.hypotheses), "hypothesis", "hypotheses")
+        + (f", {dropped} dropped or replaced" if dropped else ""),
         _count(len(graph.predictions), "prediction", "predictions")
         + (f": {stand}" if stand else ""),
     ]
     waiting = overview.count("awaiting_review")
     if waiting:
         parts.append(_count(waiting, "verdict awaits review", "verdicts await review"))
+    disputed = overview.count("objections")
+    if disputed:
+        parts.append(_count(disputed, "open objection", "open objections"))
     critical = sum(f.severity == Severity.CRITICAL for f in findings)
     if critical:
         parts.append(_count(critical, "critical problem", "critical problems"))
@@ -244,4 +336,4 @@ def _claim(prediction: object) -> str:
     return f"{prediction.observable}: {claim}"
 
 
-__all__ = ["Brief", "Line", "SHOWN", "Section", "brief", "format_brief"]
+__all__ = ["Brief", "Line", "SHOWN", "Section", "brief", "format_brief", "local_time"]

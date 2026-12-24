@@ -12,15 +12,17 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
+from . import links
 from .codec import COLLECTIONS
-from .evidence import standing_observations
+from .evidence import in_play, standing_observations
 from .graph import EpistemicGraph
 from .invariants import VALIDATORS, compare
 from .ports import EpistemicGraphPort
-from .reviews import awaiting_review, decided_alone, is_open
+from .reviews import awaiting_review, decided_alone, is_open, objections
 from .scope import Check, Scope, each, reads
 from .types import (
     DeadEndStatus,
+    DiscoveryStatus,
     Finding,
     HypothesisStatus,
     ObjectiveStatus,
@@ -110,12 +112,53 @@ def _awaiting_review(graph: EpistemicGraphPort, only: Scope | None = None) -> li
     ]
 
 
-@reads(review=("", "prediction:status", "hypothesis:status", "assumption:status"))
+@reads(
+    review=("", "prediction:status", "hypothesis:status", "assumption:status"),
+    prediction=("", "~prediction"),
+)
 def _objections(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Note]:
     return [
         Note("objections", 0, rid) for rid, review in each(graph, "review", only)
         if is_open(graph, review)
+    ] + [
+        Note("objections", 0, pid) for pid, prediction in each(graph, "prediction", only)
+        if prediction.review is not None
+        and any(not review.id for review in objections(graph, "prediction", pid))
     ]
+
+
+@reads(discovery=(":status,date",))
+def _discoveries(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Note]:
+    return [
+        Note("discoveries", -discovery.date.toordinal(), did)
+        for did, discovery in each(graph, "discovery", only)
+        if discovery.status != DiscoveryStatus.ARCHIVED
+    ]
+
+
+@reads(hypothesis=(":status,superseded_by",))
+def _hypotheses(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Note]:
+    ranks = {
+        HypothesisStatus.ACTIVE: 0, HypothesisStatus.REVISED: 1, HypothesisStatus.DEFERRED: 2,
+    }
+    return [
+        Note("hypotheses", ranks[hypothesis.status], hid)
+        for hid, hypothesis in each(graph, "hypothesis", only) if in_play(hypothesis)
+    ]
+
+
+@reads(hypothesis=(":status,superseded_by", "~hypothesis_ids:status"))
+def _dropped(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Note]:
+    notes = []
+    for hid, hypothesis in each(graph, "hypothesis", only):
+        if in_play(hypothesis):
+            continue
+        refuted = any(
+            graph.predictions[pid].status == PredictionStatus.REFUTED
+            for pid in links.ids(graph, ("hypothesis", hid), "~hypothesis_ids", "prediction")
+        )
+        notes.append(Note("dropped", 2 if hypothesis.superseded_by else 0 if refuted else 1, hid))
+    return notes
 
 
 SETTLED = (
@@ -125,29 +168,27 @@ SETTLED = (
 """The verdicts there can be on a prediction. Each has a list by its name."""
 
 LISTS: dict[str, Check] = {
+    "discoveries": _discoveries,
     "aims": _of_status("objective", "aims", {
         ObjectiveStatus.ACTIVE: 0, ObjectiveStatus.REFINED: 0,
     }),
-    "hypotheses": _of_status("hypothesis", "hypotheses", {
-        status: number for number, status in enumerate((
-            HypothesisStatus.ACTIVE, HypothesisStatus.REVISED, HypothesisStatus.DEFERRED,
-            *(status for status in HypothesisStatus if status not in (
-                HypothesisStatus.ACTIVE, HypothesisStatus.REVISED, HypothesisStatus.DEFERRED,
-                HypothesisStatus.RETRACTED,
-            )),
-        ))
-    }),
+    "hypotheses": _hypotheses,
+    "dropped": _dropped,
     "awaiting_verdict": _pending("awaiting_verdict", with_evidence=True),
     "awaiting_evidence": _pending("awaiting_evidence", with_evidence=False),
     "awaiting_review": _awaiting_review,
     "objections": _objections,
     "dead_ends": _of_status("dead_end", "dead_ends", {DeadEndStatus.ACTIVE: 0}),
+    "superseded": _of_status("prediction", "superseded", {PredictionStatus.SUPERSEDED: 0}),
     **{status.value: _of_status("prediction", status.value, {status: 0}) for status in SETTLED},
 }
 """What goes on each list, as checks that say what they read (see ``scope``).
 
-``hypotheses`` has those still in play, the active first, and
-``awaiting_review`` first the verdicts by whoever recorded all of the evidence.
+``discoveries`` has the latest first, ``hypotheses`` those still in play, the
+active first, and ``dropped`` the retracted and the replaced, first those with
+a refuted prediction. ``awaiting_review`` has first the verdicts by whoever
+recorded all of the evidence. On ``objections`` are the reviews, or the
+prediction if version 0.3 kept the review with it.
 """
 
 

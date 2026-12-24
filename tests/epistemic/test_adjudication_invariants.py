@@ -368,3 +368,33 @@ def test_a_result_without_its_code_version_is_mentioned():
     assert not said(
         graph.record_analysis_result("AN-1", 1, git_sha="abc"), "analyses/AN-1", "git_sha"
     )
+
+
+# ── Conclusions that rest on an assumption in doubt ───────────────
+
+
+def test_a_refuted_test_of_an_assumption_is_reported_until_the_assumption_is_doubted():
+    graph = judge(observe(start(conditional_on={"A-1"})), CONFIRMED)
+    graph = graph.register_prediction(Prediction(
+        id="P-2", observable="scale", predicted=1.0, tests_assumptions={"A-1"},
+    ))
+    phrase = "a test of it was refuted: P-2"
+    assert not said(graph, "predictions/P-1", phrase)
+    refuted = graph.update_prediction(replace(
+        graph.predictions["P-2"], status=REFUTED, observed=3.0,
+    ))
+    assert len(said(refuted, "predictions/P-1", phrase)) == 1
+    questioned = refuted.transition_assumption("A-1", AssumptionStatus.QUESTIONED)
+    assert not said(questioned, "predictions/P-1", phrase)
+    assert said(questioned, "predictions/P-1", "questioned assumption A-1")
+
+
+def test_a_hypothesis_that_was_replaced_is_not_asked_to_be_reconsidered():
+    graph = start().transition_assumption("A-1", AssumptionStatus.QUESTIONED)
+    assert said(graph, "hypotheses/H-1", "questioned assumption A-1")
+    graph = graph.register_hypothesis(Hypothesis("H-2", "narrower"))
+    held = graph.hypotheses["H-1"]
+    revised = replace(held, status=HypothesisStatus.REVISED)
+    assert said(graph.update_hypothesis(revised), "hypotheses/H-1", "questioned assumption A-1")
+    replaced = graph.update_hypothesis(replace(revised, superseded_by="H-2"))
+    assert not said(replaced, "hypotheses/H-1", "questioned assumption A-1")

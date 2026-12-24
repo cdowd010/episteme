@@ -1,12 +1,15 @@
 """The brief: where a project stands, in what someone arriving needs first."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import episteme as ep
+from episteme.epistemic.codec import content_hash
+from episteme.epistemic.evidence import prediction_terms
 from episteme.epistemic.graph import EpistemicGraph
+from episteme.epistemic.model import EarlierReview
 from episteme.epistemic.types import Finding, Severity
-from episteme.views.brief import brief, format_brief
+from episteme.views.brief import brief, format_brief, local_time
 
 
 def session():
@@ -79,6 +82,126 @@ def test_aims_dead_ends_and_verdicts_awaiting_review():
     )
 
 
+def refuted(client, pid, hypothesis, observed=0.5, **fields):
+    client.register_prediction(pid, "ECE", "< 0.03", hypothesis_ids=[hypothesis], **fields)
+    client.register_observation(f"O-{pid}", "ECE", observed, predictions=[pid])
+    client.set_prediction(pid, status="refuted", observed=observed, adjudication_rationale={
+        "text": "Above the line on every seed.", "evidence_refs": [f"O-{pid}"],
+    })
+
+
+def test_what_was_found_comes_first_the_latest_on_top():
+    client = session()
+    client.register_objective("OBJ-1", "Calibrated models", "goal", success_criteria="ECE < 0.03")
+    for did, day in (("D-1", 1), ("D-2", 3), ("D-3", 2), ("D-4", 4)):
+        client.register_discovery(did, f"Found on day {day}", f"2026-12-0{day}", "word " * 100, "Big")
+    client.transition_discovery("D-1", "integrated")
+    client.transition_discovery("D-4", "archived")
+    summary = brief(client.gateway.graph)
+    assert [section.title for section in summary.sections][:3] == ["Discoveries", "Aims", "Hypotheses"]
+    lines = summary.sections[0].lines
+    assert [line.id for line in lines] == ["D-2", "D-3", "D-1"]
+    assert lines[0].detail.startswith("2026-12-03: word word")
+    assert lines[0].detail.endswith("word …") and len(lines[0].detail) < 220
+
+
+def test_dropped_hypotheses_are_counted_and_come_with_the_reason():
+    client = session()
+    for number in range(2, 6):
+        client.register_hypothesis(f"H-{number}", f"Idea {number}", source="Smith 2024, sec. 2")
+    client.transition_hypothesis("H-2", "retracted")
+    for pid in ("P-1", "P-2", "P-3"):
+        refuted(client, pid, "H-4")
+    client.transition_hypothesis("H-4", "retracted")
+    client.set_hypothesis("H-3", status="revised", superseded_by="H-5")
+    summary = brief(client.gateway.graph)
+    dropped = sections(summary)["Dropped or replaced"].lines
+    assert [(line.id, line.detail) for line in dropped] == [
+        ("H-4", "P-1 refuted: observed 0.5 is outside the predicted < 0.03; "
+                "P-2 refuted: observed 0.5 is outside the predicted < 0.03; 1 more refuted"),
+        ("H-2", "retracted, though no prediction was refuted"),
+        ("H-3", "replaced by H-5"),
+    ]
+    assert dropped[0].source == "Smith 2024, sec. 2"
+    held = sections(summary)["Hypotheses"].lines
+    assert [(line.id, line.source) for line in held] == [("H-1", ""), ("H-5", "Smith 2024, sec. 2")]
+    assert format_brief(summary)["hypotheses"][1]["source"] == "Smith 2024, sec. 2"
+    assert summary.headline.startswith("5 hypotheses, 3 dropped or replaced; 3 predictions: 3 refuted")
+
+
+def test_a_refutation_that_numbers_cannot_show_is_told_in_words():
+    client = session()
+    client.register_prediction(
+        "P-1", "shape", "a peak at the front", hypothesis_ids=["H-1"],
+        refutation_criteria="No peak",
+    )
+    client.register_observation("O-1", "The curve is flat", "flat", predictions=["P-1"])
+    client.set_prediction("P-1", status="refuted", observed="flat", adjudication_rationale={
+        "text": "There is no peak anywhere.", "evidence_refs": ["O-1"],
+    })
+    client.transition_hypothesis("H-1", "retracted")
+    [line] = sections(brief(client.gateway.graph))["Dropped or replaced"].lines
+    assert line.detail == "P-1 refuted: There is no peak anywhere."
+
+
+def test_open_objections_say_who_objects_to_what_and_who_has_to_answer():
+    client = session()
+    refuted(client, "P-1", "H-1")
+    ben = ep.connect(graph=client.gateway.graph, agent_id="ben", raise_on_error=True)
+    ben.review("P-1", agree=False, note="The seeds were not independent")
+    ben.review("H-1", agree=False, note="Nobody has defined calibration")
+    ana = ep.connect(graph=ben.gateway.graph, agent_id="ana", raise_on_error=True)
+    ana.reply_to_review("R-H-1", "ECE with 15 bins")
+    ben = ep.connect(graph=ana.gateway.graph, agent_id="ben", raise_on_error=True)
+    summary = brief(ben.gateway.graph)
+    lines = sections(summary)["Open objections"].lines
+    assert [(line.id, line.text, line.detail) for line in lines] == [
+        ("R-H-1", "ben objects to H-1: Nobody has defined calibration",
+         "ana replied: ECE with 15 bins"),
+        ("R-P-1", "ben objects to P-1: The seeds were not independent", "ana has not replied"),
+    ]
+    assert "2 open objections" in summary.headline
+    ben.withdraw_review("R-H-1")
+    assert "1 open objection." in brief(ben.gateway.graph).headline
+
+
+def test_an_objection_that_version_0_3_kept_with_the_prediction_is_open_too():
+    client = session()
+    refuted(client, "P-1", "H-1")
+    graph = client.gateway.graph
+    held = graph.predictions["P-1"]
+    then = content_hash({
+        **{name: getattr(held, name) for name in (
+            "status", "observed", "observed_uncertainty", "observed_bound", "adjudication_rationale",
+        )},
+        "terms": prediction_terms(held),
+    })
+    graph.predictions["P-1"].review = EarlierReview(
+        agrees=False, by="ben", date=date(2026, 12, 1), verdict=then, note="Too few seeds",
+    )
+    [line] = sections(brief(graph))["Open objections"].lines
+    assert (line.id, line.text) == ("P-1", "ben objects to P-1: Too few seeds")
+
+
+def test_every_prediction_is_counted_in_the_headline():
+    client = session()
+    for pid, status in (("P-1", None), ("P-2", "not_yet_testable"), ("P-3", None)):
+        client.register_prediction(pid, "ECE", "< 0.03", hypothesis_ids=["H-1"])
+        if status:
+            client.transition_prediction(pid, status)
+    client.register_prediction("P-4", "ECE", "< 0.02", hypothesis_ids=["H-1"], supersedes="P-3")
+    client.register_observation("O-1", "ECE", 0.0301, uncertainty=0.01, predictions=["P-1"])
+    client.set_prediction("P-1", status="inconclusive", adjudication_rationale={
+        "text": "Too noisy", "evidence_refs": ["O-1"],
+    })
+    summary = brief(client.gateway.graph)
+    assert summary.headline == (
+        "1 hypothesis; 4 predictions: 1 inconclusive, 1 pending, 1 superseded, 1 not yet testable."
+    )
+    [line] = sections(summary)["Inconclusive"].lines
+    assert line.id == "P-1" and "0.0301 ± 0.01" in line.detail
+
+
 def test_problems_alike_are_one_line_and_information_is_left_out():
     findings = [
         Finding(Severity.WARNING, f"assumptions/A-{n}", "no falsifiable consequence")
@@ -114,7 +237,8 @@ def test_recent_changes_say_what_who_and_when_in_local_time():
     first, second = sections(brief(EpistemicGraph(), recent=recent))["Recent changes"].lines
     local = datetime.fromisoformat(when).astimezone()
     assert (first.id, first.text, first.detail) == (
-        "P-1", "update prediction", f"{local:%Y-%m-%d %H:%M} ana")
+        "P-1", "update prediction", f"{local_time(when)} ana")
+    assert first.detail.startswith(f"{local:%Y-%m-%d %H:%M} UTC")
     if local.utcoffset() != timedelta(hours=5):
         assert not first.detail.startswith("2026-12-23 10:15")
     assert (second.id, second.text, second.detail) == ("", "restore snapshot", "")

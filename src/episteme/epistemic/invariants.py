@@ -16,7 +16,7 @@ from itertools import combinations
 
 from . import _invariants_adjudication
 from .criteria import checkable
-from .evidence import ADJUDICATED, evidence_drift, stale_parameters
+from .evidence import ADJUDICATED, evidence_drift, in_play, stale_parameters
 from .types import (
     AssumptionId,
     AssumptionStatus,
@@ -79,12 +79,15 @@ def _retracted(graph: EpistemicGraphPort, hypotheses: set[HypothesisId]) -> set[
     }
 
 
+_IN_DOUBT = frozenset({AssumptionStatus.FALSIFIED, AssumptionStatus.QUESTIONED})
+
+
 def _compromised(graph: EpistemicGraphPort, assumptions: set[AssumptionId]) -> list:
     """Those of ``assumptions`` that are falsified or questioned, with each."""
     return [
         (aid, assumption) for aid in sorted(assumptions)
         if (assumption := graph.assumptions.get(aid)) is not None
-        and assumption.status in {AssumptionStatus.FALSIFIED, AssumptionStatus.QUESTIONED}
+        and assumption.status in _IN_DOUBT
     ]
 
 
@@ -534,7 +537,7 @@ def validate_evidence_consistency(graph: EpistemicGraphPort, only: Scope | None 
     return findings
 
 
-@reads(prediction=("conditional_on.~tests_assumptions:status",))
+@reads(prediction=("conditional_on:status", "conditional_on.~tests_assumptions:status"))
 def validate_conditional_assumption_pressure(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
     """Flag confirmed/stressed predictions conditional on assumptions under pressure.
 
@@ -544,7 +547,9 @@ def validate_conditional_assumption_pressure(graph: EpistemicGraphPort, only: Sc
     pressure. P's status was established when A was considered sound; that
     basis is now in question.
 
-    Only CONFIRMED and STRESSED predictions are flagged. PENDING predictions
+    Once someone has questioned the assumption, or given it up, that is what
+    ``validate_retracted_references`` and its like report, and nothing is said
+    here. Only CONFIRMED and STRESSED predictions are flagged. PENDING predictions
     haven't been confirmed yet (no false sense of security to break), and
     REFUTED predictions are already in a terminal state.
 
@@ -557,34 +562,30 @@ def validate_conditional_assumption_pressure(graph: EpistemicGraphPort, only: Sc
         only: Only these records, or ``None`` for all of them (see ``scope.each``).
 
     Returns:
-        list[Finding]: One WARNING per affected prediction, identifying
-            the pressured assumptions and the refuting predictions.
+        list[Finding]: One WARNING per affected prediction and assumption,
+            naming the refuted tests.
     """
     findings: list[Finding] = []
     active_statuses = {PredictionStatus.CONFIRMED, PredictionStatus.STRESSED}
     for pid, pred in each(graph, "prediction", only):
         if pred.status not in active_statuses:
             continue
-        refuting_preds: set = set()
-        pressured: set = set()
-        for aid in pred.conditional_on:
-            refuted = {
+        for aid in sorted(pred.conditional_on):
+            assumption = graph.assumptions.get(aid)
+            if assumption is None or assumption.status in _IN_DOUBT:
+                continue
+            refuted = sorted(
                 tester for tester in links.ids(graph, ("assumption", aid), "~tests_assumptions", "prediction")
                 if graph.predictions[tester].status == PredictionStatus.REFUTED
-            }
-            if refuted:
-                pressured.add(aid)
-                refuting_preds |= refuted
-        if not pressured:
-            continue
-        findings.append(Finding(
-            Severity.WARNING,
-            f"predictions/{pid}",
-            f"Prediction {pid} is {pred.status.value} but is conditional on "
-            f"assumption(s) {sorted(pressured)} whose tester(s) "
-            f"{sorted(refuting_preds)} have been REFUTED. "
-            f"The conditional basis of this prediction is now under pressure.",
-        ))
+            )
+            if not refuted:
+                continue
+            findings.append(Finding(
+                Severity.WARNING,
+                f"predictions/{pid}",
+                f"Decided on the condition that {aid} holds, and a test of it was refuted: "
+                f"{', '.join(refuted)}. If {aid} no longer holds, say so in its status",
+            ))
     return findings
 
 
@@ -1143,8 +1144,8 @@ def validate_falsified_assumption_impact(graph: EpistemicGraphPort, only: Scope 
     - Active predictions whose ``conditional_on`` includes the assumption.
       FALSIFIED → CRITICAL; QUESTIONED → WARNING.
 
-    Terminal entities (RETRACTED hypotheses, REFUTED/SUPERSEDED predictions)
-    are excluded. They are historical records.
+    Terminal entities (hypotheses that were retracted or replaced,
+    REFUTED/SUPERSEDED predictions) are excluded. They are historical records.
 
     This complements ``validate_conditional_assumption_pressure`` (which checks
     if *testing predictions* have been REFUTED) by directly inspecting the
@@ -1158,7 +1159,6 @@ def validate_falsified_assumption_impact(graph: EpistemicGraphPort, only: Scope 
         list[Finding]: One finding per affected entity.
     """
     findings: list[Finding] = []
-    active_hyp_statuses = {HypothesisStatus.ACTIVE, HypothesisStatus.REVISED, HypothesisStatus.DEFERRED}
     active_pred_statuses = {
         PredictionStatus.PENDING,
         PredictionStatus.CONFIRMED,
@@ -1167,7 +1167,7 @@ def validate_falsified_assumption_impact(graph: EpistemicGraphPort, only: Scope 
     }
 
     for cid, hyp in each(graph, "hypothesis", only):
-        if hyp.status not in active_hyp_statuses:
+        if not in_play(hyp):
             continue
         for aid, assumption in _compromised(graph, hyp.assumptions):
             findings.append(Finding(

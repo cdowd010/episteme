@@ -18,9 +18,10 @@ from typing import TYPE_CHECKING
 
 from .codec import content_hash, serialize_value
 from .errors import BrokenReferenceError
-from .model import AdjudicationRationale, Analysis, Observation, Parameter, Prediction
+from .model import AdjudicationRationale, Analysis, Hypothesis, Observation, Parameter, Prediction
 from .types import (
-    ConfidenceTier, EvidenceKind, ObservationStatus, ParameterId, PredictionStatus,
+    ConfidenceTier, EvidenceKind, HypothesisStatus, ObservationStatus, ParameterId,
+    PredictionStatus,
 )
 
 if TYPE_CHECKING:
@@ -66,6 +67,20 @@ ADJUDICATED = frozenset({
 
 SETTLED = ADJUDICATED - {PredictionStatus.INCONCLUSIVE}
 """Statuses that pass judgement on a prediction."""
+
+
+def in_play(hypothesis: Hypothesis) -> bool:
+    """Whether a hypothesis is still something the project holds or looks into.
+
+    Args:
+        hypothesis: The hypothesis.
+
+    Returns:
+        bool: ``False`` once it was retracted, or revised and replaced.
+    """
+    return hypothesis.status != HypothesisStatus.RETRACTED and not (
+        hypothesis.status == HypothesisStatus.REVISED and hypothesis.superseded_by
+    )
 
 
 def evidence_ref(entity: Observation | Analysis) -> str:
@@ -423,6 +438,7 @@ __all__ = [
     "evidence_drift",
     "evidence_ref",
     "has_evidence",
+    "in_play",
     "parameter_snapshot",
     "pin_evidence",
     "prediction_terms",

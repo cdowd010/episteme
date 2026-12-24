@@ -12,7 +12,6 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict
-from datetime import datetime
 import json
 from pathlib import Path
 import re
@@ -22,6 +21,7 @@ import sys
 from typing import Any
 
 import click
+from rich.cells import cell_len
 from rich.console import Console
 from rich.table import Table
 from rich.text import Text
@@ -40,7 +40,7 @@ from ...epistemic.criteria import describe_predicted
 from ...epistemic.overview import overview_of
 from ...epistemic.ports import EpistemicGraphPort
 from ...epistemic.types import Finding
-from ...views.brief import brief, format_brief
+from ...views.brief import brief, format_brief, local_time
 from ...views.evidence import describe_evidence, evidence_summary
 from ...views.health import (
     HealthReport,
@@ -928,10 +928,9 @@ def _print_entity(console: Console, graph: EpistemicGraphPort, item: Mapping[str
 
 
 def _print_change(console: Console, item: Mapping[str, object]) -> None:
-    when = datetime.fromisoformat(item["when"]).astimezone()
     what = item["operation"].replace("_", " ")
     console.print(
-        Text(f"{when:%Y-%m-%d %H:%M}", "dim"), Text(f"{what} {item['id']}", "bold"),
+        Text(local_time(item["when"]), "dim"), Text(f"{what} {item['id']}", "bold"),
         Text(f"by {item['who']}" if item["who"] else "", "dim"),
     )
     if item.get("reason"):
@@ -986,14 +985,7 @@ def _print_brief(console: Console, name: str, summary: dict) -> None:
             continue
         console.print()
         console.print(Text(title, "bold"))
-        table = Table(box=None, show_header=False, pad_edge=False, padding=(0, 2, 0, 2))
-        table.add_column(no_wrap=True)
-        table.add_column(overflow="fold", ratio=3)
-        table.add_column(overflow="fold", ratio=2, style="dim")
-        for line in summary[key]:
-            style = _STYLES.get(line["id"], "")
-            table.add_row(Text(line["id"], style), Text(line["text"]), Text(line.get("detail", "")))
-        console.print(table)
+        console.print(_lines(summary[key], console.width))
         if summary.get(f"more_{key}"):
             console.print(Text(f"  and {summary[f'more_{key}']} more", "dim"))
     if "awaiting_review" in summary:
@@ -1002,9 +994,33 @@ def _print_brief(console: Console, name: str, summary: dict) -> None:
 
 
 _BRIEF_SECTIONS = (
-    "Aims", "Hypotheses", "Awaiting a verdict", "Awaiting evidence", "Awaiting review",
-    "Problems", "Dead ends", "Recent changes",
+    "Discoveries", "Aims", "Hypotheses", "Dropped or replaced", "Open objections", "Inconclusive",
+    "Awaiting a verdict", "Awaiting evidence", "Awaiting review", "Problems", "Dead ends",
+    "Recent changes",
 )
+
+
+def _lines(lines: list[dict], width: int) -> Table:
+    """Lay out a section: details beside the texts if both fit, or else under them."""
+    def longest(name: str) -> int:
+        return max(cell_len(line.get(name, "")) for line in lines)
+
+    def said(line: dict) -> Text:
+        source = f"  [{line['source']}]" if "source" in line else ""
+        return Text.assemble(line["text"], (source, "dim"))
+
+    beside = longest("id") + max(said(line).cell_len for line in lines) + longest("detail") + 8
+    table = Table(box=None, show_header=False, pad_edge=False, padding=(0, 2, 0, 2))
+    table.add_column(no_wrap=True)
+    table.add_column()
+    table.add_column(style="dim")
+    for line in lines:
+        name, detail = Text(line["id"], _STYLES.get(line["id"], "")), line.get("detail", "")
+        if beside <= width or not detail:
+            table.add_row(name, said(line), detail and Text(detail))
+        else:
+            table.add_row(name, Text("\n").join([said(line), Text(detail, "dim")]))
+    return table
 
 
 def _print_status(console: Console, summary: dict) -> None:

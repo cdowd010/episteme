@@ -266,10 +266,11 @@ class _Tools:
     def status(self) -> dict[str, Any]:
         """Say where the project stands. Call it first in every session.
 
-        The aims, hypotheses with their evidence, predictions awaiting
+        What was found, the aims, the hypotheses with their evidence, those
+        that were dropped and why, open objections, predictions awaiting
         evidence or a verdict, verdicts awaiting review, problems, dead ends,
         and recent changes. Each list shows the first few, and `more_...` says
-        how many more there are.
+        how many more there are. A `source` says whose claim something is.
         """
         def summarized(client: EpistemeClient) -> GatewayResult:
             summary = brief(client.gateway.graph, client.validate(), client.history(limit=5).data)

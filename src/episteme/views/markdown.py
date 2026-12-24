@@ -13,10 +13,11 @@ import json
 
 from ..epistemic.codec import serialize_value
 from ..epistemic.criteria import describe_predicted
+from ..epistemic.evidence import in_play
 from ..epistemic.model import Hypothesis
 from ..epistemic.ports import Artifact, EpistemicGraphPort, GraphValidator
 from ..epistemic.types import (
-    Finding, HypothesisId, HypothesisStatus, PredictionStatus, ReviewStatus,
+    Finding, HypothesisId, PredictionStatus, ReviewStatus,
 )
 from .brief import brief
 from .evidence import describe_evidence, evidence_summary
@@ -253,7 +254,7 @@ def _diagram(graph: EpistemicGraphPort) -> str:
     )}
     lines = ["```mermaid", "flowchart LR"]
     for hid, hypothesis in hypotheses:
-        style = "withdrawn" if hypothesis.status == HypothesisStatus.RETRACTED else "open"
+        style = "open" if in_play(hypothesis) else "withdrawn"
         lines.append(f'  {node[hid]}["{_label(hid, hypothesis.statement)}"]:::{style}')
     for pid, prediction in predictions:
         claim = f"{prediction.observable}: " + describe_predicted(

@@ -662,3 +662,16 @@ def test_a_password_in_the_settings_is_pointed_out(tmp_path, monkeypatch, storag
     result = run("move", storage, "-w", str(tmp_path))
     assert result.exit_code == 0
     assert ("out of git" in result.output) == warned
+
+
+def test_status_puts_details_under_the_text_where_they_do_not_fit_beside_it(workspace):
+    with ep.connect(workspace=workspace, agent_id="ana", raise_on_error=True) as client:
+        client.register_hypothesis("H-2", "Runoff feeds algae", source="Smith 2024")
+        client.register_discovery("D-1", "Algae use up the oxygen", "2026-12-01", "word " * 60, "Big")
+    narrow = CliRunner(env={"COLUMNS": "80"})
+    lines = narrow.invoke(cli, ["status", "--workspace", str(workspace)]).output.splitlines()
+    assert max(map(len, lines)) <= 80
+    title = next(number for number, line in enumerate(lines) if line.startswith("D-1"))
+    assert lines[title].split(maxsplit=1)[1].strip() == "Algae use up the oxygen"
+    assert lines[title + 1].strip().startswith("2026-12-01: word")
+    assert any("Runoff feeds algae  [Smith 2024]" in line for line in lines)
