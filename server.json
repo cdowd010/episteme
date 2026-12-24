@@ -7,13 +7,13 @@
     "url": "https://github.com/cdowd010/episteme",
     "source": "github"
   },
-  "version": "0.2.0",
+  "version": "0.3.0",
   "packages": [
     {
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "episteme-research",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "runtimeHint": "uvx",
       "runtimeArguments": [
         {
@@ -21,6 +21,12 @@
           "name": "--with",
           "value": "mcp>=2.0",
           "description": "The MCP server's own dependency, which the core package leaves out"
+        },
+        {
+          "type": "named",
+          "name": "--with",
+          "value": "psycopg[binary]>=3.2",
+          "description": "For a project that is kept in PostgreSQL"
         }
       ],
       "transport": {

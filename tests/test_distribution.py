@@ -30,11 +30,10 @@ def test_the_registry_runs_the_server_from_the_package():
     [package] = registry["packages"]
     assert (package["registryType"], package["identifier"]) == ("pypi", PROJECT["name"])
     assert PROJECT["scripts"][PROJECT["name"]] == PROJECT["scripts"]["episteme-mcp"]
-    [extra] = PROJECT["optional-dependencies"]["mcp"]
-    assert package["runtimeArguments"] == [{
-        "type": "named", "name": "--with", "value": extra,
-        "description": package["runtimeArguments"][0]["description"],
-    }]
+    extras = PROJECT["optional-dependencies"]
+    assert [
+        (argument["name"], argument["value"]) for argument in package["runtimeArguments"]
+    ] == [("--with", needed) for needed in (*extras["mcp"], *extras["postgres"])]
     assert len(registry["description"]) <= 100
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert re.search(rf"mcp-name: {re.escape(registry['name'])}\s", readme)
@@ -50,7 +49,7 @@ def test_the_plugin_runs_the_published_server_in_the_project():
     [(name, server)] = load(PLUGIN / ".mcp.json")["mcpServers"].items()
     assert (name, server["command"]) == ("episteme", "uvx")
     assert server["args"] == [
-        "--from", f"{PROJECT['name']}[mcp]",
+        "--from", f"{PROJECT['name']}[mcp,postgres]",
         "episteme-mcp", "--workspace", "${CLAUDE_PROJECT_DIR}", "--agent-id", "claude",
     ]
 

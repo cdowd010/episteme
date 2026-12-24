@@ -123,7 +123,8 @@ def _offer_to_claude(directory: Path) -> list[Path]:
     """Add the MCP server to the project's .mcp.json, for Claude Code.
 
     Through uvx where it is installed, so that the file works for everyone
-    who clones the project. A server set up there already stays as it is.
+    who clones the project, whatever storage the settings name by then. A
+    server set up there already stays as it is.
 
     Returns:
         list[Path]: The file, if it was written.
@@ -140,7 +141,7 @@ def _offer_to_claude(directory: Path) -> list[Path]:
         return []
     server = ["episteme-mcp", "--agent-id", "claude"]
     if shutil.which("uvx"):
-        server = ["uvx", "--from", "episteme-research[mcp]", *server]
+        server = ["uvx", "--from", "episteme-research[mcp,postgres]", *server]
     servers["episteme"] = {"command": server[0], "args": server[1:]}
     path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     return [path]

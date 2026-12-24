@@ -381,7 +381,7 @@ def test_init_keeps_the_settings_there_are(tmp_path):
 
 
 @pytest.mark.parametrize("uvx, command, args", [
-    ("/usr/bin/uvx", "uvx", ["--from", "episteme-research[mcp]", "episteme-mcp", "--agent-id", "claude"]),
+    ("/usr/bin/uvx", "uvx", ["--from", "episteme-research[mcp,postgres]", "episteme-mcp", "--agent-id", "claude"]),
     (None, "episteme-mcp", ["--agent-id", "claude"]),
 ])
 def test_init_sets_up_claude_code(tmp_path, monkeypatch, uvx, command, args):
