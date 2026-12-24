@@ -110,7 +110,7 @@ def test_the_readme_shows_what_really_happens(tmp_path, monkeypatch):
     assert CliRunner().invoke(cli, ["init"]).exit_code == 0
     [example] = [example.values[0] for example in sections("README.md", "##")]
     exec(compile(example, "README.md", "exec"), {})
-    refusal, status = shown("README.md")
+    status, refusal = shown("README.md")
 
     assert _evened(CliRunner().invoke(cli, ["status"]).stdout).startswith(status)
     with pytest.raises(ep.client.EpistemeClientError) as refused:

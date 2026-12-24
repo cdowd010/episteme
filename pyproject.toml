@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "episteme-research"
 dynamic = ["version"]
-description = "Tracks what you predicted, what you ran and what you concluded, and tells you when they don't add up"
+description = "A research record that checks your conclusions against your predictions"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"

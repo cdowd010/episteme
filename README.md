@@ -1,6 +1,6 @@
 # Episteme
 
-**Tracks what you predicted, what you ran and what you concluded, and tells you when they don't add up.**
+**A research record that checks your conclusions against your predictions.**
 
 [![PyPI](https://img.shields.io/pypi/v/episteme-research.svg)](https://pypi.org/project/episteme-research/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
@@ -10,16 +10,9 @@
 
 ![Before the experiment: a hypothesis, and the prediction that test accuracy will be above 0.92. After it: the result, 0.914, and the verdict "confirmed", because it was close enough. A red line joins verdict and prediction: observed 0.914 is outside the predicted > 0.92.](https://raw.githubusercontent.com/cdowd010/episteme/main/docs/images/record.svg)
 
-Episteme is a research record that lives next to your code. You write down what you expect before an experiment, then what came out, then what you make of it. Episteme links these together, checks every change, and keeps a log of all of them.
+You say what you expect before you run an experiment, and record what came out. If you predicted more than 0.92, got 0.914 and call that a success, Episteme points it out. You can overrule it, with a reason that stays on record. An AI agent can't.
 
-It is made for people and AI agents working on the same questions. If you confirm a prediction that your own numbers contradict, you get a warning. An agent that tries it is turned down:
-
-```text
-P-1 cannot be confirmed: observed 0.914 is outside the predicted > 0.92.
-Set it to refuted, or stressed if it is in tension rather than wrong
-```
-
-You run your experiments the way you do now. An experiment tracker keeps what each run produced, and git keeps the code. Episteme keeps the reasoning around them. If you know preregistration, this is the same idea at the scale of a single experiment.
+It doesn't run your experiments. It keeps what experiment trackers and git leave out: why you ran something, what you expected, and what now rests on the result. Use it from Python, from the command line, or through any agent that speaks MCP.
 
 ## Try it
 
@@ -28,7 +21,7 @@ pip install "episteme-research[cli]"
 episteme init
 ```
 
-`init` sets up a record in the current folder. Then tell it what you expect, before you run anything:
+That sets up a record in the current folder. Before you run anything, say what you expect:
 
 ```python
 import episteme as ep
@@ -79,6 +72,13 @@ Then ask your question in the project, as you would anyway:
 > Does data augmentation help our model generalise? Keep an Episteme record of it.
 
 The plugin teaches Claude to write down its predictions before it runs anything, to record every run, good or bad, and to leave its verdicts for you. `episteme review` shows you each one next to its evidence, and you agree or disagree.
+
+Agents are held to stricter rules than people. One that calls 0.914 a success gets this back:
+
+```text
+P-1 cannot be confirmed: observed 0.914 is outside the predicted > 0.92.
+Set it to refuted, or stressed if it is in tension rather than wrong
+```
 
 **Any other agent** that speaks MCP can use the same record:
 

@@ -1,6 +1,6 @@
 # Guide
 
-How to work with Episteme, and everything it does. If you are new here, start with the [README](../README.md).
+How to work with Episteme, and everything it does. If you are new here, start with the [README](../README.md). If you know preregistration, this is the same idea at the scale of a single experiment.
 
 - [The research loop](#the-research-loop)
 - [What is in the record](#what-is-in-the-record)
