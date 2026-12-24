@@ -529,3 +529,21 @@ def test_the_project_folder_comes_from_claude_code(tmp_path, monkeypatch):
 class _Quiet:
     def run(self, transport):
         assert transport == "stdio"
+
+
+def test_a_long_answer_to_a_query_is_cut_and_says_so(ran, tmp_path):
+    with ep.connect(workspace=tmp_path) as client:
+        client.register_assumption("A-9", "a", type="empirical")
+        for i in range(10, 140):
+            client.register_hypothesis(f"H-{i}", "h", assumptions=["A-9"])
+    answer = ran.query(name="hypotheses_using_assumption", params={"aid": "A-9"})
+    assert len(answer["data"]["result"]) == 100
+    assert "shows 100 of 130" in answer["message"]
+
+
+def test_findings_that_many_entities_share_name_the_first_of_them(ran, tmp_path):
+    with ep.connect(workspace=tmp_path) as client:
+        for i in range(10, 40):
+            client.register_prediction(f"P-{i}", "o", 1)
+    [shared] = [f for f in ran.validate()["data"]["findings"] if f.get("count") == 30 and "derivation" in f["message"]]
+    assert len(shared["sources"]) == len(shared["codes"]) == 20

@@ -28,6 +28,7 @@ from contextlib import AbstractContextManager, ExitStack, contextmanager
 import copy
 from dataclasses import astuple, dataclass, field
 import json
+import re
 from typing import Any, Protocol
 
 from ._agreement import baseline, disagreements
@@ -80,7 +81,7 @@ SCHEMA = (
         resource {t} PRIMARY KEY, start {t} NOT NULL, digits BIGINT NOT NULL, value BIGINT NOT NULL
     ){hot}""",
     """CREATE TABLE {s}mentions (
-        ref {t} NOT NULL, position BIGINT NOT NULL, PRIMARY KEY (ref, position)
+        identifier {t} NOT NULL, position BIGINT NOT NULL, PRIMARY KEY (identifier, position)
     ){keyed}""",
     f"INSERT INTO {{s}}head VALUES ({FORMAT}, {CHECKS}, 0, 0, 0, 0, '{GENESIS}', '{{{{}}}}')",
 )
@@ -93,7 +94,7 @@ SCHEMA = (
   what links to it, and ``"*"`` for more than is worth listing.
 - ``notes``: the findings, and what is waiting to be done (``overview.Note``).
 - ``log``: the log entries, as in ``transactions.jsonl``.
-- ``mentions``: which log entries are about a record.
+- ``mentions``: which log entries are about an ID.
 - ``counters``: the last number given out for an ID, by resource.
 """
 
@@ -104,6 +105,9 @@ _MANY = 5_000
 
 _SHORT = 64
 """Up to how many linked records make a list that is likely to be gone through."""
+
+_PAGE = 64
+"""How many to fetch of a list that may be longer than anyone wants to see."""
 
 _TURNS = 3
 """How often a save may be overtaken before it makes the others wait for it."""
@@ -257,6 +261,24 @@ class _Snapshot:
             ), found := []))
             self.whole[resource] = [ref.partition("/")[2] for ref in found]
         return self.whole[resource]
+
+    def likely(self, resource: str, pieces: Sequence[str]) -> Iterator[str]:
+        """Yield the IDs of the records that have some text in them, in order."""
+        after, version, most = f"{resource}/", self.head.version, _PAGE
+        texts = [_containing(piece) for piece in pieces]
+        having = " AND lower(body) LIKE ? ESCAPE '!'" * len(texts)
+        while True:
+            [rows] = self.source.read((self.sql(
+                "SELECT ref FROM {s}records WHERE ref > ? AND ref < ? AND added <= ? "
+                f"AND ended > ?{having} ORDER BY ref LIMIT ?"
+            ), (after, f"{resource}0", version, version, *texts, most)))
+            for ref, in rows:
+                self.expect(ref)
+            for after, in rows:
+                yield after.partition("/")[2]
+            if len(rows) < most:
+                return
+            most = min(4 * most, _MANY)
 
     def _fetch(self, ref: str) -> None:
         """Fetch a record, and others that will be asked for next.
@@ -415,6 +437,9 @@ class _Collection(Mapping):
         that register something would get in each other's way.
         """
         return self.snapshot.head.counts.get(self._resource, 0)
+
+    def likely(self, pieces: Sequence[str]) -> Iterator[str]:
+        return self.snapshot.likely(self._resource, pieces)
 
     def expect(self, identifier: str) -> None:
         self.snapshot.expect(f"{self._resource}/{identifier}")
@@ -757,7 +782,7 @@ class _Work:
         position = self._head.logged + len(self._logged) + 1
         self._logged.append(line)
         if entry:
-            self._mentioned.extend((ref, position) for ref in mentioned(entry))
+            self._mentioned.extend((identifier, position) for identifier in mentioned(entry))
 
     def _record(self, resource: str, identifier: str, was: object, now: object) -> None:
         ref = f"{resource}/{identifier}"
@@ -841,7 +866,7 @@ class _Work:
              [(*astuple(note), version, FOREVER) for note in self._noted]),
             ("INSERT INTO {s}log (position, version, entry) VALUES (?, ?, ?)",
              [(self._head.logged + n, version, entry) for n, entry in enumerate(self._logged, 1)]),
-            ("INSERT INTO {s}mentions (ref, position) VALUES (?, ?)", self._mentioned),
+            ("INSERT INTO {s}mentions (identifier, position) VALUES (?, ?)", self._mentioned),
             ("UPDATE {s}counters SET value = ? WHERE resource = ? AND start = ? AND value < ?",
              [(number, *key, number) for key, number in self._numbers.items()]),
             ("UPDATE {s}head SET checks = ?, version = ?, sequence = ?, places = ?, logged = ?, "
@@ -882,6 +907,11 @@ class _Work:
                 ]
                 node.linked[resource] = [*others, (identifier, name)] if added else others
         return snapshot
+
+
+def _containing(piece: str) -> str:
+    """Return the pattern for a text with a piece in it, in lower case."""
+    return "%" + re.sub("([!%_])", r"!\1", piece.lower()) + "%"
 
 
 def _body(resource: str, entity: object) -> str:
@@ -926,6 +956,30 @@ class SqlTransactionLog(HashChainedTransactionLog):
             if len(rows) < _MANY:
                 return
 
+    def latest(
+        self, identifier: str | None = None, agent_id: str | None = None
+    ) -> Iterator[dict[str, object]]:
+        database, before, most = self._repository.database, self._upto, _PAGE
+        having, values = "", []
+        if identifier is not None:
+            having += (
+                f" AND position IN (SELECT position FROM {database.prefix}mentions "
+                "WHERE identifier = ?)"
+            )
+            values.append(identifier)
+        if agent_id is not None:
+            having += " AND lower(entry) LIKE ? ESCAPE '!'"
+            values.append(_containing(json.dumps(agent_id)))
+        while True:
+            [rows] = database.read((
+                f"SELECT position, entry FROM {database.prefix}log WHERE position <= ?{having} "
+                "ORDER BY position DESC LIMIT ?", (before, *values, most),
+            ))
+            yield from (entry for _, line in rows if (entry := parsed(line)) is not None)
+            if len(rows) < most:
+                return
+            before, most = rows[-1][0] - 1, min(4 * most, _MANY)
+
     def _last_line(self) -> str:
         database = self._repository.database
         [rows] = database.read((
@@ -942,8 +996,8 @@ class SqlTransactionLog(HashChainedTransactionLog):
             writer.finish(
                 (f"INSERT INTO {database.prefix}log (position, version, entry) VALUES (?, ?, ?)",
                  [(position, head.version, json.dumps(entry))]),
-                (f"INSERT INTO {database.prefix}mentions (ref, position) VALUES (?, ?)",
-                 [(ref, position) for ref in mentioned(entry)]),
+                (f"INSERT INTO {database.prefix}mentions (identifier, position) VALUES (?, ?)",
+                 [(identifier, position) for identifier in mentioned(entry)]),
                 (f"UPDATE {database.prefix}head SET logged = ?, hash = ?",
                  [(position, entry["entry_hash"])]),
             )

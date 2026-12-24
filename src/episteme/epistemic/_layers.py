@@ -15,8 +15,10 @@ from collections.abc import (
     KeysView,
     Mapping,
     MutableMapping,
+    Sequence,
     ValuesView,
 )
+from heapq import merge
 from math import isqrt
 from typing import Protocol, runtime_checkable
 
@@ -32,8 +34,20 @@ class StoredCollection(Protocol):
     """A collection that storage provides, as a graph's starting point.
 
     A mapping of IDs to records, which a graph never modifies, and which can
-    say two more things without going through all of it.
+    say a few more things without going through all of it.
     """
+
+    def likely(self, pieces: Sequence[str]) -> Iterator[str]:
+        """Yield the IDs, in order, of the records that may have some text in them.
+
+        None that has it may be left out, but others can be among them.
+
+        Args:
+            pieces: Texts that all have to occur in the record as JSON has it,
+                in upper or lower case. Links that the graph keeps up at the
+                other end (``links.BACKLINKS``) are not looked at.
+        """
+        ...
 
     def expect(self, identifier: str) -> None:
         """Take note that a record is about to be read, to fetch several at once."""
@@ -263,6 +277,22 @@ class Layer(MutableMapping):
                 for name, kind, other in outgoing(self.resource, value):
                     index[(kind, other)] = [*index.get((kind, other), ()), (key, name)]
         return index
+
+    def likely(self, pieces: Sequence[str] = ()) -> Iterator[str]:
+        """Yield the IDs, in order, of the records that may have some text in them.
+
+        Without storage that can look, those are all there are.
+
+        Args:
+            pieces: See ``StoredCollection.likely``.
+        """
+        base = self._base.mapping
+        found = base.likely(pieces) if self._base.stored else sorted(base)
+        if not self._changes:
+            yield from found
+            return
+        changed = sorted(key for key, value in self._changes.items() if value is not _GONE)
+        yield from merge(changed, (key for key in found if key not in self._changes))
 
     def expect(self, identifier: str) -> None:
         """Say that a record is about to be read. It need not exist."""

@@ -36,6 +36,9 @@ class Stored(Mapping):
     def __len__(self):
         return len(self._records)
 
+    def likely(self, pieces):
+        return iter(sorted(self._records))
+
     def expect(self, identifier):
         pass
 

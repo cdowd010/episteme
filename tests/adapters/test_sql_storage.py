@@ -41,6 +41,33 @@ def noted(graph):
     return lists
 
 
+def answers(client):
+    """What there is to find by listing, searching, and in the history."""
+    gateway, found = client.gateway, {}
+    for resource, filters in [
+        ("prediction", {}), ("prediction", {"status": "pending"}), ("prediction", {"hypothesis_ids": "H-3"}),
+        ("prediction", {"hypothesis_ids": ["H-3", "H-4"], "status": "pending"}), ("prediction", {"predicted": 1}),
+        ("prediction", {"observations": "O-3"}), ("assumption", {"used_in_hypotheses": "H-5"}),
+        ("assumption", {"criticality": "load_bearing"}), ("hypothesis", {"notes": None}),
+        ("hypothesis", {"status": "retracted"}), ("acceptance", {"reason": "r"}),
+    ]:
+        for limit, offset in [(None, 0), (3, 0), (3, 2), (500, 1)]:
+            result = gateway.page(resource, filters, limit=limit, offset=offset)
+            items = [{**item, "sequence": None} for item in result.data["items"]]
+            found[resource, str(filters), limit, offset] = items, result.message
+    for text in ("note", "NOTE 1", "h", "pred", "a-1", "status", "%", "_", "nothing like it"):
+        for limit in (None, 2):
+            result = gateway.search(text, limit=limit)
+            found[text, limit] = result.data["items"], result.message
+    for asked in ({}, {"identifier": "H-3"}, {"identifier": "P-7"}, {"agent_id": "ana"}, {"agent_id": "an%"},
+                  {"resource": "assumption"}, {"identifier": "A-2", "agent_id": "ben"}, {"since": "2100-01-01"}):
+        for limit in (None, 4):
+            result = gateway.history(**asked, limit=limit)
+            told = [(i["operation"], i["id"], i["who"], sorted(i["changes"])) for i in (result.data or {}).get("items", ())]
+            found["history", str(asked), limit] = told, result.message
+    return found
+
+
 class Script:
     """Several sessions at once, making changes at random. The same for a seed."""
 
@@ -133,12 +160,15 @@ def test_sessions_come_to_the_same_outcome_as_with_files(tmp_path, storage, seed
         folder.mkdir()
         keep_in(kind, folder)
         scripts.append(Script(folder, seed))
+    monkeypatch.setattr("episteme.adapters._sql._PAGE", 3)      # so that there are several
     for ours, theirs in zip(*(script.run(150) for script in scripts), strict=True):
         assert ours == theirs
     files, database = (Workspace(script.workspace) for script in scripts)
     assert state(files.repo.load()) == state(database.repo.load())
     assert noted(files.repo.load()) == noted(database.repo.load())
     assert files.repo.check() == database.repo.check() == []
+    ours, theirs = (answers(ep.connect(workspace=script.workspace)) for script in scripts)
+    assert ours == theirs
     assert [e["operation"] for e in files.log.entries()] == [e["operation"] for e in database.log.entries()]
 
 
@@ -325,6 +355,22 @@ def test_many_records_with_unusual_text_are_stored_as_they_are(workspace):
     assert [o.description for o in graph.observations.values()] == [texts[i % len(texts)] for i in range(600)]
     assert list(graph.observations) == [f"É-{i}" for i in range(600)]
     assert Workspace(workspace).repo.check() == []
+
+
+@pytest.mark.parametrize("text, found", [
+    ("café", ["H-10", "H-11"]), ("CAFÉ", ["H-10", "H-11"]), ("caf", ["H-10", "H-11"]), ("漢字", ["H-12"]),
+    ('"quoted"', ["H-13"]), ("back\\slash", ["H-13"]), ("100%", ["H-13"]), ("100_", []), ("é", ["H-10", "H-11"]),
+    ("tag-b", ["H-12"]), ("tag-a,", []), ("statement", []),
+])
+def test_words_are_found_however_they_are_stored(workspace, text, found):
+    with ep.connect(workspace=workspace) as client:
+        client.register_hypothesis("H-10", "Le café est chaud")
+        client.register_hypothesis("H-11", "LE CAFÉ")
+        client.register_hypothesis("H-12", "漢字かな", tags=["tag-a", "tag-b"])
+        client.register_hypothesis("H-13", 'a "quoted" back\\slash at 100%')
+        unsaved = client.search(text).data
+    assert [item["id"] for item in ep.connect(workspace=workspace).search(text).data] == found
+    assert [item["id"] for item in unsaved] == found
 
 
 def test_a_large_graph_can_be_stored_over_another(workspace):

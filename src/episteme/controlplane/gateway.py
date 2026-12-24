@@ -27,6 +27,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, fields, replace
 from datetime import date
+import json
 
 from ._gateway_catalog import QUERY_SPECS, RESOURCE_SPECS, ResourceSpec
 from ._gateway_results import GatewayResult, Mutation
@@ -42,13 +43,14 @@ from ..epistemic.codec import (
     entity_to_dict,
     get_entity_class,
     normalize_payload,
+    reference_fields,
     serialize_value,
     status_enum_type,
     wrap_lone_items,
 )
 from ..epistemic.evidence import ADJUDICATED, parties, verdict_hash
 from ..epistemic.history import Changes, changes_between, visible_changes
-from ..epistemic.links import outgoing
+from ..epistemic.links import forward_fields, outgoing
 from ..epistemic.model import Review
 from ..epistemic.ports import (
     EpistemicGraphPort,
@@ -524,53 +526,70 @@ class Gateway:
                 ``data["count"]`` is the total. ``status="error"`` if a
                 filter names a field the resource does not have.
         """
+        return self.page(resource, filters)
+
+    def page(
+        self, resource: str, filters: Mapping[str, object] | None = None, *,
+        limit: int | None = None, offset: int = 0,
+    ) -> GatewayResult:
+        """List some of the entities of a resource type, as ``list`` does.
+
+        Args:
+            resource: Canonical resource key.
+            filters: Field-value pairs to match.
+            limit: At most this many.
+            offset: How many to skip.
+
+        Returns:
+            GatewayResult: As ``list`` does. If there are many more than asked
+                for, not all are counted: ``data["more"]`` then says that
+                there are more than ``data["count"]``.
+        """
         try:
             self.resolve_resource(resource)
         except KeyError as exc:
             return self._error_result(exc.args[0])
 
+        filters = filters or {}
         known = get_entity_class(resource).__dataclass_fields__
         unknown = sorted(set(filters) - set(known))
         if unknown:
             return self._error_result(
                 f"Cannot filter {resource} by {unknown}: no such field (it has {', '.join(known)})"
             )
-
-        collection = getattr(self._graph, RESOURCE_SPECS[resource].collection_attr)
         wanted = normalize_payload(filters)
-        items = [
-            item
-            for item in (entity_to_dict(entity) for entity in collection.values())
-            if self._matches_filters(item, wanted)
-        ]
-        items.sort(key=lambda item: str(item["id"]))
-        return GatewayResult(
-            status="ok",
-            changed=False,
-            message=f"Listed {len(items)} {resource}(s)",
-            data={"items": items, "count": len(items)},
+        collection = getattr(self._graph, RESOURCE_SPECS[resource].collection_attr)
+        candidates = (
+            entity_to_dict(collection[identifier])
+            for identifier in self._candidates(resource, wanted)
+        )
+        return _some(
+            (item for item in candidates if self._matches_filters(item, wanted)),
+            f"Listed {{}} {resource}(s)", limit, offset,
+            total=None if wanted else len(collection),
         )
 
-    def search(self, text: str, resource: str | None = None) -> GatewayResult:
+    def search(
+        self, text: str, resource: str | None = None, *, limit: int | None = None
+    ) -> GatewayResult:
         """Find entities by the words in them.
 
         Args:
             text: Words that all have to occur, in any order.
             resource: Only this kind of entity.
+            limit: At most this many.
 
         Returns:
             GatewayResult: ``data["items"]`` has the ``resource``, ``id`` and
                 ``status`` of each match, and the ``field`` and ``text`` where
-                it was found. ``data["count"]`` is how many there are.
+                it was found. ``data["count"]`` is how many there are, or
+                fewer if ``data["more"]`` says so (see ``page``).
         """
         if resource is not None and resource not in RESOURCE_SPECS:
             return self._error_result(f"Unknown resource: {resource!r}")
         if not text.strip():
             return self._error_result("Say what to look for")
-        items = search(self._graph, text, resource)
-        return GatewayResult(
-            "ok", False, f"Found {len(items)} match(es)", data={"items": items, "count": len(items)},
-        )
+        return _some(search(self._graph, text, resource), "Found {} match(es)", limit)
 
     def query(self, query_type: str, **params: object) -> GatewayResult:
         """Run a named read-only query across the epistemic graph.
@@ -654,7 +673,8 @@ class Gateway:
             limit: At most this many, the latest ones.
 
         Returns:
-            GatewayResult: ``data["items"]`` is the changes, latest first.
+            GatewayResult: ``data["items"]`` is the changes, latest first, and
+                ``data["count"]`` how many there are (see ``page``).
                 Each has ``when``, ``who``, ``operation``, ``resource``,
                 ``id``, and ``changes``: old and new value by field. For an
                 ``identifier``, they are those of that entity, also when the
@@ -664,20 +684,17 @@ class Gateway:
             return self._error_result("There is no log here: it is kept in a workspace")
         if resource is not None and resource not in RESOURCE_SPECS:
             return self._error_result(f"Unknown resource: {resource!r}")
-        items = []
-        for entry in self._transaction_log.entries():
-            if agent_id is not None and entry.get("agent_id") != agent_id:
-                continue
-            if since is not None and str(entry["timestamp"])[:10] < str(since)[:10]:
-                continue
-            items.extend(_told(entry, resource, identifier))
-        if identifier is not None and not items:
-            return self._error_result(f"No change to {identifier!r} is on record")
-        items.reverse()
-        return GatewayResult(
-            "ok", False, f"Found {len(items)} change(s)",
-            data={"items": items[:limit], "count": len(items)},
+        told = (
+            item
+            for entry in self._transaction_log.latest(identifier, agent_id)
+            if (agent_id is None or entry.get("agent_id") == agent_id)
+            and (since is None or str(entry["timestamp"])[:10] >= str(since)[:10])
+            for item in reversed(_told(entry, resource, identifier))
         )
+        found = _some(told, "Found {} change(s)", limit)
+        if identifier is not None and not found.data["count"]:
+            return self._error_result(f"No change to {identifier!r} is on record")
+        return found
 
     # ── Working with stored graphs ────────────────────────────────
 
@@ -1243,6 +1260,20 @@ class Gateway:
             "result_date": result_date or date.today(),
         })
 
+    def _candidates(self, resource: str, filters: Mapping[str, object]) -> Iterable[str]:
+        """Return the IDs of the entities that may match some filters, in order."""
+        collection = getattr(self._graph, RESOURCE_SPECS[resource].collection_attr)
+        links = forward_fields(resource)
+        pieces = []
+        for name, wanted in filters.items():
+            for value in wanted if isinstance(wanted, list) else [wanted]:
+                if isinstance(value, str) and name in links:
+                    linked = collection.referrers((links[name], value))
+                    return sorted(identifier for identifier, field in linked if field == name)
+                if isinstance(value, str) and name not in reference_fields(resource):
+                    pieces.append(json.dumps(value))
+        return collection.likely(pieces)
+
     def _matches_filters(
         self,
         item: Mapping[str, object],
@@ -1316,6 +1347,42 @@ class Gateway:
             message=message,
             findings=findings or [],
         )
+
+
+_COUNTED = 200
+"""How many matches to count beyond those that were asked for."""
+
+
+def _some(
+    matches: Iterable[object], message: str, limit: int | None, offset: int = 0,
+    total: int | None = None,
+) -> GatewayResult:
+    """Return some of the matches, and how many there are.
+
+    Args:
+        matches: The matches. Not all are looked at if there are many more.
+        message: What to say, with ``{}`` for how many there are.
+        limit: At most this many. ``None`` for all.
+        offset: How many to skip.
+        total: How many there are, if that is known.
+    """
+    items, count, more = [], 0, False
+    for match in matches:
+        if limit is not None and count >= offset + limit:
+            if total is not None:
+                break
+            if count == offset + limit + _COUNTED:
+                more = True
+                break
+        elif count >= offset:
+            items.append(match)
+        count += 1
+    if total is not None:
+        count = total
+    return GatewayResult(
+        "ok", False, message.format(f"more than {count}" if more else count),
+        data={"items": items, "count": count, **({"more": True} if more else {})},
+    )
 
 
 def _told(

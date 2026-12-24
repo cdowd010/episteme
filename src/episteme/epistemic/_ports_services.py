@@ -146,6 +146,18 @@ class TransactionLog(Protocol):
         """Return the entries recorded so far, oldest first."""
         ...
 
+    def latest(
+        self, identifier: str | None = None, agent_id: str | None = None
+    ) -> Iterator[Mapping[str, object]]:
+        """Return the entries recorded so far, latest first.
+
+        Args:
+            identifier: Leave out entries that do not mention this entity, if
+                that saves going through them. Others may be among them.
+            agent_id: The same for entries by someone else.
+        """
+        ...
+
 
 class PayloadValidator(Protocol):
     """Validate inbound mutation payloads before the gateway mutates the graph.

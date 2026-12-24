@@ -138,6 +138,12 @@ class JsonlTransactionLog:
             if entry is not None:
                 yield entry
 
+    def latest(
+        self, identifier: str | None = None, agent_id: str | None = None
+    ) -> Iterator[dict[str, object]]:
+        """Return the entries, latest first. In a file, that is all of them."""
+        return reversed(list(self.entries()))
+
     def lines(self) -> Iterator[str]:
         """Return the entries as they are written, one line of text each."""
         for _, line, _ in self._lines():
@@ -385,6 +391,13 @@ class BufferedTransactionLog:
         yield from self._log.entries()
         yield from self._held
 
+    def latest(
+        self, identifier: str | None = None, agent_id: str | None = None
+    ) -> Iterator[Mapping[str, object]]:
+        """Return the held entries, then those in the underlying log, latest first."""
+        yield from reversed(self._held)
+        yield from self._log.latest(identifier, agent_id)
+
     @property
     def held(self) -> list[dict[str, object]]:
         """The entries held back, as the arguments of ``append``."""
@@ -421,11 +434,11 @@ def parsed(line: str) -> dict[str, object] | None:
 
 
 def mentioned(entry: Mapping[str, object]) -> set[str]:
-    """Return which records an entry says something about, as ``"hypothesis/H-1"``."""
+    """Return the IDs of the entities that an entry says something about."""
     changes = entry.get("changes")
     return {
-        f"{entry.get('resource_type')}/{entry.get('identifier')}",
-        *(changes if isinstance(changes, dict) else ()),
+        str(entry.get("identifier")),
+        *(key.partition("/")[2] for key in (changes if isinstance(changes, dict) else ())),
     }
 
 

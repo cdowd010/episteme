@@ -156,11 +156,14 @@ def group_findings(findings: Iterable[Finding]) -> list[FindingGroup]:
     ]
 
 
-def format_grouped(findings: Iterable[Finding]) -> list[dict[str, object]]:
+def format_grouped(
+    findings: Iterable[Finding], named: int | None = None
+) -> list[dict[str, object]]:
     """Serialize findings, with those that say the same thing together.
 
     Args:
         findings: The findings to serialize.
+        named: Name only so many of those that say the same thing.
 
     Returns:
         list[dict[str, object]]: A finding on its own as in
@@ -177,8 +180,8 @@ def format_grouped(findings: Iterable[Finding]) -> list[dict[str, object]]:
                 "severity": group.severity.name,
                 "message": group.message,
                 "count": len(group.findings),
-                "sources": [f.source for f in group.findings],
-                "codes": [f.code for f in group.findings],
+                "sources": [f.source for f in group.findings[:named]],
+                "codes": [f.code for f in group.findings[:named]],
             })
     return formatted
 

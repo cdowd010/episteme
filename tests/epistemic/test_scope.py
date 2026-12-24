@@ -213,6 +213,9 @@ class _Watched(Mapping):
     def next_id(self, prefix, taken):
         raise NotImplementedError
 
+    def likely(self, pieces):
+        raise NotImplementedError
+
     def expect(self, identifier):
         pass
 

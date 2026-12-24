@@ -520,6 +520,7 @@ def log_(
         _print_change(console, item)
     hidden = found["count"] - len(found["items"])
     if hidden:
+        hidden = f"more than {hidden}" if found.get("more") else hidden
         console.print(Text(f"{hidden} earlier change(s): use --limit to see more", "dim"))
     elif not found["count"]:
         console.print("Nothing on record")

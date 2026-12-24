@@ -188,17 +188,17 @@ class _Tools:
     ) -> dict[str, Any]:
         """List entities of one kind, in short. `get` has all there is about one."""
         def listed(gateway: Gateway) -> GatewayResult:
-            result = gateway.list(resource, **filters)
+            result = gateway.page(resource, filters, limit=limit, offset=offset)
             if result.status != "ok":
                 return result
             names = only or ["id", *RESOURCE_SPECS[resource].brief]
             unknown = sorted(set(names) - set(get_entity_class(resource).__dataclass_fields__))
             if unknown:
                 return _refused(f"{resource} has no field(s) {', '.join(unknown)}")
-            items = [
+            result.data["items"] = [
                 _held({name: item[name] for name in names}) for item in result.data["items"]
             ]
-            return _part(result, items, limit, offset)
+            return _part(result, offset)
         return self._call(listed)
 
     def search(
@@ -209,8 +209,7 @@ class _Tools:
     ) -> dict[str, Any]:
         """Find entities by the words in them, e.g. before registering something similar."""
         def searched(gateway: Gateway) -> GatewayResult:
-            result = gateway.search(text, resource)
-            return result if result.status != "ok" else _part(result, result.data["items"], limit)
+            return _part(gateway.search(text, resource, limit=limit))
         return self._call(searched)
 
     def query(
@@ -221,7 +220,17 @@ class _Tools:
         )],
     ) -> dict[str, Any]:
         """Follow the graph's links, e.g. everything a prediction's refutation would affect."""
-        return self._call(lambda gateway: gateway.query(name, **params))
+        def asked(gateway: Gateway) -> GatewayResult:
+            result = gateway.query(name, **params)
+            if result.status != "ok":
+                return result
+            lengths: dict[str, int] = {}
+            found = _shortened(result.data["result"], "result", lengths)
+            message = result.message + "".join(
+                f". {place} shows {_LONGEST} of {length}" for place, length in lengths.items()
+            )
+            return GatewayResult("ok", False, message, data={"result": found})
+        return self._call(asked)
 
     def evidence(self, hypothesis_id: str) -> dict[str, Any]:
         """Show how a hypothesis stands: predictions, observations, assumptions, analyses.
@@ -267,7 +276,7 @@ class _Tools:
         """Run every check on the graph. Reports all open findings, the worst first.
 
         Findings that say the same about several entities come as one, with
-        their `sources`. The counts are of the whole project. `accepted`
+        their first `sources`. The counts are of the whole project. `accepted`
         findings are not listed: `list` the resource `acceptance` to see them.
         """
         def validated(client: EpistemeClient) -> GatewayResult:
@@ -277,7 +286,7 @@ class _Tools:
                 if f.severity.value >= Severity[min_severity].value
                 and (id is None or id == f.source.partition("/")[2])
             ]
-            grouped = format_grouped(wanted)
+            grouped = format_grouped(wanted, named=20)
             data = {**format_health_dict(report), "findings": grouped[:limit]}
             message = f"Project is {report.overall}"
             if len(grouped) > limit:
@@ -293,9 +302,9 @@ class _Tools:
         limit: Limit = 20,
     ) -> dict[str, Any]:
         """Show what was changed, when, and by whom, latest first, with old and new values."""
-        return self._call(lambda gateway: gateway.history(
+        return self._call(lambda gateway: _part(gateway.history(
             id, agent_id=agent_id, since=since, limit=limit,
-        ))
+        )))
 
     # ── Writing ───────────────────────────────────────────────────
 
@@ -490,17 +499,31 @@ def _held(fields: dict[str, Any]) -> dict[str, Any]:
     return {name: value for name, value in fields.items() if value not in (None, [], {})}
 
 
-def _part(
-    result: GatewayResult, items: list[Any], limit: int, offset: int = 0
-) -> GatewayResult:
-    """Return a part of a long list, and say so."""
-    shown = items[offset:offset + limit]
+_LONGEST = 100
+"""How many entries of a list in the result of a query are shown."""
+
+
+def _shortened(value: Any, place: str, lengths: dict[str, int]) -> Any:
+    """Cut long lists in a value, noting in ``lengths`` how long they were."""
+    if isinstance(value, dict):
+        return {name: _shortened(part, name, lengths) for name, part in value.items()}
+    if isinstance(value, list) and len(value) > _LONGEST:
+        lengths[place] = len(value)
+        return value[:_LONGEST]
+    return value
+
+
+def _part(result: GatewayResult, offset: int | None = None) -> GatewayResult:
+    """Say so if there is more than what is shown, and where it goes on."""
+    if result.status != "ok":
+        return result
+    shown, count = len(result.data["items"]), result.data["count"]
     message = result.message
-    if len(shown) < len(items):
-        message += f". Showing {len(shown)}"
-        if offset + limit < len(items):
-            message += f", the next one is number {offset + limit}"
-    return GatewayResult("ok", False, message, data={"count": len(items), "items": shown})
+    if shown < count:
+        message += f". Showing {shown}"
+        if offset is not None and shown and offset + shown < count:
+            message += f", the next one is number {offset + shown}"
+    return GatewayResult("ok", False, message, data=result.data)
 
 
 def _envelope(result: GatewayResult) -> dict[str, Any]:
