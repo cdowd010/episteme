@@ -3,9 +3,10 @@
 For records that many sessions work on at once, from any number of computers.
 Needs ``psycopg``, which comes with ``pip install 'episteme-research[postgres]'``.
 
-A connection is only in use while something is read or saved. That takes a few
-milliseconds, so many sessions can share a few connections, through a pooler
-such as PgBouncer. Nothing here depends on getting the same one again.
+A connection is only held while something is read or saved, which takes a few
+milliseconds. So thousands of sessions can make do with the connections that a
+server allows, and a pooler such as PgBouncer can share out fewer still:
+nothing here depends on getting the same one again.
 """
 from __future__ import annotations
 
@@ -30,8 +31,15 @@ DEFAULT_SCHEMA = "episteme"
 _WAIT = 60
 """How many seconds to wait for others to finish, or for a free connection."""
 
-_IDLE = 10
-"""How many seconds to keep a connection that is not in use."""
+_IDLE = 0.5
+"""How many seconds to keep a connection that is not in use.
+
+Enough for the next step of the same operation. What an agent does next comes
+much later, and until then others may need the connection.
+"""
+
+_MOST = 8
+"""How many connections one process uses at a time."""
 
 _MANY = 500
 """From how many rows on to copy them instead of inserting them."""
@@ -257,8 +265,8 @@ def _translated(text: str) -> str:
 class _Connections:
     """The connections of this process to one database.
 
-    One that is no longer in use is kept for a moment, for a process that
-    comes back to the record again and again.
+    One that is no longer in use is kept for a moment, since an operation
+    takes several trips.
 
     Attributes:
         checked: The schemas that are known to hold the tables.
@@ -271,6 +279,8 @@ class _Connections:
             "connect_timeout": 10, "fallback_application_name": "episteme", **settings,
         }
         self._lock = threading.Lock()
+        self._free = threading.Semaphore(_MOST)
+        self._mine = threading.local()
         self._idle: list[tuple[float, psycopg.Connection]] = []
         self._closing: threading.Timer | None = None
         self.checked: set[str] = set()
@@ -292,19 +302,38 @@ class _Connections:
             tuple: The connection, for more, until ``take_back``. And the rows.
         """
         while True:
-            with self._lock:
-                old = self._idle.pop()[1] if self._idle else None
-            connection = old or self._new()
+            connection, is_new = self._lend()
             try:
                 return connection, _run(connection, queries)
             except BaseException as exc:
                 self.take_back(connection)
-                if old is None or not connection.closed or not isinstance(exc, psycopg.Error):
+                if is_new or not connection.closed or not isinstance(exc, psycopg.Error):
                     raise
+
+    def _lend(self) -> tuple[psycopg.Connection, bool]:
+        """Return a connection, and whether it is new."""
+        # A thread that has one already must not wait for another. Those who
+        # have the rest may be waiting for what it is doing.
+        lent = getattr(self._mine, "lent", 0)
+        if not lent:
+            self._free.acquire()
+        self._mine.lent = lent + 1
+        try:
+            with self._lock:
+                old = self._idle.pop()[1] if self._idle else None
+            return old or self._new(), old is None
+        except BaseException:
+            self._give_up()
+            raise
+
+    def _give_up(self) -> None:
+        self._mine.lent -= 1
+        if not self._mine.lent:
+            self._free.release()
 
     def _new(self) -> psycopg.Connection:
         """Connect. If the server is full, wait until there is room."""
-        give_up, pause = time.monotonic() + _WAIT, 0.05
+        give_up, pause = time.monotonic() + _WAIT, 0.1
         while True:
             try:
                 # Without prepared statements, which poolers may not support.
@@ -315,20 +344,21 @@ class _Connections:
                 if not _FULL.search(str(exc)) or time.monotonic() > give_up:
                     raise
             time.sleep(pause * random.uniform(0.5, 1.5))
-            pause = min(2 * pause, 2)
+            pause = min(2 * pause, 5)
 
     def take_back(self, connection: psycopg.Connection) -> None:
-        """Keep a connection that is no longer in use, for a while."""
+        """Keep a connection that is no longer in use, for a moment."""
         try:
             connection.rollback()       # if it is still in the middle of something
         except psycopg.Error:
             pass
-        if connection.pgconn.transaction_status != TransactionStatus.IDLE:
+        if connection.pgconn.transaction_status == TransactionStatus.IDLE:
+            with self._lock:
+                self._idle.append((time.monotonic(), connection))
+                self._close_later()
+        else:
             connection.close()
-            return
-        with self._lock:
-            self._idle.append((time.monotonic(), connection))
-            self._close_later()
+        self._give_up()
 
     def _close_later(self) -> None:
         if self._closing is None:

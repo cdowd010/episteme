@@ -4,6 +4,7 @@ What it has in common with SQLite is in ``test_sql_storage.py``.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import threading
 
 import pytest
@@ -116,12 +117,30 @@ def test_a_connection_that_was_closed_meanwhile_is_replaced(workspace, admin):
 
 def test_a_connection_that_is_not_in_use_is_closed_after_a_while(connections, monkeypatch):
     monkeypatch.setattr("episteme.adapters.postgres._IDLE", 0)
-    with connections._lock:
-        assert connections._idle
-        connections._closing.cancel()
-        connections._closing = None
     connections._close_idle()
     assert not connections._idle
+
+
+def test_a_process_with_many_threads_makes_do_with_a_few_connections(workspace, admin):
+    most, done = [0], threading.Event()
+
+    def look():
+        while not done.is_set():
+            most[0] = max(most[0], admin.execute(
+                "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'episteme'"
+            ).fetchone()[0])
+
+    def register(number):
+        ep.connect(workspace=workspace).register_hypothesis(None, "h", depends_on=["H-1"])
+
+    looking = threading.Thread(target=look)
+    looking.start()
+    with ThreadPoolExecutor(40) as pool:
+        list(pool.map(register, range(80)))
+    done.set()
+    looking.join()
+    assert 1 < most[0] <= 16
+    assert len(ep.connect(workspace=workspace).gateway.graph.hypotheses) == 81
 
 
 def test_a_full_server_is_waited_for(workspace, connections, monkeypatch):
