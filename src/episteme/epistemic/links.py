@@ -12,7 +12,9 @@ dots. ``"hypothesis_ids.depends_on*"`` leads from a prediction to its
 hypotheses and everything they depend on. ``~field`` goes the other way, to
 the records whose ``field`` names this one, and ``*`` repeats a step any number
 of times, none included. The checks say what they read as paths, so that a
-change can be traced back to the findings it may alter (``reverse``).
+change can be traced back to the findings it may alter (``reverse``). A path
+may end with the fields that are read there: ``"hypothesis_ids:status"``, or
+``"~hypothesis_ids:"`` if all that matters is which records those are.
 """
 from __future__ import annotations
 
@@ -41,6 +43,8 @@ BACKLINKS = (
 
 CITED = "evidence_refs"
 """The step from a prediction to the evidence its verdict cites, by ID."""
+
+_FIELD = {CITED: "adjudication_rationale"}
 
 ABOUT = "source"
 """The step from an acceptance to the record whose finding was accepted."""
@@ -169,16 +173,23 @@ def parse(path: str) -> tuple[Step, ...]:
 
     Args:
         path: Steps joined by dots. The empty path is the record itself.
+            Fields named at its end are left out of account.
 
     Returns:
         tuple[Step, ...]: The steps.
     """
     steps = []
-    for part in filter(None, path.split(".")):
+    for part in filter(None, path.partition(":")[0].split(".")):
         backward = part.startswith("~")
         repeated = part.endswith("*")
         steps.append(Step(part.strip("~*"), backward, repeated))
     return tuple(steps)
+
+
+def fields_read(path: str) -> frozenset[str] | None:
+    """Return the fields read at the end of a path, or ``None`` for all of them."""
+    _, separator, names = path.partition(":")
+    return frozenset(filter(None, names.split(","))) if separator else None
 
 
 def follow(graph: EpistemicGraphPort, ref: Ref, step: Step) -> set[Ref]:
@@ -244,6 +255,38 @@ def reach(graph: EpistemicGraphPort, ref: Ref, path: str) -> set[Ref]:
     return walk(graph, (ref,), parse(path))
 
 
+def each(graph: EpistemicGraphPort, ref: Ref, path: str) -> Iterator[Ref]:
+    """Yield where ``path`` leads from one record, as each is found.
+
+    For a question that a few of them can settle: it goes to the end of the
+    path before it looks around.
+
+    Args:
+        graph: The graph to follow links in.
+        ref: Where to start.
+        path: The path.
+
+    Yields:
+        Ref: Each record at its end, once.
+    """
+    steps = parse(path)
+    seen, waiting = {(ref, 0)}, [(ref, 0)]
+    while waiting:
+        current, taken = waiting.pop()
+        if taken == len(steps):
+            yield current
+            continue
+        step = steps[taken]
+        found = follow(graph, current, Step(step.field, step.backward))
+        onward = [(other, taken if step.repeated else taken + 1) for other in found]
+        if step.repeated:
+            onward.append((current, taken + 1))
+        for place in onward:
+            if place not in seen:
+                seen.add(place)
+                waiting.append(place)
+
+
 def ids(graph: EpistemicGraphPort, ref: Ref, path: str, resource: str) -> set[str]:
     """Return the IDs of the records of ``resource`` that ``path`` leads to."""
     return {identifier for kind, identifier in reach(graph, ref, path) if kind == resource}
@@ -256,30 +299,58 @@ class Either:
     steps: tuple[Step, ...]
 
 
-def reverse(path: str, resource: str) -> list[tuple[frozenset[str], tuple[Either, ...]]]:
+@dataclass(frozen=True)
+class Point:
+    """A place along a path where something is read.
+
+    Attributes:
+        kinds: The resources that can be there.
+        fields: The fields that are read of them, to go on from there or at
+            the end. ``None`` for all of them.
+        undo: The steps back to where the path starts.
+    """
+
+    kinds: frozenset[str]
+    fields: frozenset[str] | None
+    undo: tuple[Either, ...]
+
+
+def reverse(path: str, resource: str) -> list[Point]:
     """Say how to get back to where a path starts, from each point along it.
 
     A record that a check reads at some point of a path affects the findings
-    on the records it can be reached from. This gives, for each point, the
-    resources that can be there and the steps back to the start.
+    on the records it can be reached from.
 
     Args:
         path: The path, as written for ``parse``.
         resource: The resource it starts from.
 
     Returns:
-        list: ``(resources, steps back)`` for each point, the start included.
+        list[Point]: One for the start and one for where each step leads.
     """
     kinds = frozenset({resource})
     undo: tuple[Either, ...] = ()
-    points = [(kinds, undo)]
-    for step in parse(path):
-        landing = {(start, kind) for start in kinds for kind in _lands(start, step)}
-        back_steps = {step.reversed(start) for start, _ in landing}
-        reached = frozenset(kind for _, kind in landing)
-        kinds = reached | kinds if step.repeated else reached
-        undo = (Either(tuple(sorted(back_steps, key=lambda s: (s.field, s.backward)))),) + undo
-        points.append((kinds, undo))
+    steps = parse(path)
+    points = []
+    for number in range(len(steps) + 1):
+        if number:
+            step = steps[number - 1]
+            landing = {(start, kind) for start in kinds for kind in _lands(start, step)}
+            back_steps = {step.reversed(start) for start, _ in landing}
+            reached = frozenset(kind for _, kind in landing)
+            kinds = reached | kinds if step.repeated else reached
+            undo = (Either(tuple(sorted(back_steps, key=lambda s: (s.field, s.backward)))),) + undo
+        read = fields_read(path) if number == len(steps) else frozenset()
+        if read is not None:
+            read |= {
+                _FIELD.get(step.field, step.field) for step, here in (
+                    # The field that led here, if it is one of this record,
+                    # or that leads on to more of the same.
+                    *((s, s.backward or s.repeated) for s in steps[max(0, number - 1):number]),
+                    *((s, not s.backward) for s in steps[number:number + 1]),
+                ) if here
+            }
+        points.append(Point(kinds, read, undo))
     return points
 
 
@@ -316,7 +387,7 @@ def _lands(resource: str, step: Step) -> tuple[str, ...]:
 
 
 __all__ = [
-    "ABOUT", "BACKLINKS", "CITED", "CONDITIONED", "Either", "RESTING_ON", "Ref", "Step", "back",
-    "follow", "forward_fields", "ids", "ids_in", "linkers", "outgoing", "parse", "reach", "reverse",
+    "ABOUT", "BACKLINKS", "CITED", "CONDITIONED", "Either", "Point", "RESTING_ON", "Ref", "Step", "back",
+    "each", "fields_read", "follow", "forward_fields", "ids", "ids_in", "linkers", "outgoing", "parse", "reach", "reverse",
     "walk",
 ]

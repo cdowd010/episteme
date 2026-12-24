@@ -2,16 +2,18 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import astuple
+from collections.abc import Mapping
+from dataclasses import astuple, fields
 import random
 
 import pytest
 
+from episteme.epistemic import evidence, links
 from episteme.epistemic.codec import COLLECTIONS, reference_fields
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.history import changes_between
 from episteme.epistemic.invariants import VALIDATORS, check_change, validate_all
-from episteme.epistemic.links import BACKLINKS, ids_in, outgoing, parse
+from episteme.epistemic.links import BACKLINKS, ids_in, outgoing, parse, reverse, walk
 from episteme.epistemic.scope import affected, changed
 
 from ._graphs import changes_to, random_change, random_graph
@@ -158,6 +160,79 @@ def test_findings_of_a_change_are_what_it_alters(graphs, seed):
     after = random_change(before, seed)
     was, now = check_change(before, after)
     assert _counted(validate_all(after)) + _counted(was) == _counted(validate_all(before)) + _counted(now)
+
+
+class _Watched(Mapping):
+    """A collection whose records note which of their fields are read."""
+
+    def __init__(self, resource, records, read):
+        self._resource, self._records, self._read = resource, records, read
+
+    def __getitem__(self, key):
+        entity = self._records[key]
+        noted, names = self._read.setdefault((self._resource, key), set()), {f.name for f in fields(entity)}
+
+        class Noting(type(entity)):
+            def __getattribute__(self, name):
+                if name in names:
+                    noted.add(name)
+                return super().__getattribute__(name)
+
+        # What of a piece of evidence is hashed is looked up by its type.
+        if type(entity) in evidence._EVIDENTIAL_FIELDS:
+            evidence._EVIDENTIAL_FIELDS[Noting] = evidence._EVIDENTIAL_FIELDS[type(entity)]
+        copied = object.__new__(Noting)
+        copied.__dict__.update(entity.__dict__)
+        return copied
+
+    def __iter__(self):
+        raise AssertionError("A check given records to look at went through a whole collection")
+
+    def __len__(self):
+        return len(self._records)
+
+    def next_id(self, prefix, taken):
+        raise NotImplementedError
+
+    def referrers(self, target):
+        return self._records.referrers(target)
+
+
+@pytest.mark.parametrize("seed", GRAPHS)
+def test_a_check_reads_only_what_it_says(graphs, seed, monkeypatch):
+    graph, read = graphs[seed], {}
+
+    def noting(graph, ref, step):
+        found = follow(graph, ref, step)
+        for other in found if step.backward else ():
+            read.setdefault(other, set()).add(step.field)
+        return found
+
+    follow = links.follow
+    monkeypatch.setattr(links, "follow", noting)
+    monkeypatch.setattr(evidence, "_EVIDENTIAL_FIELDS", dict(evidence._EVIDENTIAL_FIELDS))
+    watched = EpistemicGraph(**{
+        attr: _Watched(resource, getattr(graph, attr), read) for resource, attr in COLLECTIONS.items()
+    })
+    for check in VALIDATORS:
+        for resource, paths in check.reads.items():
+            for identifier in getattr(graph, COLLECTIONS[resource]):
+                read.clear()
+                check(watched, {resource: {identifier}})
+                noted = {ref: set(names) for ref, names in read.items()}
+                for ref, names in _undeclared(graph, (resource, identifier), paths, noted):
+                    pytest.fail(f"{_name(check)} on {identifier} reads {sorted(names)} of {ref}")
+
+
+def _undeclared(graph, start, paths, read):
+    """Yield what was read of which records, past what the paths from a record say."""
+    for path in ("", *paths) if not any(p.startswith(":") for p in paths) else paths:
+        steps = parse(path)
+        for number, point in enumerate(reverse(path, start[0])):
+            for ref in walk(graph, (start,), steps[:number]):
+                if ref in read:
+                    read[ref] = set() if point.fields is None else read[ref] - point.fields
+    yield from ((ref, names - {"id"}) for ref, names in read.items() if names - {"id"})
 
 
 def test_nothing_changed_needs_no_checking(graphs):

@@ -87,7 +87,7 @@ _MANY = 5_000
 """How many touched records to list one by one."""
 
 _AHEAD = 64
-"""How many records to fetch at once, when more than one is likely to be needed."""
+"""How many records to fetch at once, until more than that have been asked for."""
 
 _TURNS = 3
 """How often a save may be overtaken before it makes the others wait for it."""
@@ -239,7 +239,7 @@ class _Snapshot:
         the database as there are steps, not as there are records.
         """
         wanted = {ref: None}
-        limit = max(_AHEAD, len(self.nodes) // 2)
+        limit = max(_AHEAD, len(self.read))
         while self._expected and len(wanted) < limit:
             other, _ = self._expected.popitem()
             if other not in self.nodes and other.partition("/")[0] not in self.whole:

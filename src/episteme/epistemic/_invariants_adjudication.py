@@ -83,7 +83,10 @@ def validate_observed_against_observations(graph: EpistemicGraphPort, only: Scop
     ]
 
 
-@reads(prediction=("tests_assumptions", "hypothesis_ids.depends_on*", _PREMISES, "conditional_on.depends_on*"))
+@reads(prediction=(
+    "tests_assumptions:status", "hypothesis_ids.depends_on*:status", f"{_PREMISES}:status",
+    "conditional_on.depends_on*:status",
+))
 def validate_refutation_consequences(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
     """Flag refuted predictions after which everything they rest on still stands.
 
@@ -132,7 +135,7 @@ def validate_refutation_consequences(graph: EpistemicGraphPort, only: Scope | No
     return findings
 
 
-@reads(assumption=("tested_by",))
+@reads(assumption=("tested_by:status",))
 def validate_refuted_assumption_tests(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
     """Flag assumptions that are still upheld although a test of them failed.
 

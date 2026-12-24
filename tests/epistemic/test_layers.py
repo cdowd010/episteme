@@ -103,8 +103,11 @@ def test_referrers_are_the_records_that_link_here(seed):
 
 
 def test_a_path_is_traced_back_to_where_it_started():
-    points = reverse("hypothesis_ids.depends_on*", "prediction")
-    assert [sorted(kinds) for kinds, _ in points] == [["prediction"], ["hypothesis"], ["hypothesis"]]
+    points = reverse("hypothesis_ids.depends_on*:status", "prediction")
+    assert [sorted(point.kinds) for point in points] == [["prediction"], ["hypothesis"], ["hypothesis"]]
+    assert [sorted(point.fields) for point in points] == [
+        ["hypothesis_ids"], ["depends_on"], ["depends_on", "status"],
+    ]
     assert [step.field for step in parse("~hypothesis_ids.tested_by")] == ["hypothesis_ids", "tested_by"]
 
 

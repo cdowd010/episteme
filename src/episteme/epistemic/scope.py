@@ -4,7 +4,10 @@ Each finding is about one record, and each check says what it reads to reach
 it: paths from that record, along its links (see ``links``). A check reads
 nothing else. So when records change, the findings that can differ are those
 on the records from which a path reaches a changed one, and only those need
-checking again. On a graph of any size, a change costs what it touches.
+checking again. On a graph of any size, a change costs what it touches. Much
+may rest on one record, so a check also says which fields it reads where that
+is not all of them: a new observation changes the prediction it bears on, but
+not in a way that matters to the assumptions the prediction rests on.
 
 ``check_change`` relies on two things, which tests confirm for every check:
 that a check given a scope gives the same findings on those records as it
@@ -14,11 +17,12 @@ change cannot reach by the paths it declares.
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterator, Mapping
+from dataclasses import fields
 from typing import TypeVar
 
 from ._layers import may_differ
 from .codec import COLLECTIONS
-from .links import Ref, back, reverse
+from .links import Point, Ref, back, reverse
 from .ports import EpistemicGraphPort
 
 Scope = Mapping[str, Collection[str]]
@@ -32,7 +36,8 @@ def reads(**paths: tuple[str, ...]) -> Callable[[Check], Check]:
 
     Args:
         **paths: For each resource the check reports on, the paths it reads
-            from such a record. The record itself is always read.
+            from such a record. The record itself is always read: all of it,
+            unless a path such as ``":status"`` says which fields.
 
     Returns:
         A decorator that records this on the check, as ``reads``.
@@ -113,25 +118,40 @@ def affected(
     walked = {} if walked is None else walked
     scope: dict[str, set[str]] = {}
     for resource, paths in check.reads.items():  # type: ignore[attr-defined]
-        for path in ("", *paths):
-            for kinds, undo in _reversed(path, resource):
+        own = () if any(path.startswith(":") for path in paths) else ("",)
+        for path in (*own, *paths):
+            for point in _reversed(path, resource):
                 for ref in records:
-                    if ref[0] not in kinds:
+                    if ref[0] not in point.kinds or not _matters(point, ref, before, after, walked):
                         continue
                     for graph in (before, after):
-                        key = (id(graph), ref, undo)
+                        key = (id(graph), ref, point.undo)
                         if key not in walked:
-                            walked[key] = back(graph, ref, undo)
+                            walked[key] = back(graph, ref, point.undo)
                         scope.setdefault(resource, set()).update(
                             identifier for kind, identifier in walked[key] if kind == resource
                         )
     return scope
 
 
-_REVERSED: dict[tuple[str, str], list] = {}
+def _matters(
+    point: Point, ref: Ref, before: EpistemicGraphPort, after: EpistemicGraphPort, walked: dict
+) -> bool:
+    """Whether what changed about a record is read at some point of a path."""
+    if point.fields is None:
+        return True
+    if ref not in walked:
+        old, new = (getattr(graph, COLLECTIONS[ref[0]]).get(ref[1]) for graph in (before, after))
+        walked[ref] = None if old is None or new is None else frozenset(
+            f.name for f in fields(old) if getattr(old, f.name) != getattr(new, f.name)
+        )
+    return walked[ref] is None or not point.fields.isdisjoint(walked[ref])
 
 
-def _reversed(path: str, resource: str) -> list:
+_REVERSED: dict[tuple[str, str], list[Point]] = {}
+
+
+def _reversed(path: str, resource: str) -> list[Point]:
     key = (path, resource)
     if key not in _REVERSED:
         _REVERSED[key] = reverse(path, resource)
