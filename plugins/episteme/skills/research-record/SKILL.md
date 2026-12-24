@@ -11,7 +11,7 @@ The `episteme` tools keep a project's reasoning as a record that checks itself: 
 
 Call `status`. It gives the aims, the hypotheses and how their evidence stands, the predictions that await evidence or a verdict, the verdicts that await review, the problems and what changed lately. Work from there.
 
-If it says there is no project in the folder, ask the person whether to start one. If they agree, run `episteme init` (or `uvx --from episteme-research episteme init`) in the project's root folder.
+If it says there is no project in the folder, ask the person whether to start one. If they agree, run `episteme init` (or `uvx --from "episteme-research[cli]" episteme init`) in the project's root folder.
 
 ## The loop
 

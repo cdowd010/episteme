@@ -1,6 +1,10 @@
 """The brief: where a project stands, in what someone arriving needs first."""
 from __future__ import annotations
 
+import time
+
+import pytest
+
 import episteme as ep
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.types import Finding, Severity
@@ -105,9 +109,18 @@ def test_long_sections_say_how_many_they_left_out():
     assert len(data["awaiting_evidence"]) == 5 and data["more_awaiting_evidence"] == 7
 
 
-def test_recent_changes_say_what_who_and_when():
+@pytest.fixture
+def five_hours_behind(monkeypatch):
+    monkeypatch.setenv("TZ", "EST+5")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_recent_changes_say_what_who_and_when_in_local_time(five_hours_behind):
     recent = [{"when": "2026-12-23T10:15:42+00:00", "who": "ana", "operation": "update_prediction",
                "id": "P-1"}, {"operation": "restore_snapshot"}]
     first, second = sections(brief(EpistemicGraph(), recent=recent))["Recent changes"].lines
-    assert (first.id, first.text, first.detail) == ("P-1", "update prediction", "2026-12-23 10:15 ana")
+    assert (first.id, first.text, first.detail) == ("P-1", "update prediction", "2026-12-23 05:15 ana")
     assert (second.id, second.text, second.detail) == ("", "restore snapshot", "")

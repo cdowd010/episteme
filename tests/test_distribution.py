@@ -85,3 +85,23 @@ def test_the_skill_says_when_it_applies_and_names_only_what_exists(tmp_path):
     named = set(re.findall(r"`([a-z_]+)`", body))
     assert named <= known, named - known
     assert {"status", "describe", "register", "record_run", "set"} <= named
+
+
+def test_commands_run_through_uvx_bring_what_they_need():
+    needs = {
+        command: target.split(":")[0].rpartition(".")[2]
+        for command, target in PROJECT["scripts"].items()
+    }
+    docs = [ROOT / "README.md", ROOT / "AGENT_PATTERNS.md", ROOT / "EXAMPLES.md",
+            PLUGIN / "skills" / "research-record" / "SKILL.md"]
+    runs = [
+        (doc.name, spec, extras, command)
+        for doc in docs
+        for spec, extras, command in re.findall(
+            r'--from\s+"?([\w-]+)(?:\[([\w,]+)\])?"?\s+([\w-]+)', doc.read_text(encoding="utf-8")
+        )
+    ]
+    assert runs
+    for doc, spec, extras, command in runs:
+        assert spec == PROJECT["name"], doc
+        assert needs[command] in extras.split(","), f"{doc}: {command} needs [{needs[command]}]"

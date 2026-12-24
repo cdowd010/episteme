@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 
 from ..epistemic.criteria import describe_predicted, outcome
 from ..epistemic.evidence import standing_observations
@@ -232,12 +233,18 @@ def _recent(recent: Iterable[Mapping[str, object]]) -> list[Line]:
         Line(
             str(change.get("id") or ""),
             str(change.get("operation", "")).replace("_", " "),
-            " ".join(filter(None, (
-                str(change.get("when") or "")[:16].replace("T", " "), str(change.get("who") or ""),
-            ))),
+            " ".join(filter(None, (_local(change.get("when")), str(change.get("who") or "")))),
         )
         for change in recent
     ]
+
+
+def _local(when: object) -> str:
+    """A logged time in local time, to the minute, as ``episteme history`` shows it."""
+    try:
+        return f"{datetime.fromisoformat(str(when)).astimezone():%Y-%m-%d %H:%M}"
+    except ValueError:
+        return str(when or "")
 
 
 # ── The headline ─────────────────────────────────────────────────
