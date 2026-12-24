@@ -83,15 +83,15 @@ def test_an_acceptance_goes_with_its_entity(tmp_path):
     """The next entity to get the ID may be about something else."""
     with ep.connect(workspace=tmp_path) as client:
         for number in (1, 2):
-            client.register_assumption(None, f"a{number}", type="empirical")
+            client.register_assumption(f"A-{number}", "a", type="empirical")
         for finding in client.validate():
             client.accept(finding, "r")
     with ep.connect(workspace=tmp_path) as client:
-        client.remove_assumption("A-002")
-        assert [a.source for a in client.list_acceptances().data] == ["assumptions/A-001"]
+        client.remove_assumption("A-2")
+        assert [a.source for a in client.list_acceptances().data] == ["assumptions/A-1"]
     with ep.connect(workspace=tmp_path) as client:
-        assert client.register_assumption(None, "another", type="empirical").data.id == "A-002"
-        assert [f.source for f in client.validate()] == ["assumptions/A-002"]
+        client.register_assumption("A-2", "another", type="empirical")
+        assert [f.source for f in client.validate()] == ["assumptions/A-2"]
 
 
 def test_an_acceptance_left_behind_does_not_count_for_a_new_entity(client):

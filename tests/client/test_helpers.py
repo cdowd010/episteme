@@ -143,9 +143,8 @@ def test_a_failed_operation_raises_unless_asked_not_to():
 
 
 def test_an_id_is_assigned_if_none_is_given(client):
-    client.register_hypothesis("H-041", "x")
-    assert client.register_hypothesis(None, "y").data.id == "H-042"
-    assert client.register("hypothesis", statement="z").data.id == "H-043"
+    assert client.register_hypothesis(None, "Runoff matters").data.id == "H-runoff-matters"
+    assert client.register("hypothesis", statement="Algae grow").data.id == "H-algae-grow"
     client.register_analysis("AN-1")
-    _, observation = client.record_run("AN-1", 1, description="d").data
-    assert observation.id == "OBS-001"
+    _, observation = client.record_run("AN-1", 1, description="Oxygen at noon").data
+    assert observation.id == "OBS-oxygen-noon"

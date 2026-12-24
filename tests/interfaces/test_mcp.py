@@ -243,10 +243,10 @@ def test_a_run_that_measured_several_things_records_each(ran, tmp_path):
         {"description": "accuracy", "value": 0.93, "predictions": ["P-2"]},
     ])
     assert result["status"] == "ok", result
-    assert result["data"] == {"ids": ["AN-1", "OBS-001", "OBS-002"]}
+    assert result["data"] == {"ids": ["AN-1", "OBS-loss", "OBS-accuracy"]}
     client = ep.connect(workspace=tmp_path)
-    assert client.get_prediction("P-1").data.observations == {"OBS-001"}
-    assert client.get_prediction("P-2").data.observations == {"OBS-002"}
+    assert client.get_prediction("P-1").data.observations == {"OBS-loss"}
+    assert client.get_prediction("P-2").data.observations == {"OBS-accuracy"}
 
 
 @pytest.mark.parametrize("arguments, says", [
@@ -415,21 +415,21 @@ def test_what_is_empty_is_left_out(ran):
 def test_a_write_replies_with_the_ids_concerned(ran):
     assert ran.set(resource="hypothesis", id="H-1", fields={"notes": "n"})["data"] == {"id": "H-1"}
     assert ran.record_run(
-        analysis_id="AN-1", result=1, description="d", predictions=["P-1"],
-    )["data"] == {"ids": ["AN-1", "OBS-001"]}
+        analysis_id="AN-1", result=1, description="Low tide", predictions=["P-1"],
+    )["data"] == {"ids": ["AN-1", "OBS-low-tide"]}
 
 
 def test_long_lists_come_in_parts(agent):
     agent.apply(mutations=[
-        {"verb": "register", "resource": "hypothesis", "payload": {"statement": f"idea {n}"}}
+        {"verb": "register", "resource": "hypothesis", "payload": {"id": f"H-{n}", "statement": f"idea {n}"}}
         for n in range(5)
     ])
     first = agent.list(resource="hypothesis", limit=2)
     assert first["data"]["count"] == 5
-    assert first["data"]["items"][0] == {"id": "H-001", "statement": "idea 0", "status": "active"}
+    assert first["data"]["items"][0] == {"id": "H-0", "statement": "idea 0", "status": "active"}
     assert "the next one is number 2" in first["message"]
     last = agent.list(resource="hypothesis", limit=2, offset=4)
-    assert [i["id"] for i in last["data"]["items"]] == ["H-005"] and "next" not in last["message"]
+    assert [i["id"] for i in last["data"]["items"]] == ["H-4"] and "next" not in last["message"]
     assert "Showing" not in agent.list(resource="hypothesis")["message"]
     found = agent.search(text="IDEA", limit=3)
     assert found["data"]["count"] == 5 and len(found["data"]["items"]) == 3
@@ -437,17 +437,19 @@ def test_long_lists_come_in_parts(agent):
 
 def test_findings_can_be_narrowed_down(agent):
     for number in range(4):
-        agent.register(resource="assumption", fields={"statement": f"s{number}", "type": "empirical"})
+        agent.register(resource="assumption", fields={
+            "id": f"A-{number}", "statement": "s", "type": "empirical",
+        })
     everything = agent.validate()
     assert everything["data"]["warning"] == 4
     [together] = [f for f in everything["data"]["findings"] if f.get("count") == 4]
-    assert together["sources"] == [f"assumptions/A-00{n}" for n in range(1, 5)]
+    assert together["sources"] == [f"assumptions/A-{n}" for n in range(4)]
     assert len(together["codes"]) == 4 and "source" not in together
     agent.register(resource="hypothesis", fields={"statement": "h"})
     shortened = agent.validate(limit=1)
     assert len(shortened["data"]["findings"]) == 1 and "Showing 1 of 2" in shortened["message"]
-    [finding] = agent.validate(id="A-002")["data"]["findings"]
-    assert finding["source"] == "assumptions/A-002" and finding["code"]
+    [finding] = agent.validate(id="A-2")["data"]["findings"]
+    assert finding["source"] == "assumptions/A-2" and finding["code"]
     assert "findings" in agent.validate(min_severity="CRITICAL")["data"]
 
 
@@ -455,7 +457,7 @@ def test_findings_can_be_narrowed_down(agent):
 
 
 def test_agents_registering_at_the_same_time_get_different_ids(tmp_path):
-    """Between reading the graph and saving, another agent takes the number."""
+    """Between reading the graph and saving, another agent takes the name."""
     one, other = Agent(tmp_path, agent_id="one"), Agent(tmp_path, agent_id="other")
     transaction, taken = JsonRepository.transaction, []
 
@@ -465,16 +467,16 @@ def test_agents_registering_at_the_same_time_get_different_ids(tmp_path):
             with pytest.MonkeyPatch.context() as undisturbed:
                 undisturbed.setattr(JsonRepository, "transaction", transaction)
                 with ep.connect(workspace=tmp_path) as client:
-                    client.register_hypothesis(None, "first")
+                    client.register("hypothesis", statement="Runoff matters", notes="first")
         return transaction(*args)
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(JsonRepository, "transaction", interrupted)
-        reply = one.register(resource="hypothesis", fields={"statement": "second"})
+        reply = one.register(resource="hypothesis", fields={"statement": "Runoff matters", "notes": "mine"})
     assert reply["status"] == "ok"
     named = other.get(resource="hypothesis", id=reply["data"]["id"])["data"]["resource"]
-    assert named["statement"] == "second"
-    assert other.list(resource="hypothesis")["data"]["count"] == 4
+    assert named["notes"] == "mine" and named["id"].startswith("H-runoff-matters-")
+    assert other.list(resource="hypothesis")["data"]["count"] == 3
 
 
 def test_a_chosen_id_that_is_taken_is_not_replaced(ran):
@@ -485,14 +487,15 @@ def test_a_chosen_id_that_is_taken_is_not_replaced(ran):
 @pytest.mark.parametrize("tool, arguments", [
     ("register", {"resource": "acceptance", "fields": {
         "source": "hypotheses/H-1", "finding": "f", "reason": "r"}}),
-    ("remove", {"resource": "acceptance", "id": "AC-001"}),
-    ("set", {"resource": "acceptance", "id": "AC-001", "fields": {"reason": "better"}}),
-    ("apply", {"mutations": [{"verb": "remove", "resource": "acceptance", "identifier": "AC-001"}]}),
+    ("remove", {"resource": "acceptance", "id": "AC-1"}),
+    ("set", {"resource": "acceptance", "id": "AC-1", "fields": {"reason": "better"}}),
+    ("apply", {"mutations": [{"verb": "remove", "resource": "acceptance", "identifier": "AC-1"}]}),
 ])
 def test_an_agent_cannot_decide_that_a_finding_is_all_right(tmp_path, tool, arguments):
     with ep.connect(workspace=tmp_path) as client:
         client.register_assumption("A-1", "a")
-        client.accept(client.validate()[0], "known")
+        found = client.validate()[0]
+        client.register_acceptance("AC-1", found.source, found.message, "known")
     agent = Agent(tmp_path, agent_id="bot-1")
     reply = getattr(agent, tool)(**arguments)
     assert reply["status"] == "error" and "for a person to decide" in reply["message"]

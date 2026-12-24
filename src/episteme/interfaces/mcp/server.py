@@ -96,7 +96,7 @@ DryRun = Annotated[bool, Field(description="Check the change and report, without
 
 
 _ATTEMPTS = 10
-"""How often to look for another free ID when agents register at the same time."""
+"""How often to go for another ID when agents register things of the same name at once."""
 
 
 def build_server(
@@ -311,19 +311,11 @@ class _Tools:
     def register(
         self, resource: Resource, fields: Fields, dry_run: DryRun = False
     ) -> dict[str, Any]:
-        """Register a new entity. Without an `id` in `fields`, the next free one is assigned.
+        """Register a new entity.
 
         For what came out of an analysis you ran, use `record_run`.
         """
-        def registered(gateway: Gateway) -> GatewayResult:
-            return gateway.register(resource, fields, dry_run=dry_run)
-
-        reply = self._write(registered)
-        for _ in range(_ATTEMPTS):
-            if reply["status"] != "conflict":
-                break    # otherwise someone else took the same number at the same time
-            reply = self._write(registered)
-        return reply
+        return self._write(lambda gateway: gateway.register(resource, fields, dry_run=dry_run))
 
     def record_run(
         self,
@@ -336,7 +328,7 @@ class _Tools:
             description="IDs of the predictions it bears on, for or against"
         )] = [],  # noqa: B006
         observation_id: Annotated[str | None, Field(
-            description="ID for the new observation. Without one, the next free one is assigned."
+            description="ID for the new observation. Without one, it is made from the description."
         )] = None,
         observation: Annotated[dict[str, Any], Field(
             description="Further observation fields, such as `uncertainty`, `methodology`, "
@@ -475,12 +467,18 @@ class _Tools:
                     f"There is no Episteme project in {self._workspace}. Ask the person you "
                     "work with whether to start one there, with: episteme init"
                 ))
-            with connect(
-                workspace=self._workspace,
-                agent_id=self._agent_id,
-                agent_rules=self._agent_id is not None,
-            ) as client:
-                result = operation(client)
+            for attempt in range(_ATTEMPTS):
+                try:
+                    with connect(
+                        workspace=self._workspace,
+                        agent_id=self._agent_id,
+                        agent_rules=self._agent_id is not None,
+                    ) as client:
+                        result = operation(client)
+                    break
+                except SaveConflictError as exc:
+                    if not exc.name_taken or attempt == _ATTEMPTS - 1:
+                        raise
         except SaveConflictError as exc:
             result = GatewayResult(
                 "conflict", False, f"{exc.message}. Nothing was saved", exc.findings

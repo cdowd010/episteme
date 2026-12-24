@@ -23,7 +23,7 @@ What differs from one database to another is in ``sqlite.py`` and
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 import copy
 from dataclasses import astuple, dataclass, field
@@ -41,12 +41,11 @@ from ..epistemic.errors import TransactionConflictError
 from ..epistemic.graph import EpistemicGraph
 from ..epistemic.history import GENESIS, graph_state
 from ..epistemic.links import BACKLINKS, outgoing
-from ..epistemic.naming import next_id, numbering
 from ..epistemic.overview import CHECKS, Note, differences, notes
 from ..epistemic.ports import EpistemicGraphPort
 from ..epistemic.types import Finding
 
-FORMAT = 1
+FORMAT = 2
 """Goes up when the tables change, so that older versions leave them alone."""
 
 FOREVER = 2 ** 63 - 1
@@ -77,9 +76,6 @@ SCHEMA = (
     """CREATE TABLE {s}log (
         position BIGINT PRIMARY KEY, version BIGINT NOT NULL, entry {t} NOT NULL
     )""",
-    """CREATE TABLE {s}counters (
-        resource {t} PRIMARY KEY, start {t} NOT NULL, digits BIGINT NOT NULL, value BIGINT NOT NULL
-    ){hot}""",
     """CREATE TABLE {s}mentions (
         identifier {t} NOT NULL, position BIGINT NOT NULL, PRIMARY KEY (identifier, position)
     ){keyed}""",
@@ -96,7 +92,6 @@ SCHEMA = (
 - ``notes``: the findings, and what is waiting to be done (``overview.Note``).
 - ``log``: the log entries, as in ``transactions.jsonl``.
 - ``mentions``: which log entries are about an ID.
-- ``counters``: the last number given out for an ID, by resource.
 """
 
 _HEAD = "SELECT checks, version, sequence, places, logged, hash, counts FROM {s}head"
@@ -151,14 +146,6 @@ class Database(Reader, Protocol):
 
     def writing(self) -> AbstractContextManager[Writer]:
         """Start a transaction once no other is under way. Others wait for this one."""
-        ...
-
-    def change(self, query: Query) -> list[tuple]:
-        """Run one statement in a transaction of its own, for the rows it returns.
-
-        It need not wait for ``writing``. If the server crashes just after, it
-        may be undone.
-        """
         ...
 
     def among(self, column: str) -> str:
@@ -231,8 +218,6 @@ class _Snapshot:
         self.read: set[str] = set()
         self.read_whole: set[str] = set()
         self.newer: _Snapshot | None = None
-        self.unused: dict[str, list[str]] = {}
-        self.handed_out: set[str] = set()
         self._expected: dict[str, None] = {}
         self._listed: dict[str, list[str]] = {}
         self._saying: dict[tuple[str, ...], dict[str, list[str]] | None] = {}
@@ -419,21 +404,7 @@ class _Snapshot:
             whole.pop(ref.removeprefix("~").partition("/")[0], None)
         newer = _Snapshot(self.repository, head, nodes)
         newer.whole = whole
-        newer.unused, newer.handed_out = self.unused, self.handed_out
         return newer
-
-    # ── Free IDs ──────────────────────────────────────────────────
-
-    def next_id(self, resource: str, prefix: str, taken: Callable[[str], bool]) -> str:
-        """Return an ID that no other session is given."""
-        unused = self.unused.setdefault(resource, [])
-        while True:
-            while unused:
-                if not taken(unused[0]):
-                    return unused[0]
-                unused.pop(0)
-            unused.append(self.repository.reserve_id(resource, prefix))
-            self.handed_out.add(f"{resource}/{unused[0]}")
 
 
 class _Collection(Mapping):
@@ -485,9 +456,6 @@ class _Collection(Mapping):
         ref = "/".join(target)
         self.snapshot.read.add(f"~{ref}")
         return self.snapshot.node(ref).linked.get(self._resource, [])
-
-    def next_id(self, prefix: str, taken: Callable[[str], bool]) -> str:
-        return self.snapshot.next_id(self._resource, prefix, taken)
 
 
 class _Notes:
@@ -655,29 +623,6 @@ class SqlRepository:
             work.note_all(graph)
             writer.finish(*work.statements())
 
-    def reserve_id(self, resource: str, prefix: str) -> str:
-        """Count on from the last number given out, in a transaction of its own."""
-        s = self.database.prefix
-        count = (
-            f"UPDATE {s}counters SET value = value + 1 WHERE resource = ? "
-            "RETURNING start, digits, value", (resource,),
-        )
-        rows = self.database.change(count)
-        if not rows:
-            with self.database.writing() as writer:
-                [taken] = writer.read((
-                    f"SELECT ref FROM {s}records WHERE ref >= ? AND ref < ? AND ended = ?",
-                    (f"{resource}/", f"{resource}0", FOREVER),
-                ))
-                start, number = numbering(next_id((r.partition("/")[2] for r, in taken), prefix))
-                writer.finish((
-                    f"INSERT INTO {s}counters VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
-                    [(resource, start, len(number), int(number) - 1)],
-                ))
-            rows = self.database.change(count)
-        [(start, digits, value)] = rows
-        return f"{start}{value:0{digits}d}"
-
     # ── Private helpers ───────────────────────────────────────────
 
     def _graph(self, snapshot: _Snapshot) -> EpistemicGraph:
@@ -753,7 +698,6 @@ class _Work:
         self._mentioned: list[tuple[str, int]] = []
         self._noted: list[Note] = []
         self._unnoted: list[Note] | None = []
-        self._numbers: dict[tuple[str, str], int] = {}
         self._new = head
 
     def store(
@@ -827,10 +771,6 @@ class _Work:
         if was is None:
             self._places += 1
             place = self._places
-            number = numbering(identifier)
-            if number and ref not in self._snapshot.handed_out:
-                key = (resource, number[0])
-                self._numbers[key] = max(self._numbers.get(key, 0), int(number[1]))
         self._counts[resource] = (
             self._counts.get(resource, 0) + (now is not None) - (was is not None)
         )
@@ -905,11 +845,9 @@ class _Work:
             ("INSERT INTO {s}log (position, version, entry) VALUES (?, ?, ?)",
              [(self._head.logged + n, version, entry) for n, entry in enumerate(self._logged, 1)]),
             ("INSERT INTO {s}mentions (identifier, position) VALUES (?, ?)", self._mentioned),
-            ("UPDATE {s}counters SET value = ? WHERE resource = ? AND start = ? AND value < ?",
-             [(number, *key, number) for key, number in self._numbers.items()]),
-            ("UPDATE {s}head SET checks = ?, version = ?, sequence = ?, places = ?, logged = ?, "
+            ("UPDATE {s}head SET format = ?, checks = ?, version = ?, sequence = ?, places = ?, logged = ?, "
              "hash = ?, counts = ?",
-             [(new.checks, version, new.sequence, new.places, new.logged, new.hash,
+             [(FORMAT, new.checks, version, new.sequence, new.places, new.logged, new.hash,
                json.dumps(new.counts))]),
         ]
         prefix = self._repository.database.prefix

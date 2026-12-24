@@ -116,7 +116,10 @@ class _EpistemeClientCore:
         """Move this session's changes on top of what others have saved."""
         combined = self._gateway.rebase(latest)
         if combined.status != "ok":
-            raise SaveConflictError(combined.message, combined.findings)
+            raise SaveConflictError(
+                combined.message, combined.findings,
+                name_taken="name_taken" in (combined.data or {}),
+            )
         if self._transaction_log is not None:
             self._transaction_log.amend(self._gateway.unsaved_changes)
 
@@ -160,7 +163,9 @@ class _EpistemeClientCore:
             self.refresh()
             message = f"{exc.message}. Nothing was saved: this session now holds what is stored"
             if self._raise_on_error:
-                raise SaveConflictError(message, exc.findings) from None
+                raise SaveConflictError(
+                    message, exc.findings, name_taken=exc.name_taken
+                ) from None
             return GatewayResult(
                 status="conflict", changed=False, message=message, findings=exc.findings,
             )

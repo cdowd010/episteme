@@ -96,10 +96,18 @@ class SaveConflictError(EpistemeClientError):
 
     Nothing was written, and this session's changes are still in memory.
     Call ``client.refresh()`` to start again from the stored graph.
+
+    Attributes:
+        name_taken: Whether that is all there is to it: something was
+            registered without an ``id``, and someone else was given the same
+            one at the same time. Doing the same again gives it another.
     """
 
-    def __init__(self, message: str, findings: list[Finding] | None = None) -> None:
+    def __init__(
+        self, message: str, findings: list[Finding] | None = None, *, name_taken: bool = False
+    ) -> None:
         super().__init__("conflict", message, findings)
+        self.name_taken = name_taken
 
 
 __all__ = ["ClientResult", "EpistemeClientError", "SaveConflictError"]

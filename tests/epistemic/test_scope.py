@@ -210,9 +210,6 @@ class _Watched(Mapping):
     def __len__(self):
         return len(self._records)
 
-    def next_id(self, prefix, taken):
-        raise NotImplementedError
-
     def likely(self, pieces):
         raise NotImplementedError
 

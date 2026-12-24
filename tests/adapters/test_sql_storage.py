@@ -256,25 +256,30 @@ def test_a_session_that_is_overtaken_again_and_again_gets_its_turn(workspace):
     assert overtaken == 3
 
 
-def test_everyone_who_registers_something_gets_an_id_of_their_own(workspace):
+def test_sessions_that_name_the_same_thing_at_once_do_not_mix_them_up(workspace):
     def work(number):
-        client = ep.connect(workspace=workspace, agent_id=f"w{number}")
-        return [client.register_hypothesis(None, "h").data.id for _ in range(6)]
+        given = []
+        for _ in range(6):
+            client = ep.connect(workspace=workspace, agent_id=f"w{number}")
+            while True:
+                try:
+                    given.append(client.register_hypothesis(None, "Runoff matters").data.id)
+                    break
+                except ep.SaveConflictError as exc:
+                    assert exc.name_taken
+        return given
 
     with ThreadPoolExecutor(8) as pool:
         given = [each for ids in pool.map(work, range(8)) for each in ids]
-    assert len(set(given)) == len(given) == 48
-    assert {"H-6", "H-7"} <= set(given)
+    assert len(set(given)) == len(given) == 48 and "H-runoff-matters" in given
     assert len(ep.connect(workspace=workspace).gateway.graph.hypotheses) == 5 + 48
 
 
-def test_ids_go_on_after_one_that_was_chosen(workspace):
+def test_a_dry_run_does_not_use_up_a_name(workspace):
     client = ep.connect(workspace=workspace)
-    assert client.register_hypothesis(None, "h").data.id == "H-6"
-    client.register_hypothesis("H-300", "h")
-    assert client.register_hypothesis(None, "h").data.id == "H-301"
-    assert client.register_hypothesis(None, "h", dry_run=True).data.id == "H-302"
-    assert client.register_hypothesis(None, "h").data.id == "H-302"
+    for dry_run in (True, True, False):
+        named = client.register_hypothesis(None, "Runoff matters", dry_run=dry_run).data.id
+        assert named == "H-runoff-matters"
 
 
 def test_a_write_takes_few_trips_and_never_reads_a_whole_collection(workspace, monkeypatch):

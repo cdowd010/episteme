@@ -92,12 +92,6 @@ class _PostgresDatabase:
             self._connections.take_back(connection)
             return rows
 
-    def change(self, query: Query) -> list[tuple]:
-        # Should the connection be lost, it may be done twice. That is fine
-        # for what this is for: giving out numbers.
-        [_, _, rows, _] = self.read(_BEGIN, _FLUSH_LATER, query, _COMMIT)
-        return rows
-
     @contextmanager
     def writing(self) -> Iterator[_PostgresWriter]:
         writer = _PostgresWriter(self._connections, self._take_turn())

@@ -7,10 +7,10 @@ import pytest
 
 from episteme.adapters import SchemaPayloadValidator
 from episteme.controlplane.factory import build_gateway
+from episteme.epistemic import naming
 from episteme.epistemic.codec import COLLECTIONS
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.links import outgoing
-from episteme.epistemic.naming import next_id
 
 from epistemic._graphs import random_graph
 
@@ -47,9 +47,6 @@ class Stored(Mapping):
 
     def referrers(self, target):
         return self._links.get(target, [])
-
-    def next_id(self, prefix, taken):
-        return next_id(self._records, prefix)
 
 
 def stored(graph):
@@ -109,7 +106,8 @@ def graph():
 
 
 @pytest.mark.parametrize("name", WRITES)
-def test_a_write_reads_what_it_touches_and_does_what_it_does_in_memory(graph, name):
+def test_a_write_reads_what_it_touches_and_does_what_it_does_in_memory(graph, name, monkeypatch):
+    monkeypatch.setattr(naming, "choices", lambda letters, k: letters[:k])
     outcomes = {}
     for verb, resource, *identifier, payload in WRITES[name]:
         for each in identifier if any(identifier) else _targets(graph, verb, resource):

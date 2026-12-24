@@ -503,14 +503,15 @@ def test_a_finding_can_be_accepted_and_opened_again(workspace):
     assert code in run("validate", workspace=workspace).output
     assert run("accept", code, workspace=workspace).exit_code == 2    # without a reason
     result = run("accept", code, "--reason", "known", "--by", "ada", workspace=workspace)
-    assert result.exit_code == 0 and "AC-001" in result.output
+    assert result.exit_code == 0
+    [accepted] = json.loads(run("list", "acceptances", "--json", workspace=workspace).stdout)["items"]
     after = run("validate", workspace=workspace).output
     assert code not in after and "1 more accepted" in after
     assert "known" in run("list", "acceptances", workspace=workspace).output
-    assert "by ada" in run("log", "AC-001", workspace=workspace).output
+    assert "by ada" in run("log", accepted["id"], workspace=workspace).output
     assert run("accept", code, "--reason", "again", workspace=workspace).exit_code == 2
-    assert run("reopen", "AC-001", "--by", "eve", workspace=workspace).exit_code == 0
-    assert "by eve" in run("log", "AC-001", workspace=workspace).output
+    assert run("reopen", accepted["id"], "--by", "eve", workspace=workspace).exit_code == 0
+    assert "by eve" in run("log", accepted["id"], workspace=workspace).output
     assert code in run("validate", workspace=workspace).output
 
 

@@ -28,6 +28,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, fields, replace
 from datetime import date
 import json
+from pathlib import PurePosixPath
 
 from ._gateway_catalog import QUERY_SPECS, RESOURCE_SPECS, ResourceSpec
 from ._gateway_results import GatewayResult, Mutation
@@ -52,6 +53,7 @@ from ..epistemic.evidence import ADJUDICATED, parties, verdict_hash
 from ..epistemic.history import Changes, changes_between, visible_changes
 from ..epistemic.links import forward_fields, outgoing
 from ..epistemic.model import Review
+from ..epistemic.naming import new_id
 from ..epistemic.ports import (
     EpistemicGraphPort,
     PayloadValidator,
@@ -174,6 +176,7 @@ class Gateway:
         self._agent_id = agent_id
         self._agent_rules = agent_rules
         self._unsaved: list[_Unsaved] = []
+        self._named: set[str] = set()       # refs of what got its ID here
 
     @property
     def graph(self) -> EpistemicGraphPort:
@@ -236,7 +239,7 @@ class Gateway:
         Args:
             resource: Canonical resource key.
             payload: Entity attributes as a primitive mapping. Without an
-                ``id``, the next free one is assigned.
+                ``id``, one is made from what it says (see ``naming.py``).
             dry_run: If ``True``, validate without mutating the graph.
 
         Returns:
@@ -372,7 +375,7 @@ class Gateway:
                 its own predictions. ``description`` is required. ``value``
                 defaults to ``result`` when there is one observation,
                 ``date`` to the result date, ``source`` to a reference to the
-                analysis, and ``id`` to the next free one.
+                analysis, and ``id`` to one made from the description.
             git_sha: Git SHA of the analysis code that produced it.
             result_date: When it was produced. Defaults to today.
             dry_run: If ``True``, validate without mutating the graph.
@@ -724,7 +727,8 @@ class Gateway:
         Returns:
             GatewayResult: ``"ok"`` with the gateway now holding the combined
                 graph, or ``"error"``/``"BLOCKED"`` with the gateway as it
-                was.
+                was. ``data["name_taken"]`` says that nothing is wrong but
+                that someone else was given the same ID at the same time.
         """
         steps: list[_Step] = []
         current = graph
@@ -736,7 +740,18 @@ class Gateway:
             try:
                 step = self._step(current, mutation)
             except _Rejected as exc:
-                return self._error_result(f"Conflict: {what}: {exc.message}", findings=exc.findings)
+                refused = self._error_result(
+                    f"Conflict: {what}: {exc.message}", findings=exc.findings
+                )
+                if (
+                    mutation.verb == "register"
+                    and f"{mutation.resource}/{original.identifier}" in self._named
+                    and original.identifier in getattr(
+                        graph, RESOURCE_SPECS[mutation.resource].collection_attr
+                    )
+                ):
+                    refused.data = {"name_taken": original.identifier}
+                return refused
             changed = sorted(
                 name for name, value in original.before.items()
                 if content_hash(step.before.get(name)) != content_hash(value)
@@ -862,9 +877,12 @@ class Gateway:
     ) -> _Step:
         resource = mutation.resource
         if mutation.payload.get("id") is None:
-            free = getattr(graph, spec.collection_attr).next_id(spec.id_prefix)
-            named = {**mutation.payload, "id": free}
-            mutation = replace(mutation, payload=named)
+            named = new_id(
+                spec.id_prefix, _telling(resource, spec, mutation.payload),
+                getattr(graph, spec.collection_attr).__contains__,
+            )
+            mutation = replace(mutation, payload={**mutation.payload, "id": named})
+            self._named.add(f"{resource}/{named}")
         today = {
             f.name: date.today().isoformat() for f in fields(get_entity_class(resource))
             if f.metadata.get("defaults_to") == "today" and mutation.payload.get(f.name) is None
@@ -1417,6 +1435,16 @@ def _told(
             "transaction_id": entry["transaction_id"],
         })
     return items
+
+
+def _telling(resource: str, spec: ResourceSpec, payload: Mapping[str, object]) -> str:
+    """Return what a new entity is to be named after."""
+    if resource == "analysis":
+        path = str(payload.get("path") or "").replace("\\", "/")
+        return PurePosixPath(path).stem or str(payload.get("command") or "")
+    if resource == "acceptance":
+        return str(payload.get("source") or "").partition("/")[2]
+    return str(payload.get(spec.brief[0]) or "")
 
 
 def _read_prediction(

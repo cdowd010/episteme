@@ -9,7 +9,6 @@ reads records from a database as they are asked for (``StoredCollection``).
 from __future__ import annotations
 
 from collections.abc import (
-    Callable,
     ItemsView,
     Iterable,
     Iterator,
@@ -24,7 +23,6 @@ from math import isqrt
 from typing import Protocol, runtime_checkable
 
 from .links import outgoing
-from .naming import next_id
 
 _GONE = object()
 _MISSING = object()
@@ -70,17 +68,6 @@ class StoredCollection(Protocol):
 
         Args:
             target: The record linked to, as resource and ID.
-        """
-        ...
-
-    def next_id(self, prefix: str, taken: Callable[[str], bool]) -> str:
-        """Return an ID for a new record, going on as ``naming.next_id`` would.
-
-        No other session is given the same one, so numbers can be left out.
-
-        Args:
-            prefix: What to begin with if there is no numbering to continue.
-            taken: Whether the graph has a record of that ID by now.
         """
         ...
 
@@ -160,16 +147,6 @@ class Layer(MutableMapping):
         unchanged = Layer(self.resource)
         unchanged._base = self._base
         return unchanged
-
-    def next_id(self, prefix: str) -> str:
-        """Return the next free ID for a new record.
-
-        Args:
-            prefix: What to begin with if there is no numbering to continue.
-        """
-        if self._base.stored:
-            return self._base.mapping.next_id(prefix, self.__contains__)
-        return next_id(self, prefix)
 
     # ── Mapping ───────────────────────────────────────────────────
 
