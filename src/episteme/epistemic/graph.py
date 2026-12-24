@@ -29,7 +29,10 @@ from .model import (
     Prediction,
     Objective,
 )
+from ._layers import Layer
+from .codec import COLLECTIONS
 from .evidence import has_evidence, parameter_snapshot, pin_evidence, prediction_terms
+from .links import CONDITIONED, RESTING_ON, ids, linkers
 from .errors import (
     BrokenReferenceError,
     CycleError,
@@ -133,6 +136,34 @@ class EpistemicGraph:
     experiments: dict[ExperimentId, Experiment] = field(default_factory=dict)
     acceptances: dict[AcceptanceId, Acceptance] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        for resource, attr in COLLECTIONS.items():
+            collection = getattr(self, attr)
+            if not isinstance(collection, Layer):
+                setattr(self, attr, Layer(resource, collection))
+        self._last_sequence: int | None = None
+
+    # ── Links ─────────────────────────────────────────────────────
+
+    def referrers(self, resource: str, identifier: str) -> set[tuple[str, str, str]]:
+        """Return the records that link to a record.
+
+        Args:
+            resource: The record's resource key, such as ``"hypothesis"``.
+            identifier: The record's ID.
+
+        Returns:
+            set[tuple[str, str, str]]: ``(resource, ID, field)`` for each record
+                whose ``field`` names this one. Backlinks, which the graph
+                keeps, do not count; a verdict's ``evidence_refs`` do.
+        """
+        target = (resource, identifier)
+        return {
+            (owner, owner_id, name)
+            for owner in linkers(resource)
+            for owner_id, name in getattr(self, COLLECTIONS[owner]).referrers(target)
+        }
+
     # ── Queries ───────────────────────────────────────────────────
 
     def get_hypothesis(self, cid: HypothesisId) -> Hypothesis | None:
@@ -183,7 +214,7 @@ class EpistemicGraph:
             set[HypothesisId]: IDs of all hypotheses whose ``assumptions`` field
                 contains ``aid``.
         """
-        return {cid for cid, c in self.hypotheses.items() if aid in c.assumptions}
+        return set(self._linking("assumption", aid, "hypothesis", "assumptions"))
 
     def hypothesis_lineage(self, cid: HypothesisId) -> set[HypothesisId]:
         """Compute the transitive closure of a hypothesis's ``depends_on`` chain.
@@ -342,12 +373,10 @@ class EpistemicGraph:
                 dependent_predictions=set(),
                 tested_by=set(),
             )
-        # Build inverse index once: {AssumptionId: set[PredictionId]}
-        implicit_dependents: dict[AssumptionId, set[PredictionId]] = {}
-        for pid in self.predictions:
-            for dep_aid in self.prediction_implicit_assumptions(pid):
-                implicit_dependents.setdefault(dep_aid, set()).add(pid)
-        dependent = implicit_dependents.get(aid, set())
+        dependent = (
+            ids(self, ("assumption", aid), RESTING_ON, "prediction")
+            | ids(self, ("assumption", aid), CONDITIONED, "prediction")
+        )
         return AssumptionSupportStatus(
             direct_hypotheses=assumption.used_in_hypotheses.copy(),
             dependent_predictions=dependent,
@@ -368,19 +397,7 @@ class EpistemicGraph:
             set[HypothesisId]: All downstream hypothesis IDs that directly or
                 transitively depend on ``cid``.
         """
-        reverse: dict[HypothesisId, set[HypothesisId]] = {}
-        for other_id, hypothesis in self.hypotheses.items():
-            for dep in hypothesis.depends_on:
-                reverse.setdefault(dep, set()).add(other_id)
-        result: set[HypothesisId] = set()
-        stack = list(reverse.get(cid, set()))
-        while stack:
-            current = stack.pop()
-            if current in result:
-                continue
-            result.add(current)
-            stack.extend(reverse.get(current, set()))
-        return result
+        return ids(self, ("hypothesis", cid), "~depends_on.~depends_on*", "hypothesis")
 
     def predictions_depending_on_hypothesis(self, cid: HypothesisId) -> set[PredictionId]:
         """Return all predictions whose derivation chain includes this hypothesis.
@@ -395,11 +412,7 @@ class EpistemicGraph:
             set[PredictionId]: All prediction IDs whose ``hypothesis_ids``
                 intersect with ``cid`` or any of its downstream dependents.
         """
-        affected_hypotheses = self.hypotheses_depending_on_hypothesis(cid) | {cid}
-        return {
-            pid for pid, pred in self.predictions.items()
-            if pred.hypothesis_ids & affected_hypotheses
-        }
+        return ids(self, ("hypothesis", cid), "~depends_on*.~hypothesis_ids", "prediction")
 
     def parameter_impact(self, pid: ParameterId) -> ParameterImpact:
         """Compute the full blast radius of a parameter change.
@@ -434,19 +447,17 @@ class EpistemicGraph:
             if analysis:
                 affected_hypotheses.update(analysis.hypotheses_covered)
         # Claims with explicit threshold constraints on this parameter
-        constrained_hypotheses = {
-            cid for cid, c in self.hypotheses.items()
-            if pid in c.parameter_constraints
-        }
+        constrained_hypotheses = set(
+            self._linking("parameter", pid, "hypothesis", "parameter_constraints")
+        )
         affected_hypotheses.update(constrained_hypotheses)
         # Predictions depending on affected hypotheses (direct + downstream)
         affected_predictions: set[PredictionId] = set()
         for cid in affected_hypotheses:
             affected_predictions.update(self.predictions_depending_on_hypothesis(cid))
         # Also predictions directly linked to stale analyses
-        for pred_id, pred in self.predictions.items():
-            if pred.analyses & stale_analyses:
-                affected_predictions.add(pred_id)
+        for anid in stale_analyses:
+            affected_predictions.update(self._linking("analysis", anid, "prediction", "analyses"))
         return ParameterImpact(
             stale_analyses=stale_analyses,
             constrained_hypotheses=constrained_hypotheses,
@@ -591,7 +602,7 @@ class EpistemicGraph:
         stored = copy.deepcopy(prediction)
         stored.observations = set()   # backlink, owned by observation operations
         stored.withdrawn_observations = set()
-        stored.sequence = self._next_in_sequence()
+        stored.sequence = new._last_sequence = self._next_in_sequence()
         stored.terms_at_evidence = None
         stored.adjudication_rationale = pin_evidence(self, stored.adjudication_rationale)
         new.predictions[prediction.id] = stored
@@ -1497,6 +1508,7 @@ class EpistemicGraph:
         pred = self.predictions[pid]
         new = self._copy()
         del new.predictions[pid]
+        new._last_sequence = None
         for aid in pred.tests_assumptions:
             if aid in new.assumptions:
                 new.assumptions[aid] = copy.deepcopy(new.assumptions[aid])
@@ -1557,13 +1569,10 @@ class EpistemicGraph:
         if cid not in self.hypotheses:
             raise BrokenReferenceError(f"Hypothesis {cid} does not exist")
         blocking_hypotheses = [
-            c_id for c_id, c in self.hypotheses.items()
-            if cid in c.depends_on and c_id != cid
+            c_id for c_id in self._linking("hypothesis", cid, "hypothesis", "depends_on")
+            if c_id != cid
         ]
-        blocking_preds = [
-            p_id for p_id, p in self.predictions.items()
-            if cid in p.hypothesis_ids
-        ]
+        blocking_preds = self._linking("hypothesis", cid, "prediction", "hypothesis_ids")
         if blocking_hypotheses or blocking_preds:
             raise BrokenReferenceError(
                 f"Hypothesis {cid} is still referenced by "
@@ -1629,16 +1638,13 @@ class EpistemicGraph:
         """
         if aid not in self.assumptions:
             raise BrokenReferenceError(f"Assumption {aid} does not exist")
-        blocking_hypotheses = [
-            c_id for c_id, c in self.hypotheses.items() if aid in c.assumptions
-        ]
-        blocking_preds = [
-            p_id for p_id, p in self.predictions.items()
-            if aid in p.tests_assumptions or aid in p.conditional_on
-        ]
+        blocking_hypotheses = self._linking("assumption", aid, "hypothesis", "assumptions")
+        blocking_preds = self._linking(
+            "assumption", aid, "prediction", "tests_assumptions", "conditional_on"
+        )
         blocking_assumptions = [
-            a_id for a_id, a in self.assumptions.items()
-            if aid in a.depends_on and a_id != aid
+            a_id for a_id in self._linking("assumption", aid, "assumption", "depends_on")
+            if a_id != aid
         ]
         if blocking_hypotheses or blocking_preds or blocking_assumptions:
             raise BrokenReferenceError(
@@ -1683,10 +1689,7 @@ class EpistemicGraph:
         """
         if pid not in self.parameters:
             raise BrokenReferenceError(f"Parameter {pid} does not exist")
-        blocking_analyses = [
-            a_id for a_id, a in self.analyses.items()
-            if pid in a.uses_parameters
-        ]
+        blocking_analyses = self._linking("parameter", pid, "analysis", "uses_parameters")
         if blocking_analyses:
             raise BrokenReferenceError(
                 f"Parameter {pid} is still used by analyses {blocking_analyses}"
@@ -1719,12 +1722,8 @@ class EpistemicGraph:
         """
         if anid not in self.analyses:
             raise BrokenReferenceError(f"Analysis {anid} does not exist")
-        blocking_hypotheses = [
-            cid for cid, c in self.hypotheses.items() if anid in c.analyses
-        ]
-        blocking_preds = [
-            pid for pid, p in self.predictions.items() if anid in p.analyses
-        ]
+        blocking_hypotheses = self._linking("analysis", anid, "hypothesis", "analyses")
+        blocking_preds = self._linking("analysis", anid, "prediction", "analyses")
         if blocking_hypotheses or blocking_preds:
             raise BrokenReferenceError(
                 f"Analysis {anid} is still referenced by "
@@ -1757,14 +1756,12 @@ class EpistemicGraph:
         """
         if gid not in self.independence_groups:
             raise BrokenReferenceError(f"IndependenceGroup {gid} does not exist")
-        blocking_preds = [
-            pid for pid, p in self.predictions.items()
-            if p.independence_group == gid
-        ]
-        blocking_seps = [
-            sid for sid, s in self.pairwise_separations.items()
-            if s.group_a == gid or s.group_b == gid
-        ]
+        blocking_preds = self._linking(
+            "independence_group", gid, "prediction", "independence_group"
+        )
+        blocking_seps = self._linking(
+            "independence_group", gid, "pairwise_separation", "group_a", "group_b"
+        )
         if blocking_preds or blocking_seps:
             raise BrokenReferenceError(
                 f"IndependenceGroup {gid} is still referenced by "
@@ -1903,7 +1900,7 @@ class EpistemicGraph:
 
         new = self._copy()
         stored = copy.deepcopy(observation)
-        stored.sequence = self._next_in_sequence()
+        stored.sequence = new._last_sequence = self._next_in_sequence()
         new.observations[observation.id] = stored
 
         # Maintain bidirectional: prediction.observations
@@ -1988,6 +1985,7 @@ class EpistemicGraph:
         obs = self.observations[oid]
         new = self._copy()
         del new.observations[oid]
+        new._last_sequence = None
         # Tear down prediction.observations backlinks
         for pid in obs.predictions:
             new._withdraw_observation(pid, oid)
@@ -2240,13 +2238,17 @@ class EpistemicGraph:
             self._check_transition(old.status, new.status, table, entity_label, old.id)
 
     def _next_in_sequence(self) -> int:
-        """Return the next place in the order of registration."""
-        places = (
-            entity.sequence or 0
-            for registry in (self.predictions, self.observations)
-            for entity in registry.values()
-        )
-        return max(places, default=0) + 1
+        """Return the next place in the order of registration.
+
+        The last place is worked out once and then kept, through each copy.
+        """
+        if self._last_sequence is None:
+            self._last_sequence = max((
+                entity.sequence or 0
+                for registry in (self.predictions, self.observations)
+                for entity in registry.values()
+            ), default=0)
+        return self._last_sequence + 1
 
     def _link_observation(self, pid: PredictionId, oid: ObservationId) -> None:
         """Add an observation to a prediction, in place.
@@ -2370,37 +2372,41 @@ class EpistemicGraph:
             if upstream:
                 stack.extend(upstream.depends_on)
 
-    def _copy(self) -> EpistemicGraph:
-        """Create a shallow copy for copy-on-write mutation semantics.
+    def _linking(self, resource: str, identifier: str, owner: str, *names: str) -> list[str]:
+        """Return the IDs of the ``owner`` records whose ``names`` link to a record.
 
-        Creates new dict instances for all collections but shares entity
-        object references. Each mutation method is responsible for
-        deep-copying only the specific entities whose fields it will
-        modify (backlink updates, status transitions, field assignments).
-
-        This reduces per-mutation cost from O(N_total_entities) to
-        O(N_mutated_entities): a transition that changes one prediction's
-        status deep-copies only that prediction, not all 1000.
+        Args:
+            resource: The record's resource key.
+            identifier: The record's ID.
+            owner: The resource of the records that link to it.
+            *names: The fields to count.
 
         Returns:
-            EpistemicGraph: A copy with independent dict instances.
+            list[str]: The IDs, sorted.
         """
-        return EpistemicGraph(
+        return sorted({
+            owner_id for kind, owner_id, name in self.referrers(resource, identifier)
+            if kind == owner and name in names
+        })
+
+    def _copy(self) -> EpistemicGraph:
+        """Create a copy for copy-on-write mutation semantics.
+
+        Each collection is a ``Layer``, and copying one copies only what was
+        changed in it, so a mutation costs what it changes whatever the size
+        of the graph. Entities are shared: each mutation method copies those
+        whose fields it modifies (backlink updates, status transitions, field
+        assignments).
+
+        Returns:
+            EpistemicGraph: A copy whose collections can be changed on their own.
+        """
+        copied = EpistemicGraph(
             version=self.version,
-            hypotheses=dict(self.hypotheses),
-            assumptions=dict(self.assumptions),
-            predictions=dict(self.predictions),
-            objectives=dict(self.objectives),
-            discoveries=dict(self.discoveries),
-            analyses=dict(self.analyses),
-            independence_groups=dict(self.independence_groups),
-            pairwise_separations=dict(self.pairwise_separations),
-            dead_ends=dict(self.dead_ends),
-            parameters=dict(self.parameters),
-            observations=dict(self.observations),
-            experiments=dict(self.experiments),
-            acceptances=dict(self.acceptances),
+            **{attr: getattr(self, attr).copy() for attr in COLLECTIONS.values()},
         )
+        copied._last_sequence = self._last_sequence
+        return copied
 
 
 # Domain exceptions live in errors.py. Imported at the top of this module.

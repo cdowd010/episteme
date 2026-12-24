@@ -619,3 +619,59 @@ def test_build_gateway_empty_graph_has_no_entities():
     gw = build_gateway(EpistemicGraph())
     result = gw.list("hypothesis")
     assert result.data["count"] == 0
+
+
+# ── Checking what a write touches ─────────────────────────────────
+
+
+class _Counting(DomainValidator):
+    """The domain validator, counting the graphs it checks whole."""
+
+    def __init__(self) -> None:
+        self.whole = 0
+
+    def validate(self, graph):
+        self.whole += 1
+        return super().validate(graph)
+
+
+class _WholeOnly:
+    """A validator that can only check a graph whole."""
+
+    def validate(self, graph):
+        return DomainValidator().validate(graph)
+
+
+_WRITES = [
+    ("register", "assumption", ASSUMPTION_PAYLOAD),
+    ("register", "hypothesis", {**HYPOTHESIS_PAYLOAD, "assumptions": ["A-001"], "category": "quantitative"}),
+    ("register", "prediction", {**PREDICTION_PAYLOAD, "tests_assumptions": ["A-001"]}),
+    ("set", "assumption", {"id": "A-001", "criticality": "load_bearing"}),
+    ("set", "hypothesis", {"id": "H-001", "refutation_criteria": "yield below 0.1"}),
+]
+
+
+def _write(gateway: Gateway, verb: str, resource: str, payload: dict) -> GatewayResult:
+    if verb == "register":
+        return gateway.register(resource, payload)
+    return gateway.set(resource, payload["id"], {k: v for k, v in payload.items() if k != "id"})
+
+
+def test_a_write_checks_only_what_it_touches():
+    validator = _Counting()
+    gateway = Gateway(EpistemicGraph(), validator)
+    for verb, resource, payload in _WRITES:
+        assert _write(gateway, verb, resource, payload).status == "ok"
+    assert validator.whole == 0
+
+
+def test_a_validator_that_checks_graphs_whole_finds_what_each_write_introduces():
+    scoped = Gateway(EpistemicGraph(), DomainValidator())
+    whole = Gateway(EpistemicGraph(), _WholeOnly())
+    introduced = 0
+    for verb, resource, payload in _WRITES:
+        one, other = _write(scoped, verb, resource, payload), _write(whole, verb, resource, payload)
+        assert one.status == other.status == "ok"
+        assert sorted(map(repr, one.findings)) == sorted(map(repr, other.findings))
+        introduced += len(one.findings)
+    assert introduced

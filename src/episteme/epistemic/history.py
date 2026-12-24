@@ -21,6 +21,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, fields as dataclass_fields
 import json
 
+from ._layers import may_differ
 from .codec import (
     COLLECTIONS,
     build_entity,
@@ -101,7 +102,9 @@ def changes_between(before: EpistemicGraphPort, after: EpistemicGraphPort) -> Ch
     changes: Changes = {}
     for resource, collection in COLLECTIONS.items():
         old, new = getattr(before, collection), getattr(after, collection)
-        for identifier in _in_order(old, new):
+        if old is new:
+            continue
+        for identifier in may_differ(old, new):
             was, now = old.get(identifier), new.get(identifier)
             if was is now:
                 continue

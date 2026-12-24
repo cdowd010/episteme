@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from dataclasses import replace
 
 from .check import check_refs
-from ..epistemic.invariants import validate_all
+from ..epistemic.invariants import check_change, validate_all
 from ..epistemic.ports import EpistemicGraphPort, GraphValidator
 from ..epistemic.types import Finding, Severity
 
@@ -35,6 +35,23 @@ class DomainValidator:
                 ordered by the fixed validator execution order.
         """
         return validate_all(graph)
+
+    def validate_change(
+        self, before: EpistemicGraphPort, after: EpistemicGraphPort
+    ) -> tuple[list[Finding], list[Finding]]:
+        """Return the findings a change may alter, before and after it.
+
+        Checks only the records the change can reach (see
+        ``epistemic.invariants.check_change``).
+
+        Args:
+            before: The graph before the change.
+            after: The graph after it.
+
+        Returns:
+            tuple[list[Finding], list[Finding]]: Those findings, before and after.
+        """
+        return check_change(before, after)
 
 
 class ProjectValidator:

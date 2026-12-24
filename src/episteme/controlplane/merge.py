@@ -21,7 +21,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Literal, get_origin, get_type_hints
 
-from .check import BACKLINKS
 from ..epistemic.codec import (
     COLLECTIONS,
     build_entity,
@@ -30,6 +29,7 @@ from ..epistemic.codec import (
     reference_fields,
 )
 from ..epistemic.evidence import changed_terms, evidence_ref
+from ..epistemic.links import BACKLINKS
 from ..epistemic.history import Fields, State, build_graph, graph_state, same
 
 Side = Literal["ours", "theirs"]

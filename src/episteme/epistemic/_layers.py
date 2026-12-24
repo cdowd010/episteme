@@ -1,0 +1,286 @@
+"""Collections that keep what changed apart from what they were read from.
+
+Each collection of a graph is a ``Layer``: the changes made to it, over the
+collection it started from, which is never modified. Copying a layer copies
+only the changes, so a change to a graph costs what was changed, whatever the
+size of the graph. That collection can be a plain dict, or a mapping that
+reads records from a database as they are asked for (``StoredCollection``).
+"""
+from __future__ import annotations
+
+from collections.abc import ItemsView, Iterator, KeysView, Mapping, MutableMapping, ValuesView
+from math import isqrt
+from typing import Protocol, runtime_checkable
+
+from .links import outgoing
+
+_GONE = object()
+_MISSING = object()
+
+
+@runtime_checkable
+class StoredCollection(Protocol):
+    """A collection that storage provides, as a graph's starting point.
+
+    A mapping of IDs to records, which a graph never modifies. It may also say
+    which of its records link to a given record (``referrers``). Without that,
+    the graph indexes the whole collection the first time it is asked.
+    """
+
+    def referrers(self, target: tuple[str, str]) -> list[tuple[str, str]]:
+        """Return ``(ID, field)`` for each record here that links to ``target``.
+
+        Args:
+            target: The record linked to, as resource and ID.
+        """
+        ...
+
+
+class _Base:
+    """What all the layers over one collection share: it, and its index."""
+
+    __slots__ = ("mapping", "resource", "_index", "_stored")
+
+    def __init__(self, resource: str, mapping: Mapping) -> None:
+        self.resource = resource
+        self.mapping = mapping
+        self._index: dict[tuple[str, str], list[tuple[str, str]]] | None = None
+        self._stored = type(mapping) is not dict and isinstance(mapping, StoredCollection)
+
+    def referrers(self, target: tuple[str, str]) -> list[tuple[str, str]]:
+        if self._stored:
+            return self.mapping.referrers(target)
+        if self._index is None:
+            index: dict[tuple[str, str], list[tuple[str, str]]] = {}
+            for identifier, entity in self.mapping.items():
+                for name, kind, other in outgoing(self.resource, entity):
+                    index.setdefault((kind, other), []).append((identifier, name))
+            self._index = index
+        return self._index.get(target, [])
+
+
+class Layer(MutableMapping):
+    """A collection: its changes, over the collection they were made to.
+
+    Behaves as a dict does, the order of its keys included.
+
+    Args:
+        resource: What it holds, such as ``"prediction"``.
+        base: The collection it starts from. Never modified.
+    """
+
+    __slots__ = ("_base", "_changes", "_added", "_moved", "_len", "_linked")
+
+    def __init__(self, resource: str, base: Mapping | None = None) -> None:
+        self._base = _Base(resource, {} if base is None else base)
+        self._changes: dict = {}
+        self._added: set = set()
+        self._moved: set = set()
+        self._len = len(self._base.mapping)
+        self._linked: dict | None = None
+
+    @property
+    def resource(self) -> str:
+        """What the collection holds."""
+        return self._base.resource
+
+    @property
+    def base(self) -> Mapping:
+        """The collection the changes were made to."""
+        return self._base.mapping
+
+    def changed(self) -> Iterator[str]:
+        """Yield the keys that differ from the base, removed ones included."""
+        return iter(self._changes)
+
+    # ── Mapping ───────────────────────────────────────────────────
+
+    def __getitem__(self, key):
+        value = self._changes.get(key, _MISSING) if self._changes else _MISSING
+        if value is _MISSING:
+            return self._base.mapping[key]
+        if value is _GONE:
+            raise KeyError(key)
+        return value
+
+    def get(self, key, default=None):
+        value = self._changes.get(key, _MISSING) if self._changes else _MISSING
+        if value is _MISSING:
+            return self._base.mapping.get(key, default)
+        return default if value is _GONE else value
+
+    def __contains__(self, key) -> bool:
+        value = self._changes.get(key, _MISSING) if self._changes else _MISSING
+        if value is _MISSING:
+            return key in self._base.mapping
+        return value is not _GONE
+
+    def __len__(self) -> int:
+        return self._len
+
+    def __iter__(self) -> Iterator:
+        if not self._changes:
+            return iter(self._base.mapping)
+        return self._keys()
+
+    def _keys(self) -> Iterator:
+        changes, moved = self._changes, self._moved
+        for key in self._base.mapping:
+            value = changes.get(key, _MISSING)
+            if value is _MISSING or (value is not _GONE and key not in moved):
+                yield key
+        for key, value in changes.items():
+            if value is not _GONE and (key in self._added or key in moved):
+                yield key
+
+    def keys(self) -> KeysView:
+        return self._base.mapping.keys() if not self._changes else KeysView(self)
+
+    def items(self) -> ItemsView:
+        return self._base.mapping.items() if not self._changes else _Items(self)
+
+    def values(self) -> ValuesView:
+        return self._base.mapping.values() if not self._changes else _Values(self)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Mapping):
+            return NotImplemented
+        return len(self) == len(other) and dict(self.items()) == dict(other.items())
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __repr__(self) -> str:
+        return repr(dict(self.items()))
+
+    # ── Changes ───────────────────────────────────────────────────
+
+    def __setitem__(self, key, value) -> None:
+        self._linked = None
+        current = self._changes.get(key, _MISSING)
+        if current is _MISSING:
+            if key not in self._base.mapping:
+                self._added.add(key)
+                self._len += 1
+            self._changes[key] = value
+        elif current is _GONE:
+            # A dict puts a key that is added again at the end.
+            del self._changes[key]
+            self._moved.add(key)
+            self._changes[key] = value
+            self._len += 1
+        else:
+            self._changes[key] = value
+
+    def __delitem__(self, key) -> None:
+        self._linked = None
+        current = self._changes.get(key, _MISSING)
+        if current is _GONE or (current is _MISSING and key not in self._base.mapping):
+            raise KeyError(key)
+        if key in self._added:
+            del self._changes[key]
+            self._added.discard(key)
+        else:
+            self._changes[key] = _GONE
+            self._moved.discard(key)
+        self._len -= 1
+
+    def copy(self) -> Layer:
+        """Return a layer with the same contents, to be changed on its own.
+
+        Copies the changes only. Once there are many of them over a plain dict,
+        the copy starts from a new dict that includes them.
+        """
+        base = self._base.mapping
+        if type(base) is dict and len(self._changes) > max(32, isqrt(len(base))):
+            flat = Layer(self.resource, dict(self.items()))
+            flat._base._index = self._carried_index()
+            return flat
+        copied = Layer.__new__(Layer)
+        copied._base = self._base
+        copied._changes = dict(self._changes)
+        copied._added = set(self._added)
+        copied._moved = set(self._moved)
+        copied._len = self._len
+        copied._linked = self._linked
+        return copied
+
+    def _carried_index(self) -> dict | None:
+        """Return the base's index of links as the changes leave it, if there is one.
+
+        Lists in the base's index are shared, never changed: a list that
+        changes is replaced.
+        """
+        old = self._base._index
+        if old is None:
+            return None
+        index = dict(old)
+        base = self._base.mapping
+        for key, value in self._changes.items():
+            before = base.get(key)
+            if before is not None:
+                for _, kind, other in outgoing(self.resource, before):
+                    index[(kind, other)] = [entry for entry in index[(kind, other)] if entry[0] != key]
+            if value is not _GONE:
+                for name, kind, other in outgoing(self.resource, value):
+                    index[(kind, other)] = [*index.get((kind, other), ()), (key, name)]
+        return index
+
+    # ── Links ─────────────────────────────────────────────────────
+
+    def referrers(self, target: tuple[str, str]) -> list[tuple[str, str]]:
+        """Return ``(ID, field)`` for each record here that links to ``target``.
+
+        Args:
+            target: The record linked to, as resource and ID.
+        """
+        changes = self._changes
+        if not changes:
+            return list(self._base.referrers(target))
+        if self._linked is None:
+            linked: dict = {}
+            for identifier, entity in changes.items():
+                if entity is not _GONE:
+                    for name, kind, other in outgoing(self.resource, entity):
+                        linked.setdefault((kind, other), []).append((identifier, name))
+            self._linked = linked
+        found = [
+            (identifier, name) for identifier, name in self._base.referrers(target)
+            if identifier not in changes
+        ]
+        found.extend(self._linked.get(target, ()))
+        return found
+
+
+class _Items(ItemsView):
+    def __iter__(self):
+        layer = self._mapping
+        changes = layer._changes
+        for key in layer:
+            value = changes.get(key, _MISSING)
+            yield key, (layer._base.mapping[key] if value is _MISSING else value)
+
+
+class _Values(ValuesView):
+    def __iter__(self):
+        for _, value in _Items(self._mapping):
+            yield value
+
+
+__all__ = ["Layer", "StoredCollection"]
+
+
+def may_differ(old: Mapping, new: Mapping) -> list:
+    """Return the keys at which two collections can differ, each once.
+
+    For layers over the same collection, as before and after a change to a
+    graph, only those changed in either; otherwise every key of both, in the
+    order they have there.
+
+    Args:
+        old: One collection.
+        new: The other.
+    """
+    if isinstance(old, Layer) and isinstance(new, Layer) and old._base is new._base:
+        return list(dict.fromkeys([*old._changes, *new._changes]))
+    return list(dict.fromkeys([*old, *new]))
+

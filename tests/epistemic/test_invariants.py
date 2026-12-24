@@ -1225,3 +1225,28 @@ def test_replicate_disjoint_predictions_warns():
     )
     findings = validate_replicate_coherence(graph)
     assert any("no predictions_tested" in f.message for f in findings)
+
+
+# ── validate_coverage ────────────────────────────────────────────
+
+
+def test_each_stressed_prediction_is_flagged_on_its_own():
+    """Each STRESSED prediction gets its own finding, so each can be accepted alone."""
+    from dataclasses import replace
+
+    from episteme.epistemic.graph import EpistemicGraph
+    from episteme.epistemic.invariants import validate_coverage
+
+    graph = EpistemicGraph()
+    for pid in ("P-1", "P-2", "P-3"):
+        graph = graph.register_prediction(Prediction(
+            id=PredictionId(pid), observable="o", predicted=1.0,
+            measurement_regime=MeasurementRegime.UNMEASURED,
+        ))
+    for pid in ("P-1", "P-3"):
+        graph = graph.update_prediction(replace(graph.predictions[pid], status=PredictionStatus.STRESSED))
+
+    stressed = [f for f in validate_coverage(graph) if "STRESSED" in f.message]
+
+    assert [f.source for f in stressed] == ["predictions/P-1", "predictions/P-3"]
+    assert {f.severity for f in stressed} == {Severity.WARNING}

@@ -172,7 +172,6 @@ class Gateway:
         self._agent_id = agent_id
         self._agent_rules = agent_rules
         self._unsaved: list[_Unsaved] = []
-        self._known: tuple[EpistemicGraphPort, list[Finding]] | None = None
 
     @property
     def graph(self) -> EpistemicGraphPort:
@@ -731,12 +730,10 @@ class Gateway:
             steps.append(step)
             current = step.graph
 
-        existing = self._validator.validate(graph)
-        after, introduced, blocking = self._check(existing, steps) if steps else (existing, [], [])
+        introduced, blocking = self._check(steps) if steps else ([], [])
         if blocking:
             return self._blocked_result(blocking, introduced)
         self._graph = current
-        self._known = (current, after)
         self._unsaved = [
             _Unsaved.of(step, original.transaction_id, changes_between(step.previous, step.graph))
             for step, original in zip(steps, self._unsaved)
@@ -1066,9 +1063,7 @@ class Gateway:
         Persistence (``repo.save()``) is NOT performed here. That belongs to
         ``EpistemeClient.save()``.
         """
-        if self._known is None or self._known[0] is not self._graph:
-            self._known = (self._graph, self._validator.validate(self._graph))
-        after, introduced, blocking = self._check(self._known[1], steps)
+        introduced, blocking = self._check(steps)
         if blocking:
             return self._blocked_result(blocking, introduced)
 
@@ -1096,13 +1091,10 @@ class Gateway:
                     return self._error_result(f"Could not write the transaction log: {exc}")
             unsaved.append(_Unsaved.of(step, transaction_id, changes))
         self._graph = steps[-1].graph
-        self._known = (self._graph, after)
         self._unsaved.extend(unsaved)
         return GatewayResult("ok", True, message, introduced, transaction_id, data)
 
-    def _check(
-        self, existing: list[Finding], steps: list[_Step]
-    ) -> tuple[list[Finding], list[Finding], list[Finding]]:
+    def _check(self, steps: list[_Step]) -> tuple[list[Finding], list[Finding]]:
         """Validate the outcome of the steps against what was already true.
 
         Only CRITICAL findings the steps introduce can block. Otherwise one
@@ -1112,27 +1104,35 @@ class Gateway:
         ``ResourceSpec.invalidating_statuses``).
 
         Args:
-            existing: Findings on the graph before the steps.
             steps: The steps, in order.
 
         Returns:
-            tuple: All findings afterwards, the introduced ones, and the
-                introduced ones that block.
+            tuple: The findings the steps introduce, and those of them that
+                block.
         """
-        after = self._validator.validate(steps[-1].graph)
-        introduced = _new_findings(after, existing)
+        introduced = self._introduced(steps[0].previous, steps[-1].graph)
         excused: Counter = Counter()
         for step in steps:
             if step.invalidates:
-                excused += Counter(map(_finding_key, _new_findings(
-                    self._validator.validate(step.graph),
-                    self._validator.validate(step.previous),
-                )))
+                excused += Counter(map(_finding_key, self._introduced(step.previous, step.graph)))
         blocking = [
             f for f in introduced
             if f.severity == Severity.CRITICAL and not excused[_finding_key(f)]
         ]
-        return after, introduced, blocking
+        return introduced, blocking
+
+    def _introduced(self, before: EpistemicGraphPort, after: EpistemicGraphPort) -> list[Finding]:
+        """Return the findings that ``after`` has and ``before`` does not.
+
+        Checks only what the change can reach when the validator can (see
+        ``ChangeValidator``), and both graphs whole when it cannot.
+        """
+        validate_change = getattr(self._validator, "validate_change", None)
+        if validate_change is not None:
+            was, now = validate_change(before, after)
+        else:
+            was, now = self._validator.validate(before), self._validator.validate(after)
+        return _new_findings(now, was)
 
     def _resource_spec(self, resource: str) -> ResourceSpec:
         """Look up the ``ResourceSpec`` for a canonical resource key.

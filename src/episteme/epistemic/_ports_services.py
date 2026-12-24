@@ -29,6 +29,32 @@ class GraphValidator(Protocol):
         ...
 
 
+class ChangeValidator(GraphValidator, Protocol):
+    """A validator that can check a change without checking everything again.
+
+    The gateway uses ``validate_change`` on each write when its validator has
+    it, and ``validate`` on the graphs before and after the write otherwise.
+    Either way it learns the same: which findings the write introduced.
+    """
+
+    def validate_change(
+        self, before: EpistemicGraphPort, after: EpistemicGraphPort
+    ) -> tuple[list[Finding], list[Finding]]:
+        """Return the findings a change may alter, as they were and as they are.
+
+        Args:
+            before: The graph before the change.
+            after: The graph after it.
+
+        Returns:
+            tuple[list[Finding], list[Finding]]: Findings on the records the
+                change may affect, before and after. Taken from what
+                ``validate`` gives for each graph, the rest of its findings
+                are the same in both.
+        """
+        ...
+
+
 class ProseSync(Protocol):
     """Update managed-prose blocks derived from canonical epistemic state.
 

@@ -345,7 +345,7 @@ def serialize_value(value: object) -> object:
     if isinstance(value, (list, tuple)):
         return [serialize_value(item) for item in value]
 
-    if isinstance(value, dict):
+    if isinstance(value, Mapping):
         items = sorted(value.items(), key=lambda item: str(item[0]))
         return {
             str(serialize_value(key)): serialize_value(item_value)

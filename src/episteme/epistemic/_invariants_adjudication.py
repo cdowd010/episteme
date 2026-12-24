@@ -13,18 +13,22 @@ from .criteria import FAR, NEAR, observed_conflict, outcome
 from .evidence import ADJUDICATED, changed_terms, cited_ids, standing_observations
 from .model import Observation, Prediction
 from .ports import EpistemicGraphPort
+from .scope import Scope, each, reads
+
+_PREMISES = "hypothesis_ids.depends_on*.assumptions.depends_on*"
+"""From a prediction to the assumptions under its hypotheses."""
 from .types import (
     AssumptionStatus,
     EvidenceKind,
     Finding,
     HypothesisStatus,
-    ObservationStatus,
     PredictionStatus,
     Severity,
 )
 
 
-def validate_verdict_against_numbers(graph: EpistemicGraphPort) -> list[Finding]:
+@reads(prediction=())
+def validate_verdict_against_numbers(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
     """Flag verdicts that what was observed speaks against.
 
     A range is compared with the observed value, and so are true and false.
@@ -36,6 +40,7 @@ def validate_verdict_against_numbers(graph: EpistemicGraphPort) -> list[Finding]
 
     Args:
         graph: The epistemic graph to validate.
+        only: Only these records, or ``None`` for all of them (see ``scope.each``).
 
     Returns:
         list[Finding]: One WARNING per confirmed prediction whose outcome
@@ -43,7 +48,7 @@ def validate_verdict_against_numbers(graph: EpistemicGraphPort) -> list[Finding]
             outcome does (see ``criteria.outcome``).
     """
     findings: list[Finding] = []
-    for pid, pred in graph.predictions.items():
+    for pid, pred in each(graph, "prediction", only):
         confirmed = pred.status == PredictionStatus.CONFIRMED
         if not confirmed and pred.status != PredictionStatus.REFUTED:
             continue
@@ -57,13 +62,15 @@ def validate_verdict_against_numbers(graph: EpistemicGraphPort) -> list[Finding]
     return findings
 
 
-def validate_observed_against_observations(graph: EpistemicGraphPort) -> list[Finding]:
+@reads(prediction=("observations",))
+def validate_observed_against_observations(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
     """Flag an ``observed`` value that the linked observations do not support.
 
     Severity: WARNING.
 
     Args:
         graph: The epistemic graph to validate.
+        only: Only these records, or ``None`` for all of them (see ``scope.each``).
 
     Returns:
         list[Finding]: One WARNING per prediction with such a value (see
@@ -71,12 +78,13 @@ def validate_observed_against_observations(graph: EpistemicGraphPort) -> list[Fi
     """
     return [
         Finding(Severity.WARNING, f"predictions/{pid}", conflict)
-        for pid, pred in graph.predictions.items()
+        for pid, pred in each(graph, "prediction", only)
         if (conflict := observed_conflict(graph, pred)) is not None
     ]
 
 
-def validate_refutation_consequences(graph: EpistemicGraphPort) -> list[Finding]:
+@reads(prediction=("tests_assumptions", "hypothesis_ids.depends_on*", _PREMISES, "conditional_on.depends_on*"))
+def validate_refutation_consequences(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
     """Flag refuted predictions after which everything they rest on still stands.
 
     A prediction follows from its premises taken together. If it is refuted,
@@ -92,12 +100,13 @@ def validate_refutation_consequences(graph: EpistemicGraphPort) -> list[Finding]
 
     Args:
         graph: The epistemic graph to validate.
+        only: Only these records, or ``None`` for all of them (see ``scope.each``).
 
     Returns:
         list[Finding]: One WARNING per such prediction, naming the premises.
     """
     findings: list[Finding] = []
-    for pid, pred in graph.predictions.items():
+    for pid, pred in each(graph, "prediction", only):
         if pred.status != PredictionStatus.REFUTED or not pred.hypothesis_ids:
             continue
         if any(_holds(graph, aid) for aid in pred.tests_assumptions):
@@ -123,20 +132,22 @@ def validate_refutation_consequences(graph: EpistemicGraphPort) -> list[Finding]
     return findings
 
 
-def validate_refuted_assumption_tests(graph: EpistemicGraphPort) -> list[Finding]:
+@reads(assumption=("tested_by",))
+def validate_refuted_assumption_tests(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
     """Flag assumptions that are still upheld although a test of them failed.
 
     Severity: WARNING.
 
     Args:
         graph: The epistemic graph to validate.
+        only: Only these records, or ``None`` for all of them (see ``scope.each``).
 
     Returns:
         list[Finding]: One WARNING per ACTIVE assumption with a REFUTED
             prediction that tests it.
     """
     findings: list[Finding] = []
-    for aid, assumption in graph.assumptions.items():
+    for aid, assumption in each(graph, "assumption", only):
         if assumption.status != AssumptionStatus.ACTIVE:
             continue
         failed = sorted(
@@ -154,7 +165,8 @@ def validate_refuted_assumption_tests(graph: EpistemicGraphPort) -> list[Finding
     return findings
 
 
-def validate_terms_after_evidence(graph: EpistemicGraphPort) -> list[Finding]:
+@reads(prediction=())
+def validate_terms_after_evidence(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
     """Flag predictions reworded after there was evidence to judge them by.
 
     Covers what is claimed (such as ``predicted``), by what standard it is
@@ -166,12 +178,13 @@ def validate_terms_after_evidence(graph: EpistemicGraphPort) -> list[Finding]:
 
     Args:
         graph: The epistemic graph to validate.
+        only: Only these records, or ``None`` for all of them (see ``scope.each``).
 
     Returns:
         list[Finding]: One WARNING per prediction, with the old and new values.
     """
     findings: list[Finding] = []
-    for pid, pred in graph.predictions.items():
+    for pid, pred in each(graph, "prediction", only):
         changes = changed_terms(pred)
         if changes:
             details = "; ".join(
@@ -186,7 +199,8 @@ def validate_terms_after_evidence(graph: EpistemicGraphPort) -> list[Finding]:
     return findings
 
 
-def validate_prediction_novelty(graph: EpistemicGraphPort) -> list[Finding]:
+@reads(prediction=("observations",))
+def validate_prediction_novelty(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
     """Flag novel predictions made after the observations they are judged by.
 
     The dates decide where they differ (``Prediction.created`` and
@@ -196,13 +210,14 @@ def validate_prediction_novelty(graph: EpistemicGraphPort) -> list[Finding]:
 
     Args:
         graph: The epistemic graph to validate.
+        only: Only these records, or ``None`` for all of them (see ``scope.each``).
 
     Returns:
         list[Finding]: One WARNING per ``NOVEL_PREDICTION`` with such
             observations.
     """
     findings: list[Finding] = []
-    for pid, pred in graph.predictions.items():
+    for pid, pred in each(graph, "prediction", only):
         if pred.evidence_kind != EvidenceKind.NOVEL_PREDICTION:
             continue
         earlier = sorted(
@@ -218,7 +233,8 @@ def validate_prediction_novelty(graph: EpistemicGraphPort) -> list[Finding]:
     return findings
 
 
-def validate_uncited_observations(graph: EpistemicGraphPort) -> list[Finding]:
+@reads(prediction=("observations",))
+def validate_uncited_observations(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
     """Flag decisions that leave out some of the evidence on record.
 
     Applies to predictions whose rationale cites something. Observations
@@ -228,12 +244,13 @@ def validate_uncited_observations(graph: EpistemicGraphPort) -> list[Finding]:
 
     Args:
         graph: The epistemic graph to validate.
+        only: Only these records, or ``None`` for all of them (see ``scope.each``).
 
     Returns:
         list[Finding]: One WARNING per decision, naming the observations.
     """
     findings: list[Finding] = []
-    for pid, pred in graph.predictions.items():
+    for pid, pred in each(graph, "prediction", only):
         rationale = pred.adjudication_rationale
         if pred.status not in ADJUDICATED or rationale is None or not rationale.evidence_refs:
             continue
@@ -251,7 +268,8 @@ def validate_uncited_observations(graph: EpistemicGraphPort) -> list[Finding]:
     return findings
 
 
-def validate_withdrawn_observations(graph: EpistemicGraphPort) -> list[Finding]:
+@reads(prediction=())
+def validate_withdrawn_observations(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
     """Flag predictions that observations have been taken away from.
 
     An observation that turns out to be wrong should be ``retracted``, which
@@ -261,6 +279,7 @@ def validate_withdrawn_observations(graph: EpistemicGraphPort) -> list[Finding]:
 
     Args:
         graph: The epistemic graph to validate.
+        only: Only these records, or ``None`` for all of them (see ``scope.each``).
 
     Returns:
         list[Finding]: One WARNING per prediction, naming the observations.
@@ -273,17 +292,19 @@ def validate_withdrawn_observations(graph: EpistemicGraphPort) -> list[Finding]:
             f"used to bear on this prediction. To take back an observation, "
             f"mark it as retracted",
         )
-        for pid, pred in graph.predictions.items() if pred.withdrawn_observations
+        for pid, pred in each(graph, "prediction", only) if pred.withdrawn_observations
     ]
 
 
-def validate_result_provenance(graph: EpistemicGraphPort) -> list[Finding]:
+@reads(analysis=())
+def validate_result_provenance(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
     """Flag analysis results that do not say which code produced them.
 
     Severity: INFO.
 
     Args:
         graph: The epistemic graph to validate.
+        only: Only these records, or ``None`` for all of them (see ``scope.each``).
 
     Returns:
         list[Finding]: One INFO per result without ``last_result_sha``.
@@ -295,7 +316,7 @@ def validate_result_provenance(graph: EpistemicGraphPort) -> list[Finding]:
             "Result was recorded without the commit of the code (git_sha): "
             "it may not be possible to reproduce it",
         )
-        for anid, analysis in graph.analyses.items()
+        for anid, analysis in each(graph, "analysis", only)
         if analysis.last_result is not None and not analysis.last_result_sha
     ]
 

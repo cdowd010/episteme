@@ -10,7 +10,9 @@ Gateway and invariant system.
 
 The target is met, and so are the milestones that followed it: interfaces,
 agency, documents, and in 0.2 claims that can be checked, reviews and a brief.
-What is left is under [Deferred](#deferred).
+0.3 is under way: a record of hundreds of thousands of entries in a database,
+with thousands of agents writing to it at once. What is left after that is
+under [Deferred](#deferred).
 
 ---
 
@@ -32,18 +34,18 @@ These are execution constraints. Work that violates them should be rejected.
 
 ## Milestone 1: Epistemic Kernel -- COMPLETE
 
-> 13 entity types, 43 validators, 8 transition tables.
+> 13 entity types, 44 validators, 8 transition tables.
 
 - [x] `types.py` -- 13 typed IDs, 17 enums, 8 transition tables, Finding, 3 typed query dataclasses (RefutationImpact, AssumptionSupportStatus, ParameterImpact)
 - [x] `model.py` -- 13 entity dataclasses: Hypothesis, Assumption, Prediction, Observation, Experiment, Analysis, Parameter, Objective, Discovery, DeadEnd, IndependenceGroup, PairwiseSeparation, Acceptance
 - [x] `graph.py` -- EpistemicGraph aggregate root, copy-on-write, all mutations, queries, transitions, bidirectional backlink maintenance
-- [x] `invariants.py`, `_invariants_adjudication.py` -- 43 pure validator functions + validate_all + validate_prediction_transition
+- [x] `invariants.py`, `_invariants_adjudication.py` -- 44 pure validator functions + validate_all + validate_prediction_transition
 - [x] `errors.py` -- EpistemicError, DuplicateIdError, BrokenReferenceError, CycleError, InvariantViolation, VersionConflictError
 - [x] `codec.py` -- introspection-based serialization, strict about unknown fields and wrong values
 - [x] `evidence.py` -- content hashes of cited evidence, parameter values a result was computed with
 - [x] `ports.py` -- Protocol re-exports
 - [x] `_ports_graph.py` -- EpistemicGraphPort, GraphRepository, SnapshotStore
-- [x] `_ports_services.py` -- GraphValidator, ProseSync, TransactionLog, PayloadValidator
+- [x] `_ports_services.py` -- GraphValidator, ChangeValidator, ProseSync, TransactionLog, PayloadValidator
 - [x] `_ports_artifacts.py` -- Artifact, ArtifactSink, GraphExporter, GraphRenderer
 
 ### Tests (Milestone 1)
@@ -329,6 +331,31 @@ kernel and architecture already support this; these are additive extensions.
 
 ---
 
+## Milestone 13: Toward 0.3 -- IN PROGRESS
+
+> requires: everything above. A record of hundreds of thousands of entries in a
+> database, through the existing ports, with thousands of agents writing at once.
+
+### A Write Costs What It Touches
+
+- [x] `epistemic/links.py` -- how records link, and paths along those links. `EpistemicGraphPort.referrers`: the records that link to one
+- [x] `epistemic/_layers.py` -- each collection is its changes over the one it started from. A mutation copies what it changes, not every collection, and the records that link to one are looked up in an index
+- [x] `epistemic/scope.py` -- each check says what it reads, as paths from the records it reports on, and checks only the records it is given
+- [x] `check_change`, `ChangeValidator.validate_change` -- the gateway checks only the records a write can reach. A write takes about a millisecond whether the record holds 1,500 entries or 300,000; checking everything takes 2.3 seconds at 300,000
+- [x] What a write changed, for the log, comes from the changes alone
+- [x] One `BACKLINKS`, in `epistemic/links.py`
+- [x] Tests: `tests/epistemic/test_layers.py`, `tests/epistemic/test_scope.py` (on random graphs: checking what a change reaches finds what checking everything does), additions for the gateway
+
+### Storage Named in Settings
+
+- [ ] Save only what changed, with a version per entry, so that writes to different entries never conflict
+- [ ] `storage = "..."` in `episteme.toml`, for `connect()`, the CLI and the MCP server. Adapters plug in by name
+- [ ] A SQLite adapter, built in
+- [ ] A PostgreSQL adapter, as `episteme-research[postgres]`. Backlinks are derived, and IDs are handed out without collisions
+- [ ] A load test: thousands of simulated agents on 300,000 entries in PostgreSQL, with the numbers in the README
+
+---
+
 ## Possible Future Work: Dataset Entity
 
 > Evaluate whether Dataset is needed or if recording analysis provenance (script path, SHA, date) is sufficient.
@@ -400,6 +427,13 @@ Made in the December 2026 review, and since carried over to the architecture boo
   on the first write, which a plugin enabled everywhere would have done anywhere.
 - **`status` is a brief, not a table of counts.** The counts are still there with
   `episteme status --counts`.
+- **A write is checked only where it can make a difference.** Each check declares
+  what it reads, and a write is checked on the records from which a check can reach
+  what changed. Tests on random graphs hold every check to finding the same as
+  checking everything. This relies on links agreeing at both ends, as the graph
+  keeps them; `episteme validate` reports a hand-edited file where they do not.
+- **Each STRESSED prediction is a finding of its own**, instead of one finding that
+  lists them all, so that each can be accepted on its own.
 
 ---
 
@@ -414,6 +448,5 @@ need is proven. No stubs for them exist in the codebase.
 - Importing runs from MLflow and similar trackers
 - Less repetition in the per-entity helpers
 - Event sourcing: storing only the log, and deriving the graph from it
-- Query-performance indexing
 - Rich interactive CLI (completions, dashboards)
 - REST API

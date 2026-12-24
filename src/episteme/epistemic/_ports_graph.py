@@ -106,6 +106,26 @@ class EpistemicGraphPort(Protocol):
     experiments: Mapping[ExperimentId, Experiment]
     acceptances: Mapping[AcceptanceId, Acceptance]
 
+    # ── Links ─────────────────────────────────────────────────────
+
+    def referrers(self, resource: str, identifier: str) -> set[tuple[str, str, str]]:
+        """Return the records that link to a record.
+
+        What a check or a query needs in order to go from a record to the
+        ones that name it, without reading every record. Storage that indexes
+        links can answer it directly.
+
+        Args:
+            resource: The record's resource key, such as ``"hypothesis"``.
+            identifier: The record's ID.
+
+        Returns:
+            set[tuple[str, str, str]]: ``(resource, ID, field)`` for each
+                record whose ``field`` names this one. Backlinks, which the
+                graph keeps, do not count; a verdict's ``evidence_refs`` do.
+        """
+        ...
+
     # ── Point lookups ─────────────────────────────────────────────
 
     def get_hypothesis(self, cid: HypothesisId) -> Hypothesis | None:

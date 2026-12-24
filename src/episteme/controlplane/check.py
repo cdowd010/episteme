@@ -10,21 +10,10 @@ from collections.abc import Mapping
 
 from ..epistemic.codec import ENTITY_TYPES, reference_fields
 from ..epistemic.invariants import validate_stale_analyses
+from ..epistemic.links import BACKLINKS
 from ..epistemic.ports import EpistemicGraphPort
 from ..epistemic.types import Finding, Severity
 from ._gateway_catalog import RESOURCE_SPECS
-
-# (owning resource, forward field, linked resource, backlink field)
-BACKLINKS = (
-    ("hypothesis", "assumptions", "assumption", "used_in_hypotheses"),
-    ("hypothesis", "analyses", "analysis", "hypotheses_covered"),
-    ("hypothesis", "objectives", "objective", "motivates_hypotheses"),
-    ("prediction", "tests_assumptions", "assumption", "tested_by"),
-    ("prediction", "independence_group", "independence_group", "member_predictions"),
-    ("analysis", "uses_parameters", "parameter", "used_in_analyses"),
-    ("observation", "predictions", "prediction", "observations"),
-    ("observation", "experiment", "experiment", "observations"),
-)
 
 
 # ── Diagnostics ──────────────────────────────────────────────────
