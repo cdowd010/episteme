@@ -8,13 +8,13 @@
 
 <!-- mcp-name: io.github.cdowd010/episteme -->
 
-Git keeps track of your code, and an experiment tracker of your runs. Episteme keeps track of the research itself: what you want to find out, which explanations you are considering and what they assume, what you tested, what came out, and what didn't work.
+Git keeps track of your code, and an experiment tracker of your runs. Episteme keeps track of the research itself: what you want to find out, which explanations you are considering and what they assume, what you tested, what came out, and what didn't work. It runs nothing itself: you keep your own tools, and record what came out of them.
 
 ![A research project as Episteme keeps it. The question: why are fish disappearing from the lake? Three hypotheses, each with a prediction and what was found. A new species is eating the eggs: nobody has looked yet. The water gets too warm in summer: refuted. Farm runoff feeds algae that use up the oxygen: confirmed, assuming that the sensor is accurate.](https://raw.githubusercontent.com/cdowd010/episteme/main/docs/images/record.svg)
 
 It is all linked, so you can ask what a conclusion rests on, or what falls with an assumption that turns out to be wrong. Every change is checked, and stays in the history.
 
-People and AI agents work on the same record, from Python, the command line, or MCP. It starts as a few files in your git repository, and can grow into a database with hundreds of thousands of entries that thousands of agents work on at once.
+People and AI agents work on the same record. Research is written down from Python, or by agents over MCP, and the command line is for reading, checking and reviewing it. The record starts as a few files in your git repository, and can grow into a database with hundreds of thousands of entries that thousands of agents work on at once.
 
 ## Try it
 
@@ -42,7 +42,8 @@ Once you have measured something, add what came out and what you make of it:
 with ep.connect() as record:
     record.register_observation("O-1", "Mean of 12 samples in August", 3.1, predictions=["P-1"])
     record.set_prediction(
-        "P-1", status="confirmed", observed=3.1, adjudication_rationale="Below 5 at every station",
+        "P-1", status="confirmed",
+        adjudication_rationale={"text": "The mean is well below 5", "evidence_refs": ["O-1"]},
     )
 ```
 
@@ -100,11 +101,23 @@ Then ask your question in the project:
 
 The plugin teaches Claude to look at the record first, to write down what it expects before it runs anything, to record every run, good or bad, and to leave its conclusions for you to review.
 
-**Any other agent** that speaks MCP can use the same record:
+**Any other agent** that speaks MCP can use the same record. Install the server:
 
 ```bash
 pip install "episteme-research[mcp]"
-episteme-mcp --workspace path/to/project --agent-id researcher-1
+```
+
+Then add it to the settings of your MCP client, which starts it when it needs it. If you installed into a virtual environment, give the command's full path.
+
+```json
+{
+  "mcpServers": {
+    "episteme": {
+      "command": "episteme-mcp",
+      "args": ["--workspace", "/path/to/project", "--agent-id", "researcher-1"]
+    }
+  }
+}
 ```
 
 [Working with AI agents](https://github.com/cdowd010/episteme/blob/main/AGENT_PATTERNS.md) covers the setup, reviewers, rival hypotheses, and thousands of agents at once.
@@ -131,7 +144,7 @@ Set it to refuted
 
 A new record is a few files that you commit along with your code. When it becomes large or busy, `episteme move sqlite` puts it into a database, and `episteme move 'postgresql://...'` onto a server that many machines can share. You work with it just as before.
 
-In a test on one laptop, 2,000 simulated agents worked on a record of 300,000 entries at once, and a save typically took 7 to 21 ms. [Where the record is kept](https://github.com/cdowd010/episteme/blob/main/docs/storage.md) has the details.
+In a test on one laptop, 1,000 simulated agents worked at once on a record of 300,000 entries in SQLite. A typical save took 2 to 41 ms, depending on what was saved, and nothing was lost. [Where the record is kept](https://github.com/cdowd010/episteme/blob/main/docs/storage.md) has the full figures, and earlier runs with more agents on PostgreSQL.
 
 ## What it doesn't do
 
