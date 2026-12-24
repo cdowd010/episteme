@@ -637,3 +637,16 @@ def test_findings_alike_are_shown_once_with_where_they_are(tmp_path):
     assert text.count("no falsifiable consequence") == 1
     codes = {f.source.partition("/")[2]: f.code for f in ep.connect(workspace=tmp_path).validate()}
     assert ", ".join(f"{name} {code}" for name, code in sorted(codes.items())) in text
+
+
+@pytest.mark.parametrize("storage, warned", [
+    ("postgresql://ana:secret@host/db", True), ("postgresql://ana@host/db?password=secret", True),
+    ("postgresql://ana:${PASSWORD}@host/db", False), ("postgresql://ana@host:5432/db?password=${PASSWORD}", False),
+    ("postgresql://host:5432/db", False), ("postgresql://ana@host:5432/db", False), ("sqlite:records/r.db", False),
+])
+def test_a_password_in_the_settings_is_pointed_out(tmp_path, monkeypatch, storage, warned):
+    monkeypatch.setattr(ep.client.Workspace, "move_to", lambda self, setting: None)
+    run("init", str(tmp_path))
+    result = run("move", storage, "-w", str(tmp_path))
+    assert result.exit_code == 0
+    assert ("out of git" in result.stderr) == warned

@@ -15,6 +15,7 @@ from dataclasses import asdict
 from datetime import datetime
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -606,6 +607,11 @@ def move(storage: str, workspace: Path, as_json: bool) -> None:
         _print_json({"storage": storage})
     else:
         click.echo(f"Moved the record to {storage}, and set that in episteme.toml")
+    if re.search(r"://[^/@:]*:(?!\$\{)[^/@]+@|[?&]password=(?!\$\{)[^&]", storage):
+        click.echo(
+            "The password is now in episteme.toml for all to see. To keep it out of git, put it "
+            "in an environment variable, and write ${NAME} there in its place", err=True,
+        )
 
 
 # ── Documents ────────────────────────────────────────────────────
