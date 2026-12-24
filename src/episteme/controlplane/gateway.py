@@ -31,7 +31,6 @@ from datetime import date
 from ._gateway_catalog import QUERY_SPECS, RESOURCE_SPECS, ResourceSpec
 from ._gateway_results import GatewayResult, Mutation
 from .agent_rules import RESULT_ALONE, objection
-from .naming import next_id
 from .schema import describe_queries, describe_resource
 from .search import search
 from .validate import mark_accepted
@@ -844,8 +843,8 @@ class Gateway:
     ) -> _Step:
         resource = mutation.resource
         if mutation.payload.get("id") is None:
-            taken = getattr(graph, spec.collection_attr)
-            named = {**mutation.payload, "id": next_id(taken, spec.id_prefix)}
+            free = getattr(graph, spec.collection_attr).next_id(spec.id_prefix)
+            named = {**mutation.payload, "id": free}
             mutation = replace(mutation, payload=named)
         today = {
             f.name: date.today().isoformat() for f in fields(get_entity_class(resource))
@@ -864,7 +863,7 @@ class Gateway:
             entity.created = date.today()
         registered = getattr(graph, spec.register_method)(entity)
         return self._made_step(
-            graph, mutation, _without_acceptances(registered, spec, entity.id),
+            graph, mutation, _without_acceptances(registered, resource, entity.id),
             operation=f"register_{resource}",
             identifier=entity.id,
             message=f"Registered {resource} {entity.id!r}",
@@ -942,7 +941,7 @@ class Gateway:
             before=removed,
             previous=graph,
             graph=_without_acceptances(
-                getattr(graph, spec.remove_method)(entity.id), spec, entity.id
+                getattr(graph, spec.remove_method)(entity.id), resource, entity.id
             ),
             operation=f"remove_{resource}",
             identifier=identifier,
@@ -1385,16 +1384,15 @@ def _read_prediction(
 
 
 def _without_acceptances(
-    graph: EpistemicGraphPort, spec: ResourceSpec, identifier: str
+    graph: EpistemicGraphPort, resource: str, identifier: str
 ) -> EpistemicGraphPort:
     """Drop what was accepted about an entity that is gone.
 
     Otherwise it would also count for the next entity to get that ID.
     """
-    source = f"{spec.collection_attr}/{identifier}"
-    for acceptance in list(graph.acceptances.values()):
-        if acceptance.source == source:
-            graph = graph.remove_acceptance(acceptance.id)
+    for owner, owner_id, _ in sorted(graph.referrers(resource, identifier)):
+        if owner == "acceptance":
+            graph = graph.remove_acceptance(owner_id)
     return graph
 
 

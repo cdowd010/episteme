@@ -122,8 +122,9 @@ def test_records_are_numbered_in_the_order_they_were_registered():
     rebuilt = EpistemicGraph(**{attr: dict(getattr(graph, attr)) for attr in COLLECTIONS.values()})
     after = rebuilt.register_prediction(Prediction(id="P-5", observable="o", predicted=1))
 
-    assert graph.predictions["P-4"].sequence == 4
-    assert after.predictions["P-5"].sequence == 5
+    # The place of a record that was removed is not given out again.
+    assert graph.predictions["P-4"].sequence == 5
+    assert after.predictions["P-5"].sequence == 6
 
 
 def test_referrers_stay_right_as_changes_pile_up():

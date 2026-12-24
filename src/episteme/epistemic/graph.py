@@ -32,7 +32,7 @@ from .model import (
 from ._layers import Layer
 from .codec import COLLECTIONS
 from .evidence import has_evidence, parameter_snapshot, pin_evidence, prediction_terms
-from .links import CONDITIONED, RESTING_ON, ids, linkers
+from .links import CONDITIONED, RESTING_ON, forward_fields, ids, linkers
 from .errors import (
     BrokenReferenceError,
     CycleError,
@@ -142,6 +142,25 @@ class EpistemicGraph:
             if not isinstance(collection, Layer):
                 setattr(self, attr, Layer(resource, collection))
         self._last_sequence: int | None = None
+
+    @property
+    def last_sequence(self) -> int:
+        """The latest place given out in the order of registration.
+
+        Worked out once and then kept, through each copy. A repository that
+        knows it sets it, which saves looking at everything.
+        """
+        if self._last_sequence is None:
+            self._last_sequence = max((
+                entity.sequence or 0
+                for registry in (self.predictions, self.observations)
+                for entity in registry.values()
+            ), default=0)
+        return self._last_sequence
+
+    @last_sequence.setter
+    def last_sequence(self, place: int) -> None:
+        self._last_sequence = place
 
     # ── Links ─────────────────────────────────────────────────────
 
@@ -602,7 +621,7 @@ class EpistemicGraph:
         stored = copy.deepcopy(prediction)
         stored.observations = set()   # backlink, owned by observation operations
         stored.withdrawn_observations = set()
-        stored.sequence = new._last_sequence = self._next_in_sequence()
+        stored.sequence = new.last_sequence = self.last_sequence + 1
         stored.terms_at_evidence = None
         stored.adjudication_rationale = pin_evidence(self, stored.adjudication_rationale)
         new.predictions[prediction.id] = stored
@@ -1508,7 +1527,6 @@ class EpistemicGraph:
         pred = self.predictions[pid]
         new = self._copy()
         del new.predictions[pid]
-        new._last_sequence = None
         for aid in pred.tests_assumptions:
             if aid in new.assumptions:
                 new.assumptions[aid] = copy.deepcopy(new.assumptions[aid])
@@ -1517,32 +1535,7 @@ class EpistemicGraph:
             gid = pred.independence_group
             new.independence_groups[gid] = copy.deepcopy(new.independence_groups[gid])
             new.independence_groups[gid].member_predictions.discard(pid)
-        # Scrub soft references in objectives, dead ends, and discoveries
-        for tid, objective in list(new.objectives.items()):
-            if pid in objective.related_predictions:
-                new.objectives[tid] = copy.deepcopy(objective)
-                new.objectives[tid].related_predictions.discard(pid)
-        for de_id, dead_end in list(new.dead_ends.items()):
-            if pid in dead_end.related_predictions:
-                new.dead_ends[de_id] = copy.deepcopy(dead_end)
-                new.dead_ends[de_id].related_predictions.discard(pid)
-        for disc_id, discovery in list(new.discoveries.items()):
-            if pid in discovery.related_predictions:
-                new.discoveries[disc_id] = copy.deepcopy(discovery)
-                new.discoveries[disc_id].related_predictions.discard(pid)
-        # Scrub observation.predictions links (observation owns the forward link)
-        for oid, obs in list(new.observations.items()):
-            if pid in obs.predictions:
-                new.observations[oid] = copy.deepcopy(obs)
-                new.observations[oid].predictions.discard(pid)
-        for eid, experiment in list(new.experiments.items()):
-            if pid in experiment.predictions_tested:
-                new.experiments[eid] = copy.deepcopy(experiment)
-                new.experiments[eid].predictions_tested.discard(pid)
-        for successor_id, successor in list(new.predictions.items()):
-            if successor.supersedes == pid:
-                new.predictions[successor_id] = copy.deepcopy(successor)
-                new.predictions[successor_id].supersedes = None
+        new._unlink("prediction", pid)
         return new
 
     def remove_hypothesis(self, cid: HypothesisId) -> EpistemicGraph:
@@ -1594,29 +1587,7 @@ class EpistemicGraph:
             if tid in new.objectives:
                 new.objectives[tid] = copy.deepcopy(new.objectives[tid])
                 new.objectives[tid].motivates_hypotheses.discard(cid)
-        # Scrub soft references in dead ends and discoveries
-        for de_id, dead_end in list(new.dead_ends.items()):
-            if cid in dead_end.related_hypotheses:
-                new.dead_ends[de_id] = copy.deepcopy(dead_end)
-                new.dead_ends[de_id].related_hypotheses.discard(cid)
-        for disc_id, discovery in list(new.discoveries.items()):
-            if cid in discovery.related_hypotheses:
-                new.discoveries[disc_id] = copy.deepcopy(discovery)
-                new.discoveries[disc_id].related_hypotheses.discard(cid)
-        # Scrub soft references in observations
-        for oid, obs in list(new.observations.items()):
-            if cid in obs.related_hypotheses:
-                new.observations[oid] = copy.deepcopy(obs)
-                new.observations[oid].related_hypotheses.discard(cid)
-        # Scrub hypothesis_lineage annotations in independence groups
-        for gid, group in list(new.independence_groups.items()):
-            if cid in group.hypothesis_lineage:
-                new.independence_groups[gid] = copy.deepcopy(group)
-                new.independence_groups[gid].hypothesis_lineage.discard(cid)
-        for other_id, other in list(new.hypotheses.items()):
-            if other.superseded_by == cid:
-                new.hypotheses[other_id] = copy.deepcopy(other)
-                new.hypotheses[other_id].superseded_by = None
+        new._unlink("hypothesis", cid)
         return new
 
     def remove_assumption(self, aid: AssumptionId) -> EpistemicGraph:
@@ -1654,20 +1625,7 @@ class EpistemicGraph:
             )
         new = self._copy()
         del new.assumptions[aid]
-        # Scrub assumption_lineage annotations in independence groups
-        for gid, group in list(new.independence_groups.items()):
-            if aid in group.assumption_lineage:
-                new.independence_groups[gid] = copy.deepcopy(group)
-                new.independence_groups[gid].assumption_lineage.discard(aid)
-        # Scrub soft references in observations
-        for oid, obs in list(new.observations.items()):
-            if aid in obs.related_assumptions:
-                new.observations[oid] = copy.deepcopy(obs)
-                new.observations[oid].related_assumptions.discard(aid)
-        for eid, experiment in list(new.experiments.items()):
-            if aid in experiment.assumptions_tested:
-                new.experiments[eid] = copy.deepcopy(experiment)
-                new.experiments[eid].assumptions_tested.discard(aid)
+        new._unlink("assumption", aid)
         return new
 
     def remove_parameter(self, pid: ParameterId) -> EpistemicGraph:
@@ -1696,11 +1654,7 @@ class EpistemicGraph:
             )
         new = self._copy()
         del new.parameters[pid]
-        # Clean up dangling constraint annotations on hypotheses
-        for cid, hypothesis in list(new.hypotheses.items()):
-            if pid in hypothesis.parameter_constraints:
-                new.hypotheses[cid] = copy.deepcopy(hypothesis)
-                new.hypotheses[cid].parameter_constraints.pop(pid, None)
+        new._unlink("parameter", pid)
         return new
 
     def remove_analysis(self, anid: AnalysisId) -> EpistemicGraph:
@@ -1791,15 +1745,7 @@ class EpistemicGraph:
             raise BrokenReferenceError(f"Objective {tid} does not exist")
         new = self._copy()
         del new.objectives[tid]
-        # Scrub Hypothesis.objectives backlinks
-        for cid, hypothesis in list(new.hypotheses.items()):
-            if tid in hypothesis.objectives:
-                new.hypotheses[cid] = copy.deepcopy(hypothesis)
-                new.hypotheses[cid].objectives.discard(tid)
-        for other_id, other in list(new.objectives.items()):
-            if other.superseded_by == tid:
-                new.objectives[other_id] = copy.deepcopy(other)
-                new.objectives[other_id].superseded_by = None
+        new._unlink("objective", tid)
         return new
 
     def remove_discovery(self, did: DiscoveryId) -> EpistemicGraph:
@@ -1821,11 +1767,7 @@ class EpistemicGraph:
             raise BrokenReferenceError(f"Discovery {did} does not exist")
         new = self._copy()
         del new.discoveries[did]
-        # Scrub Objective.related_discoveries soft links
-        for oid, obj in list(new.objectives.items()):
-            if did in obj.related_discoveries:
-                new.objectives[oid] = copy.deepcopy(obj)
-                new.objectives[oid].related_discoveries.discard(did)
+        new._unlink("discovery", did)
         return new
 
     def remove_dead_end(self, did: DeadEndId) -> EpistemicGraph:
@@ -1847,11 +1789,7 @@ class EpistemicGraph:
             raise BrokenReferenceError(f"DeadEnd {did} does not exist")
         new = self._copy()
         del new.dead_ends[did]
-        # Scrub Objective.related_dead_ends soft links
-        for oid, obj in list(new.objectives.items()):
-            if did in obj.related_dead_ends:
-                new.objectives[oid] = copy.deepcopy(obj)
-                new.objectives[oid].related_dead_ends.discard(did)
+        new._unlink("dead_end", did)
         return new
 
     def remove_pairwise_separation(self, sid: PairwiseSeparationId) -> EpistemicGraph:
@@ -1900,7 +1838,7 @@ class EpistemicGraph:
 
         new = self._copy()
         stored = copy.deepcopy(observation)
-        stored.sequence = new._last_sequence = self._next_in_sequence()
+        stored.sequence = new.last_sequence = self.last_sequence + 1
         new.observations[observation.id] = stored
 
         # Maintain bidirectional: prediction.observations
@@ -1985,7 +1923,6 @@ class EpistemicGraph:
         obs = self.observations[oid]
         new = self._copy()
         del new.observations[oid]
-        new._last_sequence = None
         # Tear down prediction.observations backlinks
         for pid in obs.predictions:
             new._withdraw_observation(pid, oid)
@@ -1993,16 +1930,7 @@ class EpistemicGraph:
         if obs.experiment is not None and obs.experiment in new.experiments:
             new.experiments[obs.experiment] = copy.deepcopy(new.experiments[obs.experiment])
             new.experiments[obs.experiment].observations.discard(oid)
-        # Scrub soft navigational link: hypothesis.observations
-        for hid, hyp in list(new.hypotheses.items()):
-            if oid in hyp.observations:
-                new.hypotheses[hid] = copy.deepcopy(hyp)
-                new.hypotheses[hid].observations.discard(oid)
-        # Scrub soft navigational link: objective.related_observations
-        for tid, obj in list(new.objectives.items()):
-            if oid in obj.related_observations:
-                new.objectives[tid] = copy.deepcopy(obj)
-                new.objectives[tid].related_observations.discard(oid)
+        new._unlink("observation", oid)
         return new
 
     def register_experiment(self, experiment: Experiment) -> EpistemicGraph:
@@ -2088,18 +2016,9 @@ class EpistemicGraph:
         """
         if eid not in self.experiments:
             raise BrokenReferenceError(f"Experiment {eid} does not exist")
-        exp = self.experiments[eid]
         new = self._copy()
         del new.experiments[eid]
-        # Scrub Observation.experiment backlink
-        for oid in exp.observations:
-            if oid in new.observations:
-                new.observations[oid] = copy.deepcopy(new.observations[oid])
-                new.observations[oid].experiment = None
-        for other_id, other in list(new.experiments.items()):
-            if other.replicate_of == eid:
-                new.experiments[other_id] = copy.deepcopy(other)
-                new.experiments[other_id].replicate_of = None
+        new._unlink("experiment", eid)
         return new
 
     def transition_experiment(
@@ -2237,18 +2156,28 @@ class EpistemicGraph:
         if new.status != old.status:
             self._check_transition(old.status, new.status, table, entity_label, old.id)
 
-    def _next_in_sequence(self) -> int:
-        """Return the next place in the order of registration.
+    def _unlink(self, resource: str, identifier: str) -> None:
+        """Take a record that is gone out of those that link to it, in place.
 
-        The last place is worked out once and then kept, through each copy.
+        Only for use on a fresh copy inside a mutation. A verdict goes on
+        citing its evidence: what it was based on does not change.
+
+        Args:
+            resource: The resource key of the record that was removed.
+            identifier: Its ID.
         """
-        if self._last_sequence is None:
-            self._last_sequence = max((
-                entity.sequence or 0
-                for registry in (self.predictions, self.observations)
-                for entity in registry.values()
-            ), default=0)
-        return self._last_sequence + 1
+        for owner, owner_id, name in sorted(self.referrers(resource, identifier)):
+            if name not in forward_fields(owner):
+                continue
+            registry = getattr(self, COLLECTIONS[owner])
+            entity = registry[owner_id] = copy.deepcopy(registry[owner_id])
+            linked = getattr(entity, name)
+            if isinstance(linked, set):
+                linked.discard(identifier)
+            elif isinstance(linked, dict):
+                linked.pop(identifier, None)
+            else:
+                setattr(entity, name, None)
 
     def _link_observation(self, pid: PredictionId, oid: ObservationId) -> None:
         """Add an observation to a prediction, in place.

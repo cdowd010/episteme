@@ -8,11 +8,20 @@ reads records from a database as they are asked for (``StoredCollection``).
 """
 from __future__ import annotations
 
-from collections.abc import ItemsView, Iterator, KeysView, Mapping, MutableMapping, ValuesView
+from collections.abc import (
+    Callable,
+    ItemsView,
+    Iterator,
+    KeysView,
+    Mapping,
+    MutableMapping,
+    ValuesView,
+)
 from math import isqrt
 from typing import Protocol, runtime_checkable
 
 from .links import outgoing
+from .naming import next_id
 
 _GONE = object()
 _MISSING = object()
@@ -22,9 +31,8 @@ _MISSING = object()
 class StoredCollection(Protocol):
     """A collection that storage provides, as a graph's starting point.
 
-    A mapping of IDs to records, which a graph never modifies. It may also say
-    which of its records link to a given record (``referrers``). Without that,
-    the graph indexes the whole collection the first time it is asked.
+    A mapping of IDs to records, which a graph never modifies, and which can
+    say two more things without going through all of it.
     """
 
     def referrers(self, target: tuple[str, str]) -> list[tuple[str, str]]:
@@ -35,20 +43,31 @@ class StoredCollection(Protocol):
         """
         ...
 
+    def next_id(self, prefix: str, taken: Callable[[str], bool]) -> str:
+        """Return an ID for a new record, going on as ``naming.next_id`` would.
+
+        No other session is given the same one, so numbers can be left out.
+
+        Args:
+            prefix: What to begin with if there is no numbering to continue.
+            taken: Whether the graph has a record of that ID by now.
+        """
+        ...
+
 
 class _Base:
     """What all the layers over one collection share: it, and its index."""
 
-    __slots__ = ("mapping", "resource", "_index", "_stored")
+    __slots__ = ("mapping", "resource", "_index", "stored")
 
     def __init__(self, resource: str, mapping: Mapping) -> None:
         self.resource = resource
         self.mapping = mapping
         self._index: dict[tuple[str, str], list[tuple[str, str]]] | None = None
-        self._stored = type(mapping) is not dict and isinstance(mapping, StoredCollection)
+        self.stored = type(mapping) is not dict and isinstance(mapping, StoredCollection)
 
     def referrers(self, target: tuple[str, str]) -> list[tuple[str, str]]:
-        if self._stored:
+        if self.stored:
             return self.mapping.referrers(target)
         if self._index is None:
             index: dict[tuple[str, str], list[tuple[str, str]]] = {}
@@ -69,14 +88,14 @@ class Layer(MutableMapping):
         base: The collection it starts from. Never modified.
     """
 
-    __slots__ = ("_base", "_changes", "_added", "_moved", "_len", "_linked")
+    __slots__ = ("_base", "_changes", "_added", "_moved", "_growth", "_linked")
 
     def __init__(self, resource: str, base: Mapping | None = None) -> None:
         self._base = _Base(resource, {} if base is None else base)
         self._changes: dict = {}
         self._added: set = set()
         self._moved: set = set()
-        self._len = len(self._base.mapping)
+        self._growth = 0
         self._linked: dict | None = None
 
     @property
@@ -92,6 +111,16 @@ class Layer(MutableMapping):
     def changed(self) -> Iterator[str]:
         """Yield the keys that differ from the base, removed ones included."""
         return iter(self._changes)
+
+    def next_id(self, prefix: str) -> str:
+        """Return the next free ID for a new record.
+
+        Args:
+            prefix: What to begin with if there is no numbering to continue.
+        """
+        if self._base.stored:
+            return self._base.mapping.next_id(prefix, self.__contains__)
+        return next_id(self, prefix)
 
     # ── Mapping ───────────────────────────────────────────────────
 
@@ -116,7 +145,7 @@ class Layer(MutableMapping):
         return value is not _GONE
 
     def __len__(self) -> int:
-        return self._len
+        return len(self._base.mapping) + self._growth
 
     def __iter__(self) -> Iterator:
         if not self._changes:
@@ -160,14 +189,14 @@ class Layer(MutableMapping):
         if current is _MISSING:
             if key not in self._base.mapping:
                 self._added.add(key)
-                self._len += 1
+                self._growth += 1
             self._changes[key] = value
         elif current is _GONE:
             # A dict puts a key that is added again at the end.
             del self._changes[key]
             self._moved.add(key)
             self._changes[key] = value
-            self._len += 1
+            self._growth += 1
         else:
             self._changes[key] = value
 
@@ -182,7 +211,7 @@ class Layer(MutableMapping):
         else:
             self._changes[key] = _GONE
             self._moved.discard(key)
-        self._len -= 1
+        self._growth -= 1
 
     def copy(self) -> Layer:
         """Return a layer with the same contents, to be changed on its own.
@@ -200,7 +229,7 @@ class Layer(MutableMapping):
         copied._changes = dict(self._changes)
         copied._added = set(self._added)
         copied._moved = set(self._moved)
-        copied._len = self._len
+        copied._growth = self._growth
         copied._linked = self._linked
         return copied
 

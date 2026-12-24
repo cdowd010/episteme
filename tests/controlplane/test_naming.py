@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from episteme.controlplane.gateway import RESOURCE_SPECS, Mutation
-from episteme.controlplane.naming import next_id
+from episteme.epistemic.naming import next_id
 from .test_gateway_contract import make, ok
 
 

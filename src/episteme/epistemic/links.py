@@ -42,6 +42,9 @@ BACKLINKS = (
 CITED = "evidence_refs"
 """The step from a prediction to the evidence its verdict cites, by ID."""
 
+ABOUT = "source"
+"""The step from an acceptance to the record whose finding was accepted."""
+
 RESTING_ON = "~depends_on*.~assumptions.~depends_on*.~hypothesis_ids"
 """From an assumption to the predictions that rest on it by way of hypotheses.
 
@@ -51,6 +54,8 @@ Together with ``CONDITIONED`` it is the reverse of
 
 CONDITIONED = "~depends_on*.~conditional_on"
 """From an assumption to the predictions conditional on it, or on what rests on it."""
+
+_RESOURCES = {collection: resource for resource, collection in COLLECTIONS.items()}
 
 _MIRRORED = {(target, backward): (owner, forward) for owner, forward, target, backward in BACKLINKS}
 
@@ -81,10 +86,11 @@ def linkers(resource: str) -> tuple[str, ...]:
 
     Returns:
         tuple[str, ...]: Resources with a forward field to it, or that cite it.
+            What was accepted about a record links to it too.
     """
     found = [
         other for other in ENTITY_TYPES
-        if resource in forward_fields(other).values()
+        if resource in forward_fields(other).values() or other == "acceptance"
         or (other == "prediction" and resource in ("observation", "analysis"))
     ]
     return tuple(found)
@@ -100,6 +106,11 @@ def outgoing(resource: str, entity: object) -> Iterator[tuple[str, str, str]]:
         resource: The record's resource key.
         entity: The record.
     """
+    if resource == "acceptance":
+        collection, _, identifier = entity.source.partition("/")
+        if collection in _RESOURCES:
+            yield ABOUT, _RESOURCES[collection], identifier
+        return
     for name, target in forward_fields(resource).items():
         for identifier in ids_in(getattr(entity, name)):
             yield name, target, identifier
@@ -305,6 +316,7 @@ def _lands(resource: str, step: Step) -> tuple[str, ...]:
 
 
 __all__ = [
-    "BACKLINKS", "CITED", "CONDITIONED", "Either", "RESTING_ON", "Ref", "Step", "back", "follow", "forward_fields", "ids", "ids_in",
-    "linkers", "outgoing", "parse", "reach", "reverse", "walk",
+    "ABOUT", "BACKLINKS", "CITED", "CONDITIONED", "Either", "RESTING_ON", "Ref", "Step", "back",
+    "follow", "forward_fields", "ids", "ids_in", "linkers", "outgoing", "parse", "reach", "reverse",
+    "walk",
 ]
