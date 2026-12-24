@@ -142,7 +142,10 @@ def visible_changes(key: str, change: object) -> dict[str, tuple[object, object]
             of an added or removed entity that have their default value.
     """
     resource = key.partition("/")[0]
-    hidden = {"id", *managed_fields(resource)}
+    shown = {
+        f.name for f in dataclass_fields(get_entity_class(resource)) if f.metadata.get("in_history")
+    }
+    hidden = {"id", *managed_fields(resource)} - shown
     if isinstance(change, Mapping):
         pairs = {name: (old, new) for name, (old, new) in change.items()}
     else:

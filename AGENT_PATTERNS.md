@@ -28,7 +28,7 @@ episteme-mcp --workspace path/to/project --agent-id researcher-1
 
 | Tools for reading | Tools for writing |
 |---|---|
-| `describe`, `get`, `list`, `search`, `query`, `evidence`, `history`, `status`, `validate` | `register`, `record_run`, `set`, `transition`, `remove`, `apply` |
+| `describe`, `get`, `list`, `search`, `query`, `evidence`, `history`, `status`, `validate` | `register`, `record_run`, `review`, `set`, `transition`, `remove`, `apply` |
 
 Each call opens the graph, does one thing, and saves. Agents and people can work on the same project at the same time: changes to different things are combined, and changes to the same thing come back as a `conflict`, with nothing saved.
 
@@ -41,6 +41,8 @@ An agent's account of its own work should not have to be taken on trust. Where a
 | Refused | What to do instead |
 |---|---|
 | Confirm, stress or refute a prediction without a reason and an observation to rest it on | `set` the status together with an `adjudication_rationale` whose `evidence_refs` name an observation of that prediction |
+| Give a verdict that its prediction's own criterion contradicts, such as confirming "< 0.03" with 0.041 | Give the verdict the numbers support. `stressed` is for tension rather than failure |
+| Review a verdict it gave, or one that rests on evidence it recorded, or review without saying why | Leave the review to another agent or a person. A review always comes with a `reason` |
 | Change what a prediction claims, or its criteria, once it has evidence | Register a new prediction with `supersedes`. The old one keeps its verdict |
 | Reopen a refuted prediction | Record new evidence on it first |
 | Edit, unlink or remove an observation that bears on a prediction | `transition` it to `retracted` or `disputed`, and register a corrected one |
@@ -69,8 +71,9 @@ A read-only server does not have the writing tools at all. What the reviewer sho
 | Question | Where the answer is |
 |---|---|
 | Does any conclusion rest on something retracted or falsified? | `validate`, CRITICAL findings |
-| Was a prediction adjudicated by whoever recorded the evidence? | `validate`: "an independent reviewer should confirm the adjudication" |
-| Does a verdict contradict the numbers? | `validate`: "combined uncertainties apart", if uncertainties were recorded |
+| Was a prediction adjudicated by whoever recorded the evidence? | `validate`: "awaits review by someone else" |
+| Does a verdict contradict the numbers? | `validate`: "outside the predicted", or "combined uncertainties apart" |
+| Does a reviewer disagree with a verdict? | `validate`: "disagrees with this verdict" |
 | Was a prediction reworded, or made, once the outcome was known? | `validate`: "Changed after its evidence was in", "registered after" |
 | Was some of the evidence left out? | `validate`: "does not mention other evidence", "Evidence was taken away" |
 | Was a refutation followed up? | `validate`: "everything it follows from is still upheld" |
@@ -81,7 +84,7 @@ A read-only server does not have the writing tools at all. What the reviewer sho
 | What did this say before, and who changed it? | `history` with the entity's ID |
 | Has the record been altered? | `validate`, findings whose source is `transactions.jsonl` or `graph.json` |
 
-To settle a self-attested adjudication, a second party with write access and its own ID records a rationale of its own:
+A verdict given by whoever recorded all of its evidence waits for someone else to look at it. A second party with its own ID reviews it: they agree, or they disagree and say why. A disagreement stays on record as a finding until the verdict changes.
 
 ```python
 import episteme as ep
@@ -89,8 +92,7 @@ import episteme as ep
 with ep.connect(agent_id="researcher-1") as researcher:
     researcher.register_hypothesis("H-001", "Catalyst X increases yield")
     researcher.register_prediction(
-        "P-001", "yield", 0.15, predicted_uncertainty=0.01, hypothesis_ids=["H-001"],
-        refutation_criteria="More than 3 combined uncertainties away",
+        "P-001", "yield", "between 0.12 and 0.18", hypothesis_ids=["H-001"],
     )
     researcher.register_analysis("AN-001", path="fit.py")
     researcher.record_run(
@@ -101,16 +103,16 @@ with ep.connect(agent_id="researcher-1") as researcher:
         "P-001", status="confirmed", observed=0.148, observed_uncertainty=0.004,
         adjudication_rationale={"text": "Within error", "evidence_refs": ["O-001"]},
     )
-    assert any("independent reviewer" in f.message for f in result.findings)
+    assert any("awaits review" in f.message for f in result.findings)
 
 with ep.connect(agent_id="reviewer-1") as reviewer:
-    reviewer.set_prediction("P-001", adjudication_rationale={
-        "text": "Recomputed from the raw data, and I agree", "evidence_refs": ["O-001"],
-    })
-    assert not any("independent reviewer" in f.message for f in reviewer.validate())
+    reviewer.review("P-001", agree=True, note="Recomputed from the raw data, and I agree")
+    assert not any("awaits review" in f.message for f in reviewer.validate())
 ```
 
-Where there is no second party, a person can accept the finding and say so: `episteme accept CODE --reason "..."`. Which findings were accepted, and why, is itself something to review: `list` with `resource: "acceptance"`.
+A person goes through the verdicts that are waiting with `episteme review`, which shows each claim next to what was observed, the reason given and the evidence behind it. Over MCP the tool is `review`, and the reviewer needs a server with the writing tools.
+
+A review belongs to the verdict as it was. If the verdict, the claim or the evidence changes afterwards, the review no longer counts. Where there is no second party, a person can accept the finding and say so: `episteme accept CODE --reason "..."`. Which findings were accepted, and why, is itself something to review: `list` with `resource: "acceptance"`.
 
 The same check without an agent, in continuous integration or a scheduled job:
 
@@ -199,8 +201,8 @@ A policy might read: *supersede when the prediction was badly specified; retract
 | Editing or deleting an entry in the transaction log | The hash chain breaks, and `validate` names the line |
 | Editing the graph file directly, or cutting entries off the end of the log | The two no longer agree, and `validate` names each difference |
 | Editing evidence after a decision was based on it | The rationale holds a hash of the evidence as it was |
-| Confirming your own results | WARNING that asks for an independent reviewer |
-| Confirming what the numbers contradict | WARNING with the distance in combined uncertainties |
+| Confirming your own results | WARNING until someone else reviews the verdict. Nobody can review their own |
+| Confirming what the numbers contradict | WARNING that shows the claim and what was observed. Refused for agents |
 | Rewording a prediction to fit its evidence | WARNING with the old and new wording. Refused for agents |
 | Dropping an inconvenient observation | WARNING that names it. Refused for agents |
 | Waving a finding through | The acceptance keeps the reason and who gave it. CRITICAL findings cannot be accepted. Refused for agents |

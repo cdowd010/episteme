@@ -394,7 +394,7 @@ def test_show_has_fields_links_evidence_and_findings(workspace):
     assert "P-1  confirmed: yield [sic], predicted 0.0, observed 0.0" in text
     text = run("show", "P-1", workspace=workspace).output
     assert "agrees (by ada, citing O-1)" in text and "terms at evidence" not in text
-    assert "independent reviewer" in text
+    assert "awaits review by someone else" in text
     assert run("show", "X-9", workspace=workspace).exit_code == 2
     [item] = json.loads(run("show", "P-1", "--json", workspace=workspace).stdout)["items"]
     assert item["resource"] == "prediction" and item["findings"]
@@ -464,3 +464,122 @@ def test_a_critical_finding_cannot_be_accepted(critical):
     found = json.loads(run("validate", "--json", workspace=critical).stdout)["findings"]
     result = run("accept", found[0]["code"], "--reason", "no matter", workspace=critical)
     assert result.exit_code == 2 and "resolved, not accepted" in result.output
+
+
+# ── Reviewing verdicts ────────────────────────────────────────────
+
+
+@pytest.fixture
+def verdicts(tmp_path):
+    """P-1 and P-2, each confirmed by 'ana' on evidence only ana recorded."""
+    with ep.connect(workspace=tmp_path, agent_id="ana", raise_on_error=True) as ana:
+        ana.register_hypothesis("H-1", "Label smoothing improves calibration")
+        ana.register_analysis("AN-1", path="train.py")
+        for pid, claim, value in (("P-1", "< 0.03", 0.021), ("P-2", "> 0.9", 0.93)):
+            ana.register_prediction(pid, "metric", claim, hypothesis_ids=["H-1"])
+            _, obs = ana.record_run(
+                "AN-1", value, description=f"{pid} over 3 seeds", predictions=[pid],
+                git_sha="abc1234",
+            ).data
+            ana.set_prediction(pid, status="confirmed", observed=value, adjudication_rationale={
+                "text": f"{pid} met", "evidence_refs": [obs.id],
+            })
+    return tmp_path
+
+
+def reviews(workspace):
+    client = ep.connect(workspace=workspace)
+    return {pid: client.get_prediction(pid).data.review for pid in ("P-1", "P-2")}
+
+
+def test_review_lists_what_awaits_it_when_nobody_is_at_the_terminal(verdicts):
+    before = files(verdicts)
+    result = run("review", "--by", "ben", workspace=verdicts)
+    assert result.exit_code == 0, result.output
+    for expected in ("P-1  confirmed by ana", "metric: < 0.03", "meets the claim",
+                     "P-1 met", "cited", "H-1  Label smoothing", "episteme review ID --agree"):
+        assert expected in result.output
+    assert files(verdicts) == before
+
+
+def test_review_lists_verdicts_as_json_and_leaves_out_your_own(verdicts):
+    listed = json.loads(run("review", "--by", "ben", "--json", workspace=verdicts).output)
+    assert [item["id"] for item in listed["items"]] == ["P-1", "P-2"]
+    assert listed["items"][0]["outcome"]["met"] is True
+    assert json.loads(run("review", "--by", "ana", "--json", workspace=verdicts).output) == {"items": []}
+    own = run("review", "--by", "ana", workspace=verdicts).output
+    assert "2 verdict(s) you decided or recorded evidence for are left to someone else" in own
+
+
+def test_review_records_agreement_for_several_at_once(verdicts):
+    result = run("review", "P-1", "P-2", "--agree", "--by", "ben", workspace=verdicts)
+    assert result.exit_code == 0, result.output
+    assert "Agreed with the verdict on P-1, P-2" in result.output
+    assert {pid: (r.by, r.agrees) for pid, r in reviews(verdicts).items()} == {
+        "P-1": ("ben", True), "P-2": ("ben", True),
+    }
+    assert "No verdict awaits your review" in run("review", "--by", "cy", workspace=verdicts).output
+    assert "await review" not in run("validate", workspace=verdicts).output
+
+
+@pytest.mark.parametrize("args, says", [
+    (("P-1", "--by", "ben"), "Say --agree or --disagree"),
+    (("P-1", "--disagree", "--by", "ben"), "Say why you disagree"),
+    (("P-1", "--agree", "--by", "ana"), "a review has to come from someone else"),
+])
+def test_review_refuses_what_it_cannot_record(verdicts, args, says):
+    before = files(verdicts)
+    result = run("review", *args, workspace=verdicts)
+    assert result.exit_code == 2 and says in result.output
+    assert files(verdicts) == before
+
+
+def test_review_asks_about_each_verdict_at_a_terminal(verdicts, monkeypatch):
+    from episteme.interfaces.cli import app
+    monkeypatch.setattr(app, "_interactive", lambda: True)
+    result = CliRunner(env={"COLUMNS": "200"}).invoke(
+        cli, ["review", "--by", "ben", "--workspace", str(verdicts)], input="y\n\nn\nOne seed\n",
+    )
+    assert result.exit_code == 0, result.output
+    assert "1 of 2" in result.output and "2 of 2" in result.output
+    assert "Agreed with the verdict on P-1" in result.output
+    assert "Disagreed with the verdict on P-2" in result.output
+    found = reviews(verdicts)
+    assert (found["P-1"].agrees, found["P-1"].note) == (True, None)
+    assert (found["P-2"].agrees, found["P-2"].note) == (False, "One seed")
+
+
+def test_review_at_a_terminal_can_skip_and_stop(verdicts, monkeypatch):
+    from episteme.interfaces.cli import app
+    monkeypatch.setattr(app, "_interactive", lambda: True)
+    before = files(verdicts)
+    result = CliRunner().invoke(cli, ["review", "--by", "ben", "--workspace", str(verdicts)],
+                                input="s\nq\n")
+    assert result.exit_code == 0 and files(verdicts) == before
+
+
+def test_review_takes_the_name_from_git_or_the_environment(verdicts, monkeypatch):
+    from episteme.interfaces.cli import app
+    monkeypatch.setattr(app, "_git_name", lambda workspace: "gil")
+    assert run("review", "P-1", "--agree", workspace=verdicts).exit_code == 0
+    runner = CliRunner(env={"EPISTEME_AGENT_ID": "eve"})
+    assert runner.invoke(cli, ["review", "P-2", "--agree", "--workspace", str(verdicts)]).exit_code == 0
+    assert {pid: r.by for pid, r in reviews(verdicts).items()} == {"P-1": "gil", "P-2": "eve"}
+
+
+def test_review_needs_a_name(verdicts, monkeypatch):
+    from episteme.interfaces.cli import app
+    monkeypatch.setattr(app, "_git_name", lambda workspace: None)
+    result = run("review", "P-1", "--agree", workspace=verdicts)
+    assert result.exit_code == 2 and "--by NAME" in result.output
+
+
+def test_findings_alike_are_shown_once_with_where_they_are(tmp_path):
+    with ep.connect(workspace=tmp_path, raise_on_error=True) as client:
+        for number in range(3):
+            client.register_assumption(f"A-{number}", "holds", type="empirical")
+    text = run("validate", workspace=tmp_path).output
+    assert "×3  3 assumptions  Empirical assumption has no falsifiable consequence" in text
+    assert text.count("no falsifiable consequence") == 1
+    codes = {f.source.partition("/")[2]: f.code for f in ep.connect(workspace=tmp_path).validate()}
+    assert ", ".join(f"{name} {code}" for name, code in sorted(codes.items())) in text

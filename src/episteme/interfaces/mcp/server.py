@@ -23,7 +23,9 @@ from ...controlplane.gateway import QUERY_SPECS, RESOURCE_SPECS, Gateway, Gatewa
 from ...epistemic.codec import get_entity_class, serialize_value
 from ...epistemic.types import HypothesisId, Severity
 from ...views.evidence import describe_evidence, evidence_summary
-from ...views.health import format_findings, format_health_dict, summarize_findings
+from ...views.health import (
+    format_grouped, format_health_dict, summarize_findings,
+)
 from ...views.status import format_status_dict, get_status
 
 _INSTRUCTIONS = """\
@@ -129,7 +131,7 @@ def build_server(
         validate=tools.validate, history=tools.history,
     )
     if not read_only:
-        offer(_ADDS, register=tools.register, record_run=tools.record_run)
+        offer(_ADDS, register=tools.register, record_run=tools.record_run, review=tools.review)
         offer(
             _CHANGES,
             set=tools.set_fields, transition=tools.transition, remove=tools.remove,
@@ -259,8 +261,9 @@ class _Tools:
     ) -> dict[str, Any]:
         """Run every check on the graph. Reports all open findings, the worst first.
 
-        The counts are of the whole project. `accepted` findings are not
-        listed: `list` the resource `acceptance` to see them and the reasons.
+        Findings that say the same about several entities come as one, with
+        their `sources`. The counts are of the whole project. `accepted`
+        findings are not listed: `list` the resource `acceptance` to see them.
         """
         def validated(client: EpistemeClient) -> GatewayResult:
             report = summarize_findings(client.validate(include_accepted=True))
@@ -269,10 +272,11 @@ class _Tools:
                 if f.severity.value >= Severity[min_severity].value
                 and (id is None or id == f.source.partition("/")[2])
             ]
-            data = {**format_health_dict(report), "findings": format_findings(wanted[:limit])}
+            grouped = format_grouped(wanted)
+            data = {**format_health_dict(report), "findings": grouped[:limit]}
             message = f"Project is {report.overall}"
-            if len(wanted) > limit:
-                message += f". Showing {limit} of {len(wanted)} findings"
+            if len(grouped) > limit:
+                message += f". Showing {limit} of {len(grouped)} kinds of finding"
             return GatewayResult("ok", False, message, data=data)
         return self._session(validated)
 
@@ -355,6 +359,25 @@ class _Tools:
         all of the evidence, including what speaks against your decision.
         """
         return self._write(lambda gateway: gateway.set(resource, id, fields, dry_run=dry_run))
+
+    def review(
+        self,
+        prediction_id: Annotated[str, Field(description="ID of a decided prediction")],
+        agrees: Annotated[bool, Field(description="Whether you agree with the verdict")],
+        reason: Annotated[str, Field(
+            description="Why, having looked at the claim, the outcome and the evidence"
+        )],
+        dry_run: DryRun = False,
+    ) -> dict[str, Any]:
+        """Review someone else's verdict on a prediction, and say whether you agree.
+
+        Only for verdicts you neither made nor recorded evidence for. Look at
+        the prediction and its observations with `get` first. The review lapses
+        when the verdict changes.
+        """
+        return self._write(
+            lambda gateway: gateway.review(prediction_id, agrees, reason, dry_run=dry_run)
+        )
 
     def transition(
         self, resource: Resource, id: str, status: str, dry_run: DryRun = False
@@ -451,7 +474,7 @@ def _envelope(result: GatewayResult) -> dict[str, Any]:
     """Turn a gateway result into what a tool returns."""
     return {
         "status": result.status, "changed": result.changed, "message": result.message,
-        **_held({"findings": format_findings(result.findings), "data": result.data}),
+        **_held({"findings": format_grouped(result.findings), "data": result.data}),
     }
 
 

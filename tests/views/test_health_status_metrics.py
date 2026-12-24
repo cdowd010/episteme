@@ -369,3 +369,33 @@ def test_findings_from_any_source_can_be_summarized_and_serialized():
 
 def test_info_alone_is_healthy():
     assert summarize_findings([Finding(Severity.INFO, "a", "i")]).overall == "HEALTHY"
+
+
+# ── Findings that say the same thing ──────────────────────────────
+
+
+def test_findings_that_say_the_same_thing_are_put_together_in_order():
+    from episteme.views.health import format_grouped, group_findings
+
+    def finding(severity, source, message):
+        return Finding(severity=severity, source=source, message=message)
+
+    findings = [
+        finding(Severity.WARNING, "predictions/P-1", "awaits review"),
+        finding(Severity.INFO, "hypotheses/H-1", "untested"),
+        finding(Severity.WARNING, "predictions/P-2", "awaits review"),
+        finding(Severity.INFO, "predictions/P-3", "awaits review"),
+    ]
+    groups = group_findings(findings)
+    assert [(g.severity, g.message, len(g.findings)) for g in groups] == [
+        (Severity.WARNING, "awaits review", 2),
+        (Severity.INFO, "untested", 1),
+        (Severity.INFO, "awaits review", 1),
+    ]
+    together, alone, _ = format_grouped(findings)
+    assert together == {
+        "severity": "WARNING", "message": "awaits review", "count": 2,
+        "sources": ["predictions/P-1", "predictions/P-2"],
+        "codes": [findings[0].code, findings[2].code],
+    }
+    assert alone["source"] == "hypotheses/H-1" and alone["code"] == findings[1].code

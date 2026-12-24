@@ -46,7 +46,9 @@ from ..epistemic.codec import (
     serialize_value,
     status_enum_type,
 )
+from ..epistemic.evidence import ADJUDICATED, parties, verdict_hash
 from ..epistemic.history import Changes, changes_between, visible_changes
+from ..epistemic.model import Review
 from ..epistemic.ports import (
     EpistemicGraphPort,
     PayloadValidator,
@@ -58,6 +60,12 @@ from ..epistemic.errors import EpistemicError
 
 
 _NO_FIELD = object()
+
+_VERDICT_FIELDS = (
+    "status", "observed", "observed_uncertainty", "observed_bound", "adjudication_rationale",
+    "predicted", "predicted_uncertainty",
+)
+"""What a review is of. If another session changed any of it, the review is a conflict."""
 
 
 class _Rejected(Exception):
@@ -406,6 +414,36 @@ class Gateway:
         if self._agent_rules and any(m.verb == "record_result" for m in parsed):
             return self._error_result(RESULT_ALONE)
         return self._apply_all(parsed, dry_run)
+
+    def review(
+        self,
+        prediction_id: str,
+        agrees: bool,
+        note: str | None = None,
+        *,
+        dry_run: bool = False,
+    ) -> GatewayResult:
+        """Record a second party's reading of a prediction's verdict.
+
+        The review is of the verdict as it is now: when the verdict changes,
+        it lapses. It has to come from someone other than whoever decided the
+        verdict or recorded its evidence.
+
+        Args:
+            prediction_id: ID of a confirmed, stressed or refuted prediction.
+            agrees: Whether the reviewer agrees with the verdict.
+            note: Why. Required to disagree, and for agents also to agree.
+            dry_run: If ``True``, validate without mutating the graph.
+
+        Returns:
+            GatewayResult: ``data["resource"]`` is the prediction.
+                ``status="error"`` without a name for the reviewer, or from
+                someone who took part in the verdict.
+        """
+        return self._apply_one(
+            Mutation("review", "prediction", prediction_id, {"agrees": agrees, "note": note}),
+            dry_run,
+        )
 
     def accept(self, code: str, reason: str, *, dry_run: bool = False) -> GatewayResult:
         """Accept an open finding as it is, so that it no longer counts as open.
@@ -769,6 +807,7 @@ class Gateway:
             "transition": self._step_transition,
             "remove": self._step_remove,
             "record_result": self._step_record_result,
+            "review": self._step_review,
         }
         handler = handlers.get(mutation.verb)
         if handler is None:
@@ -921,6 +960,42 @@ class Gateway:
             identifier=identifier,
             message=f"Recorded result of analysis {identifier!r}",
             before={name: current[name] for name in changes},
+        )
+
+    def _step_review(
+        self, graph: EpistemicGraphPort, mutation: Mutation, spec: ResourceSpec
+    ) -> _Step:
+        if mutation.resource != "prediction":
+            raise _Rejected(f"Only the verdict on a prediction can be reviewed, not {mutation.resource!r}")
+        prediction = self._require_entity(graph, "prediction", mutation.identifier)
+        agrees = mutation.payload.get("agrees")
+        if not isinstance(agrees, bool):
+            raise _Rejected("Say whether you agree with the verdict: 'agrees' is true or false")
+        note = str(mutation.payload.get("note") or "").strip() or None
+        if prediction.status not in ADJUDICATED:
+            raise _Rejected(
+                f"{prediction.id} has no verdict to review: it is {prediction.status.value}"
+            )
+        if not self._agent_id:
+            raise _Rejected("A review needs the name of whoever gives it (--by NAME, or agent_id)")
+        if self._agent_id in parties(graph, prediction):
+            raise _Rejected(
+                f"{self._agent_id!r} decided {prediction.id} or recorded evidence on it: "
+                f"a review has to come from someone else"
+            )
+        if note is None and (not agrees or self._agent_rules):
+            raise _Rejected(f"Say why you {'agree' if agrees else 'disagree'}: give a note")
+        current = entity_to_dict(prediction)
+        reviewed = replace(prediction, review=Review(
+            by=self._agent_id, agrees=agrees, date=date.today(),
+            verdict=verdict_hash(prediction), note=note,
+        ))
+        return self._made_step(
+            graph, mutation, graph.update_prediction(reviewed),
+            operation="review_prediction",
+            identifier=prediction.id,
+            message=f"{'Agreed' if agrees else 'Disagreed'} with the verdict on {prediction.id!r}",
+            before={name: current[name] for name in (*_VERDICT_FIELDS, "review")},
         )
 
     def _made_step(

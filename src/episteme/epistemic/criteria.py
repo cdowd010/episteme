@@ -137,6 +137,26 @@ def as_range(value: object) -> dict[str, float] | None:
     return dict(value)
 
 
+def checkable(prediction: Prediction) -> bool:
+    """Whether a prediction's claim says by itself when it has failed.
+
+    True for a range, for true or false, and for a number with an uncertainty.
+    Such a claim needs no ``refutation_criteria`` to be judged.
+
+    Args:
+        prediction: The prediction.
+
+    Returns:
+        bool: Whether an outcome can be compared with the claim.
+    """
+    predicted = prediction.predicted
+    return (
+        as_range(predicted) is not None
+        or isinstance(predicted, bool)
+        or as_number(predicted) is not None and bool(as_number(prediction.predicted_uncertainty))
+    )
+
+
 def describe_predicted(value: object, uncertainty: object = None) -> str:
     """Say what a prediction claims, in the way people write it.
 
@@ -367,6 +387,7 @@ __all__ = [
     "Reading",
     "UPPER",
     "as_range",
+    "checkable",
     "describe_predicted",
     "observed_conflict",
     "outcome",

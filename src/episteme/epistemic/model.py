@@ -48,6 +48,12 @@ BACKLINK = {"managed_by": "the graph, from the entities that link here"}
 """Field metadata marking a reverse link that only the graph may write."""
 
 SEQUENCE = {"managed_by": "the graph, when the entity is registered"}
+
+REVIEWED = {
+    "managed_by": "reviews: `episteme review`, or the review tool",
+    "in_history": True,
+}
+"""Metadata of a field that only a review writes, and that the history shows."""
 """Field metadata marking the place of an entity in the order of registration."""
 
 
@@ -72,6 +78,29 @@ class AdjudicationRationale:
     text: str
     evidence_refs: list[str] = field(default_factory=list)
     authored_by: str | None = None
+
+
+@dataclass
+class Review:
+    """A second party's reading of a prediction's verdict.
+
+    It counts for as long as the verdict is the one that was reviewed. A new
+    status, observed value or rationale, or another wording of the claim,
+    makes it lapse.
+
+    Attributes:
+        by: Who reviewed it. Someone other than whoever decided it or
+            recorded its evidence.
+        agrees: Whether they agree with the verdict.
+        date: When.
+        verdict: A hash of the verdict as it was reviewed.
+        note: Why, in their own words. Required to disagree.
+    """
+    by: str
+    agrees: bool
+    date: date
+    verdict: str
+    note: str | None = None
 
 
 @dataclass
@@ -311,6 +340,7 @@ class Prediction:
         sequence: Place in the order in which predictions and observations
             were registered. Shows whether a prediction came before the
             observation it is judged by.
+        review: A second party's reading of the verdict, if there is one.
     """
     id: PredictionId
     observable: str
@@ -347,6 +377,7 @@ class Prediction:
     )
     withdrawn_observations: set[str] = field(default_factory=set, metadata=BACKLINK)
     sequence: int | None = field(default=None, metadata=SEQUENCE)
+    review: Review | None = field(default=None, metadata=REVIEWED)
 
 
 @dataclass

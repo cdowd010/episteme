@@ -14,7 +14,8 @@ from __future__ import annotations
 from itertools import combinations
 
 from . import _invariants_adjudication
-from .evidence import evidence_drift, stale_parameters
+from .criteria import checkable
+from .evidence import awaiting_review, current_review, evidence_drift, stale_parameters
 from .types import (
     AssumptionId,
     AssumptionStatus,
@@ -859,7 +860,8 @@ def validate_refutation_criteria(graph: EpistemicGraphPort) -> list[Finding]:
     If a prediction has been adjudicated as REFUTED but never declared
     ``refutation_criteria``, the refutation is ad-hoc and unauditable.
     The criteria should make it clear what evidence threshold was crossed.
-    Severity: WARNING.
+    A claim that says by itself when it fails, such as a range, needs none
+    (see ``criteria.checkable``). Severity: WARNING.
 
     Args:
         graph: The epistemic graph to validate.
@@ -870,7 +872,10 @@ def validate_refutation_criteria(graph: EpistemicGraphPort) -> list[Finding]:
     """
     findings: list[Finding] = []
     for pid, pred in graph.predictions.items():
-        if pred.status == PredictionStatus.REFUTED and not pred.refutation_criteria:
+        if (
+            pred.status == PredictionStatus.REFUTED and not pred.refutation_criteria
+            and not checkable(pred)
+        ):
             findings.append(Finding(
                 Severity.WARNING,
                 f"predictions/{pid}",
@@ -1022,7 +1027,10 @@ def validate_prediction_transition(
             "consider documenting what evidence threshold separates "
             "STRESSED from REFUTED",
         ))
-    if new_status == PredictionStatus.REFUTED and not pred.refutation_criteria:
+    if (
+        new_status == PredictionStatus.REFUTED and not pred.refutation_criteria
+        and not checkable(pred)
+    ):
         findings.append(Finding(
             Severity.WARNING,
             f"predictions/{pid}",
@@ -1204,16 +1212,13 @@ def validate_adjudication_rationale(graph: EpistemicGraphPort) -> list[Finding]:
 
 
 def validate_independence_of_adjudication(graph: EpistemicGraphPort) -> list[Finding]:
-    """Flag predictions adjudicated by the same party that recorded the evidence.
+    """Flag verdicts that only the party who recorded the evidence has looked at.
 
     Self-attestation is weaker than an independent reading of the same
-    evidence. This surfaces the pattern without blocking it, so that someone
-    else can sign off. Only the decisive statuses (CONFIRMED, REFUTED) are
-    checked; STRESSED is explicitly provisional.
-
-    Nothing is reported unless both identities are recorded, so work done
-    without an ``agent_id`` is unaffected. One observation recorded by
-    someone else is enough to count as independent evidence.
+    evidence. This surfaces the pattern without blocking it, until someone
+    else reviews the verdict (see ``evidence.awaiting_review``). Only the
+    decisive statuses (CONFIRMED, REFUTED) are checked; STRESSED is
+    explicitly provisional.
 
     Severity: WARNING.
 
@@ -1221,27 +1226,43 @@ def validate_independence_of_adjudication(graph: EpistemicGraphPort) -> list[Fin
         graph: The epistemic graph to validate.
 
     Returns:
-        list[Finding]: One WARNING per self-attested adjudication.
+        list[Finding]: One WARNING per such verdict. The message is the same
+            for all verdicts by one party, so that they can be listed together.
     """
-    findings: list[Finding] = []
-    for pid, pred in graph.predictions.items():
-        if pred.status not in {PredictionStatus.CONFIRMED, PredictionStatus.REFUTED}:
-            continue
-        author = pred.adjudication_rationale and pred.adjudication_rationale.authored_by
-        if not author:
-            continue
-        recorders = {
-            obs.recorded_by for oid in pred.observations
-            if (obs := graph.observations.get(oid)) is not None
-        }
-        if recorders == {author}:
-            findings.append(Finding(
-                Severity.WARNING,
-                f"predictions/{pid}",
-                f"{pred.status.value} by {author!r}, who also recorded all of the "
-                f"evidence: an independent reviewer should confirm the adjudication",
-            ))
-    return findings
+    return [
+        Finding(
+            Severity.WARNING,
+            f"predictions/{pid}",
+            f"Decided by {author!r}, who also recorded all of the evidence: "
+            f"awaits review by someone else",
+        )
+        for pid, pred in graph.predictions.items()
+        if (author := awaiting_review(graph, pred)) is not None
+    ]
+
+
+def validate_review_disagreements(graph: EpistemicGraphPort) -> list[Finding]:
+    """Flag verdicts that a reviewer disagrees with.
+
+    The finding stays until the verdict changes, which also ends the review.
+
+    Severity: WARNING.
+
+    Args:
+        graph: The epistemic graph to validate.
+
+    Returns:
+        list[Finding]: One WARNING per verdict, with the reviewer's reason.
+    """
+    return [
+        Finding(
+            Severity.WARNING,
+            f"predictions/{pid}",
+            f"{review.by!r} disagrees with this verdict: {review.note}",
+        )
+        for pid, pred in graph.predictions.items()
+        if (review := current_review(pred)) is not None and not review.agrees
+    ]
 
 
 def validate_stale_analyses(graph: EpistemicGraphPort) -> list[Finding]:
@@ -1622,6 +1643,7 @@ VALIDATORS = (
     validate_experiment_coverage,
     validate_replicate_coherence,
     validate_independence_of_adjudication,
+    validate_review_disagreements,
     validate_stale_analyses,
     *_invariants_adjudication.VALIDATORS,
 )

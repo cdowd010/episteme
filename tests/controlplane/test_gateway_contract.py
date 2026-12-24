@@ -269,7 +269,7 @@ def test_agent_identity_is_recorded_on_what_the_agent_writes():
     rationale = gw.graph.predictions["P-1"].adjudication_rationale
     assert gw.graph.observations["OBS-1"].recorded_by == rationale.authored_by == "agent-a"
     assert rationale.evidence_refs == [evidence_ref(gw.graph.observations["OBS-1"])]
-    assert any("independent reviewer" in f.message for f in result.findings)
+    assert any("awaits review by someone else" in f.message for f in result.findings)
 
 
 def test_editing_a_prediction_does_not_claim_its_rationale():

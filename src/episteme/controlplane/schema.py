@@ -129,7 +129,8 @@ def _describe_type(annotation: object) -> dict[str, object]:
         return {"type": "text", "choices": [member.value for member in annotation]}
     if is_dataclass(annotation):
         return {"type": "object", "fields": _describe_fields(annotation, {})}
-    return {"type": {str: "text", int: "whole number"}[annotation]}
+    names = {str: "text", int: "whole number", float: "number", bool: "true or false"}
+    return {"type": names[annotation]}
 
 
 __all__ = ["describe_queries", "describe_resource"]

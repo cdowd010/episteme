@@ -20,7 +20,7 @@ from episteme.interfaces.mcp.server import build_server
 READ_TOOLS = {
     "describe", "get", "list", "search", "query", "evidence", "status", "validate", "history",
 }
-WRITE_TOOLS = {"register", "record_run", "set", "transition", "remove", "apply"}
+WRITE_TOOLS = {"register", "record_run", "review", "set", "transition", "remove", "apply"}
 
 PREDICTION = {
     "id": "P-1", "observable": "yield", "predicted": 1.0, "tier": "fully_specified",
@@ -305,15 +305,17 @@ def test_confirming_your_own_evidence_is_flagged_and_a_colleague_settles_it(ran,
     }
     own = ran.set(resource="prediction", id="P-1", fields=adjudication)
     assert own["status"] == "ok"
-    assert any("independent reviewer" in f["message"] for f in own["findings"])
+    assert any("awaits review" in f["message"] for f in own["findings"])
+    assert "someone else" in ran.review(prediction_id="P-1", agrees=True, reason="r")["message"]
 
     reviewer = Agent(tmp_path, agent_id="bot-2")
-    reviewed = reviewer.set(resource="prediction", id="P-1", fields={
-        "adjudication_rationale": {"text": "I agree", "evidence_refs": ["O-1"]},
-    })
-    assert reviewed["status"] == "ok"
-    assert not any("independent reviewer" in f["message"]
+    reviewed = reviewer.review(prediction_id="P-1", agrees=True, reason="Recomputed it, and agree")
+    assert reviewed["status"] == "ok" and reviewed["data"] == {"id": "P-1"}
+    assert not any("awaits review" in f["message"]
                    for f in reviewer.validate()["data"]["findings"])
+    doubt = reviewer.review(prediction_id="P-1", agrees=False, reason="One run is not enough")
+    assert any("'bot-2' disagrees with this verdict: One run is not enough" == f["message"]
+               for f in doubt["findings"])
 
 
 # ── Trouble ───────────────────────────────────────────────────────
@@ -399,9 +401,14 @@ def test_long_lists_come_in_parts(agent):
 def test_findings_can_be_narrowed_down(agent):
     for number in range(4):
         agent.register(resource="assumption", fields={"statement": f"s{number}", "type": "empirical"})
-    everything = agent.validate(limit=3)
-    assert everything["data"]["warning"] == 4 and len(everything["data"]["findings"]) == 3
-    assert "Showing 3 of 4" in everything["message"]
+    everything = agent.validate()
+    assert everything["data"]["warning"] == 4
+    [together] = [f for f in everything["data"]["findings"] if f.get("count") == 4]
+    assert together["sources"] == [f"assumptions/A-00{n}" for n in range(1, 5)]
+    assert len(together["codes"]) == 4 and "source" not in together
+    agent.register(resource="hypothesis", fields={"statement": "h"})
+    shortened = agent.validate(limit=1)
+    assert len(shortened["data"]["findings"]) == 1 and "Showing 1 of 2" in shortened["message"]
     [finding] = agent.validate(id="A-002")["data"]["findings"]
     assert finding["source"] == "assumptions/A-002" and finding["code"]
     assert "findings" in agent.validate(min_severity="CRITICAL")["data"]

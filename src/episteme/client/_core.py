@@ -15,7 +15,7 @@ from ..controlplane.gateway import Gateway, GatewayResult, Mutation
 from ..controlplane.validate import validate_project
 from ..epistemic.codec import deserialize_entity
 from ..epistemic.errors import EpistemicError, VersionConflictError
-from ..epistemic.model import Acceptance, Analysis
+from ..epistemic.model import Acceptance, Analysis, Prediction
 from ..epistemic.ports import (
     EpistemicGraphPort,
     GraphRepository,
@@ -387,6 +387,26 @@ class _EpistemeClientCore:
         for check in self._storage_checks:
             findings.extend(check())
         return findings if include_accepted else [f for f in findings if f.accepted is None]
+
+    def review(
+        self,
+        prediction_id: str,
+        *,
+        agree: bool,
+        note: str | None = None,
+        dry_run: bool = False,
+    ) -> ClientResult[Prediction]:
+        """Review someone else's verdict on a prediction.
+
+        Needs the session's ``agent_id``, which must not be that of whoever
+        decided the verdict or recorded its evidence. A note is required to
+        disagree, and for agents also to agree. The review lapses when the
+        verdict changes.
+        """
+        result = self._invoke_gateway(
+            self._gateway.review, prediction_id, agree, note, dry_run=dry_run
+        )
+        return self._handle_resource_result("prediction", result)
 
     def accept(
         self, finding: Finding | str, reason: str, *, dry_run: bool = False

@@ -120,11 +120,77 @@ def format_findings(findings: Iterable[Finding]) -> list[dict[str, str]]:
     ]
 
 
+@dataclass(frozen=True)
+class FindingGroup:
+    """Findings that say the same thing about different entities.
+
+    Attributes:
+        severity: Their severity.
+        message: What they say.
+        findings: The findings, in the order they were reported.
+    """
+
+    severity: Severity
+    message: str
+    findings: tuple[Finding, ...]
+
+
+def group_findings(findings: Iterable[Finding]) -> list[FindingGroup]:
+    """Put findings with the same severity and message together.
+
+    Twenty verdicts awaiting review read better as one line with twenty
+    entities than as twenty lines.
+
+    Args:
+        findings: The findings, in the order to keep.
+
+    Returns:
+        list[FindingGroup]: In the order each message first appears.
+    """
+    groups: dict[tuple[Severity, str], list[Finding]] = {}
+    for f in findings:
+        groups.setdefault((f.severity, f.message), []).append(f)
+    return [
+        FindingGroup(severity, message, tuple(members))
+        for (severity, message), members in groups.items()
+    ]
+
+
+def format_grouped(findings: Iterable[Finding]) -> list[dict[str, object]]:
+    """Serialize findings, with those that say the same thing together.
+
+    Args:
+        findings: The findings to serialize.
+
+    Returns:
+        list[dict[str, object]]: A finding on its own as in
+            ``format_findings``. Several together as ``severity``,
+            ``message``, ``count``, and ``sources`` and ``codes`` in the same
+            order.
+    """
+    formatted: list[dict[str, object]] = []
+    for group in group_findings(findings):
+        if len(group.findings) == 1:
+            formatted.extend(format_findings(group.findings))
+        else:
+            formatted.append({
+                "severity": group.severity.name,
+                "message": group.message,
+                "count": len(group.findings),
+                "sources": [f.source for f in group.findings],
+                "codes": [f.code for f in group.findings],
+            })
+    return formatted
+
+
 _SEVERITY_ORDER = (Severity.CRITICAL, Severity.WARNING, Severity.INFO)
 
 __all__ = [
+    "FindingGroup",
     "HealthReport",
     "format_findings",
+    "format_grouped",
+    "group_findings",
     "format_health_dict",
     "run_health_check",
     "summarize_findings",

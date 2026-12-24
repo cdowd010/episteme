@@ -1,6 +1,8 @@
 """Tests for on-demand semantic invariant validators."""
 from __future__ import annotations
 
+import pytest
+
 from episteme.epistemic.model import (
     AdjudicationRationale,
     Assumption,
@@ -413,6 +415,24 @@ def test_refuted_with_refutation_criteria_is_fine(base_graph):
     findings = validate_refutation_criteria(graph)
     rc_findings = [f for f in findings if "P-RC" in f.source]
     assert not rc_findings
+
+
+@pytest.mark.parametrize("predicted, uncertainty", [
+    ({"below": 0.03}, None), (True, None), (5.0, 0.2),
+])
+def test_a_claim_that_says_what_refutes_it_needs_no_refutation_criteria(
+    base_graph, predicted, uncertainty
+):
+    graph = base_graph.register_prediction(Prediction(
+        id=PredictionId("P-CHK"), observable="mass", predicted=predicted,
+        predicted_uncertainty=uncertainty, status=PredictionStatus.REFUTED,
+    ))
+    assert not [f for f in validate_refutation_criteria(graph) if "P-CHK" in f.source]
+    pending = base_graph.register_prediction(Prediction(
+        id=PredictionId("P-CHK"), observable="mass", predicted=predicted,
+        predicted_uncertainty=uncertainty,
+    ))
+    assert not validate_prediction_transition(pending, "P-CHK", PredictionStatus.REFUTED)
 
 
 # ── Observed but pending ──────────────────────────────────────────

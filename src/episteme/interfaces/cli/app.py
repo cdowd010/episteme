@@ -15,6 +15,7 @@ from dataclasses import asdict
 from datetime import datetime
 import json
 from pathlib import Path
+import subprocess
 import sys
 from typing import Any
 
@@ -41,9 +42,11 @@ from ...views.health import (
     HealthReport,
     format_findings,
     format_health_dict,
+    group_findings,
     summarize_findings,
 )
 from ...views.markdown import MarkdownRenderer, render_block
+from ...views.review import Verdict, format_verdict, review_queue
 from ...views.status import format_status_dict, get_status
 
 _STYLES = {
@@ -129,12 +132,17 @@ def validate(workspace: Path, as_json: bool) -> None:
     """Run every check and list all findings."""
     with _session(workspace) as client:
         report = summarize_findings(client.validate(include_accepted=True))
+        waiting = len(review_queue(client.gateway.graph))
     if as_json:
         _print_json(format_health_dict(report))
     else:
         console = _console()
         _print_findings(console, report.findings)
         _print_verdict(console, report)
+        if waiting:
+            console.print(Text(
+                f"{waiting} verdict(s) await review: 'episteme review' goes through them", "dim"
+            ))
     _exit_for(report)
 
 
@@ -249,6 +257,152 @@ _by = click.option(
     "--by", "agent_id", envvar="EPISTEME_AGENT_ID", metavar="NAME",
     help="Who is doing this, for the log. Also read from EPISTEME_AGENT_ID.",
 )
+
+
+@cli.command()
+@click.argument("identifiers", metavar="[ID]...", nargs=-1)
+@click.option("--agree", "verdict", flag_value="agree",
+              help="Agree with the verdicts on these predictions.")
+@click.option("--disagree", "verdict", flag_value="disagree",
+              help="Disagree with the verdicts on these predictions.")
+@click.option("--note", help="Why. Required to disagree.")
+@click.option("--all", "everything", is_flag=True,
+              help="Every verdict without a review, not only those decided by "
+                   "whoever recorded the evidence.")
+@_by
+@_common_options
+def review(
+    identifiers: tuple[str, ...], verdict: str | None, note: str | None, everything: bool,
+    agent_id: str | None, workspace: Path, as_json: bool,
+) -> None:
+    """Look at verdicts someone else made, and say whether you agree.
+
+    Without IDs, go through the verdicts that await review one at a time, or
+    list them when not run at a terminal. With IDs and --agree or --disagree,
+    record that for each of them. Your name comes from --by, from
+    EPISTEME_AGENT_ID, or from git's user.name.
+    """
+    name = agent_id or _git_name(workspace)
+    notes: dict[str, str] = {}
+    with _session(workspace, name) as client:
+        if identifiers:
+            if verdict is None:
+                raise _CannotRun("Say --agree or --disagree")
+            decided = {identifier: verdict == "agree" for identifier in identifiers}
+        else:
+            graph = client.gateway.graph
+            queue = review_queue(graph, everything=everything, reviewer=name)
+            if as_json:
+                _print_json({"items": [format_verdict(item) for item in queue]})
+                return
+            own = len(review_queue(graph, everything=everything)) - len(queue)
+            decided, notes = _go_through(queue, own)
+            if not decided:
+                return
+        if len(decided) == 1:
+            [(identifier, agrees)] = decided.items()
+            _require(client.gateway.review(identifier, agrees, notes.get(identifier, note)))
+        else:
+            _require(client.gateway.apply([
+                {"verb": "review", "resource": "prediction", "identifier": identifier,
+                 "payload": {"agrees": agrees, "note": notes.get(identifier, note)}}
+                for identifier, agrees in decided.items()
+            ]))
+    if as_json:
+        _print_json({"agreed": [i for i, a in decided.items() if a],
+                     "disagreed": [i for i, a in decided.items() if not a]})
+        return
+    for agrees in (True, False):
+        chosen = [identifier for identifier, a in decided.items() if a == agrees]
+        if chosen:
+            click.echo(f"{'Agreed' if agrees else 'Disagreed'} with the verdict on {', '.join(chosen)}")
+
+
+def _go_through(queue: list[Verdict], own: int) -> tuple[dict[str, bool], dict[str, str]]:
+    """Show each verdict and ask what the reviewer makes of it.
+
+    ``own`` counts the verdicts left out because the reviewer took part in them.
+    """
+    console = _console()
+    if own:
+        console.print(Text(
+            f"{own} verdict(s) you decided or recorded evidence for are left to someone else",
+            "dim",
+        ))
+    if not queue:
+        console.print("No verdict awaits your review. '--all' shows those nobody asked for one on")
+        return {}, {}
+    if not _interactive():
+        for item in queue:
+            _print_verdict_for_review(console, item)
+        console.print(Text(
+            "Record a review with: episteme review ID --agree, or ID --disagree --note '...'",
+            "dim",
+        ))
+        return {}, {}
+    decided: dict[str, bool] = {}
+    notes: dict[str, str] = {}
+    for number, item in enumerate(queue, start=1):
+        console.print(Text(f"{number} of {len(queue)}", "dim"))
+        _print_verdict_for_review(console, item)
+        answer = click.prompt(
+            "Agree? (y)es, (n)o, (s)kip, (q)uit", type=click.Choice(["y", "n", "s", "q"]),
+            show_choices=False,
+        )
+        if answer == "q":
+            break
+        if answer == "s":
+            continue
+        decided[item.id] = answer == "y"
+        note = click.prompt(
+            "Why" if answer == "n" else "Why (optional)", default="" if answer == "y" else None,
+            show_default=False,
+        ).strip()
+        if note:
+            notes[item.id] = note
+    return decided, notes
+
+
+def _print_verdict_for_review(console: Console, item: Verdict) -> None:
+    console.print(Text.assemble(
+        (f"{item.id}  {item.status}", "bold"),
+        (f" by {item.decided_by}" if item.decided_by else "", "dim"),
+    ))
+    rows = [("claim", f"{item.observable}: {item.claim}")]
+    if item.observed is not None:
+        rows.append(("observed", item.observed))
+    if item.outcome is not None:
+        met = {True: "meets the claim", False: "does NOT meet the claim", None: "too close to call"}
+        rows.append(("outcome", f"{met[item.outcome.met]}: {item.outcome.text}"))
+    rows.append(("reason", item.reason or "(none given)"))
+    for line in item.evidence:
+        rows.append(("evidence", (
+            f"{line.id}  {line.value}  {line.description} ({line.status}"
+            + (f", by {line.recorded_by}" if line.recorded_by else "")
+            + (", cited" if line.cited else ", NOT cited") + ")"
+        )))
+    for identifier, statement in item.hypotheses:
+        rows.append(("follows from", f"{identifier}  {statement}"))
+    for label, value in rows:
+        console.print(Text(f"  {label:<13}", "dim"), Text(value))
+    console.print()
+
+
+def _interactive() -> bool:
+    """Whether there is someone at a terminal to ask."""
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def _git_name(workspace: Path) -> str | None:
+    """Return git's user.name for the workspace, if git knows one."""
+    try:
+        done = subprocess.run(
+            ["git", "config", "user.name"], cwd=workspace, capture_output=True, text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout.strip() or None
 
 
 @cli.command()
@@ -587,11 +741,25 @@ def _print_findings(console: Console, findings: list[Finding]) -> None:
     table.add_column(no_wrap=True)
     table.add_column(overflow="fold")
     table.add_column(overflow="fold")
-    for f in findings:
-        severity = f.severity.name
+    for group in group_findings(findings):
+        severity = group.severity.name
+        first, count = group.findings[0], len(group.findings)
+        if count == 1:
+            table.add_row(
+                Text(severity, _STYLES[severity]), Text(first.code, "dim"), Text(first.source),
+                Text(first.message),
+            )
+            continue
+        kinds = {f.source.partition("/")[0] for f in group.findings}
         table.add_row(
-            Text(severity, _STYLES[severity]), Text(f.code, "dim"), Text(f.source), Text(f.message)
+            Text(severity, _STYLES[severity]), Text(f"×{count}", "dim"),
+            Text(f"{count} {kinds.pop()}" if len(kinds) == 1 else f"{count} entities"),
+            Text(group.message),
         )
+        table.add_row("", "", "", Text(
+            ", ".join(f"{f.source.partition('/')[2] or f.source} {f.code}" for f in group.findings),
+            "dim",
+        ))
     if findings:
         console.print(table)
 
@@ -667,6 +835,10 @@ def _print_change(console: Console, item: Mapping[str, object]) -> None:
     if item.get("reason"):
         console.print(Text(f"    reason: {item['reason']}"))
     for name, (old, new) in item["changes"].items():
+        if name == "review" and isinstance(new, dict):
+            new = ("agrees" if new["agrees"] else "disagrees") + (
+                f": {new['note']}" if new.get("note") else "")
+            old = None
         value = _shown(new) if old is None else f"{_shown(old)} → {_shown(new)}"
         console.print(Text(f"    {name}: {value}"))
 
