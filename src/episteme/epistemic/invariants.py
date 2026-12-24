@@ -554,8 +554,8 @@ def validate_conditional_assumption_pressure(graph: EpistemicGraphPort, only: Sc
     basis is now in question.
 
     Once someone has questioned the assumption, or given it up, that is what
-    ``validate_retracted_references`` and its like report, and nothing is said
-    here. Only CONFIRMED and STRESSED predictions are flagged. PENDING predictions
+    ``validate_falsified_assumption_impact`` reports, and nothing is said here.
+    Only CONFIRMED and STRESSED predictions are flagged. PENDING predictions
     haven't been confirmed yet (no false sense of security to break), and
     REFUTED predictions are already in a terminal state.
 

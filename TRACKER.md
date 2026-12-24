@@ -35,10 +35,10 @@ These are execution constraints. Work that violates them should be rejected.
 
 ## Milestone 1: Epistemic Kernel -- COMPLETE
 
-> 13 entity types, 44 validators, 8 transition tables.
+> 14 entity types, 47 validators, 9 transition tables.
 
-- [x] `types.py` -- 13 typed IDs, 17 enums, 8 transition tables, Finding, 3 typed query dataclasses (RefutationImpact, AssumptionSupportStatus, ParameterImpact)
-- [x] `model.py` -- 13 entity dataclasses: Hypothesis, Assumption, Prediction, Observation, Experiment, Analysis, Parameter, Objective, Discovery, DeadEnd, IndependenceGroup, PairwiseSeparation, Acceptance
+- [x] `types.py` -- 14 typed IDs, 18 enums, 9 transition tables, Finding, 3 typed query dataclasses (RefutationImpact, AssumptionSupportStatus, ParameterImpact)
+- [x] `model.py` -- 14 entity dataclasses: Hypothesis, Assumption, Prediction, Observation, Experiment, Analysis, Parameter, Objective, Discovery, DeadEnd, IndependenceGroup, PairwiseSeparation, Review, Acceptance
 - [x] `graph.py` -- EpistemicGraph aggregate root, copy-on-write, all mutations, queries, transitions, bidirectional backlink maintenance
 - [x] `invariants.py`, `_invariants_adjudication.py` -- 44 pure validator functions + validate_all + validate_prediction_transition
 - [x] `errors.py` -- EpistemicError, DuplicateIdError, BrokenReferenceError, CycleError, InvariantViolation, TransactionConflictError
