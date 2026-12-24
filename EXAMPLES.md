@@ -281,18 +281,20 @@ gateway.set("prediction", "P-001", {
 **Final graph state — what the queries now return:**
 
 ```python
-gateway.query("assumption_support_status", aid="A-001")
+gateway.query("assumption_support_status", assumption="A-001")
 # data["result"] = {
 #   "direct_hypotheses":      ["H-001"],
 #   "dependent_predictions":  ["P-001"],   # P-001's derivation chain includes A-001
 #   "tested_by":              [],          # nobody explicitly tests A-001
 # }
 
-gateway.query("refutation_impact", pid="P-001")
+gateway.query("refutation_impact", prediction="P-001")
 # data["result"] = {
 #   "hypothesis_ids":        ["H-001"],
 #   "hypothesis_ancestors":  [],           # H-001 is foundational: no ancestors
 #   "implicit_assumptions":  ["A-001"],    # the full assumption set behind H-001
+#   "dependent_hypotheses":  [],           # nothing is built on H-001
+#   "dependent_predictions": [],           # and nothing else follows from it
 # }
 ```
 
@@ -397,11 +399,11 @@ gateway.register("hypothesis", {
 **What the traversal queries return:**
 
 ```python
-gateway.query("hypothesis_lineage", cid="H-003")
+gateway.query("hypothesis_lineage", hypothesis="H-003")
 # data["result"] = ["H-001", "H-002"]
 # "H-003 rests on H-001 and H-002. Both must hold for H-003 to be valid."
 
-gateway.query("hypotheses_depending_on_hypothesis", cid="H-001")
+gateway.query("hypotheses_depending_on_hypothesis", hypothesis="H-001")
 # data["result"] = ["H-003"]
 # "If H-001 is retracted, H-003 is immediately downstream."
 ```
@@ -831,7 +833,7 @@ gateway.set("parameter", "PAR-001", {
 **Now query the blast radius:**
 
 ```python
-gateway.query("parameter_impact", pid="PAR-001")
+gateway.query("parameter_impact", parameter="PAR-001")
 # data["result"] = {
 #   "stale_analyses":         ["AN-001"],          # AN-001 uses PAR-001
 #   "constrained_hypotheses": ["H-001", "H-002"],  # both have parameter_constraints on PAR-001
@@ -1414,24 +1416,26 @@ gateway.register("discovery", {
 **What the queries reveal:**
 
 ```python
-gateway.query("hypothesis_lineage", cid="H-003")
+gateway.query("hypothesis_lineage", hypothesis="H-003")
 # data["result"] = ["H-001", "H-002"]
 # H-003 rests on two foundational hypotheses. Both must hold.
 
-gateway.query("assumption_lineage", cid="H-003")
+gateway.query("assumption_lineage", hypothesis="H-003")
 # data["result"] = ["A-001", "A-002"]
 # H-003 takes both assumptions as given.
 
-gateway.query("prediction_implicit_assumptions", pid="P-001")
+gateway.query("prediction_implicit_assumptions", prediction="P-001")
 # data["result"] = ["A-001", "A-002"]
 # P-001 explicitly lists A-001 in tests_assumptions and A-002 in conditional_on.
 # Both are surfaced here as the full implicit assumption set.
 
-gateway.query("refutation_impact", pid="P-001")
+gateway.query("refutation_impact", prediction="P-001")
 # data["result"] = {
 #   "hypothesis_ids":        ["H-001", "H-002", "H-003"],
 #   "hypothesis_ancestors":  [],         # only ancestors that hypothesis_ids does not already list
 #   "implicit_assumptions":  ["A-001", "A-002"],
+#   "dependent_hypotheses":  [],
+#   "dependent_predictions": [],
 # }
 # If P-001 were refuted, ALL THREE hypotheses and BOTH assumptions would be called into question.
 ```
@@ -1715,15 +1719,17 @@ gateway.set("prediction", "P-001", {
 **Query the consequences.**
 
 ```python
-gateway.query("refutation_impact", pid="P-001")
+gateway.query("refutation_impact", prediction="P-001")
 # data["result"] = {
 #   "hypothesis_ids":       ["H-001", "H-002"],
 #   "hypothesis_ancestors": [],                    # only ancestors that hypothesis_ids does not already list
 #   "implicit_assumptions": ["A-001", "A-002"],    # both assumptions are in the chain
+#   "dependent_hypotheses": [],
+#   "dependent_predictions": [],
 # }
 # The refutation of P-001 calls into question both hypotheses and both assumptions.
 
-gateway.query("assumption_support_status", aid="A-001")
+gateway.query("assumption_support_status", assumption="A-001")
 # data["result"] = {
 #   "direct_hypotheses":     ["H-001", "H-002"],   # both hypotheses reference A-001
 #   "dependent_predictions": ["P-001"],            # P-001's chain includes A-001
@@ -1731,7 +1737,7 @@ gateway.query("assumption_support_status", aid="A-001")
 # }
 # A-001 is now under direct pressure: the prediction that was testing it has been refuted.
 
-gateway.query("assumption_support_status", aid="A-002")
+gateway.query("assumption_support_status", assumption="A-002")
 # data["result"] = {
 #   "direct_hypotheses":     ["H-002"],
 #   "dependent_predictions": ["P-001"],
@@ -2082,7 +2088,7 @@ gateway.set("parameter", "PAR-002", {
 })
 # → ok | with a WARNING: the result of AN-001 is stale
 
-gateway.query("parameter_impact", pid="PAR-002")
+gateway.query("parameter_impact", parameter="PAR-002")
 # data["result"] = {
 #   "stale_analyses":         ["AN-001"],
 #   "constrained_hypotheses": ["H-002"],       # H-002 has parameter_constraints on PAR-002
@@ -2110,7 +2116,7 @@ gateway.set("parameter", "PAR-001", {
 })
 # → ok
 
-gateway.query("parameter_impact", pid="PAR-001")
+gateway.query("parameter_impact", parameter="PAR-001")
 # data["result"] = {
 #   "stale_analyses":         ["AN-001"],      # AN-001 was run with --split 0.20
 #   "constrained_hypotheses": [],              # no hypotheses annotate PAR-001 constraints
@@ -2208,7 +2214,7 @@ print(report.overall)
 for finding in report.findings:
     print(finding.severity.name, finding.source, finding.message)
 
-gateway.query("assumption_support_status", aid="A-001")
+gateway.query("assumption_support_status", assumption="A-001")
 # data["result"] = {
 #   "direct_hypotheses":     ["H-001", "H-002"],
 #   "dependent_predictions": ["P-001"],

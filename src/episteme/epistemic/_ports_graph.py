@@ -247,9 +247,11 @@ class EpistemicGraphPort(Protocol):
         Returns:
             RefutationImpact: Typed result with ``hypothesis_ids`` (direct
                 hypotheses), ``hypothesis_ancestors`` (transitive ancestors
-                excluding direct hypotheses), and ``implicit_assumptions``
-                (full assumption chain). All fields are empty sets if the
-                prediction does not exist.
+                excluding direct hypotheses), ``implicit_assumptions`` (full
+                assumption chain), and ``dependent_hypotheses`` and
+                ``dependent_predictions`` (what else rests on the direct
+                hypotheses). All fields are empty sets if the prediction does
+                not exist.
         """
         ...
 

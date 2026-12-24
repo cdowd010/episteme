@@ -118,7 +118,7 @@ class Hypothesis:
     never modify them directly.
 
     Attributes:
-        id: Unique identifier for this hypothesis (e.g. ``"H-001"``).
+        id: Unique identifier for this hypothesis (e.g. ``"H-runoff-feeds-algae"``).
         statement: The human-readable text of the assertion.
         type: Structural role. ``FOUNDATIONAL`` (axiomatic base) or
             ``DERIVED`` (depends on other hypotheses). Defaults to
@@ -194,7 +194,7 @@ class Assumption:
     are intentionally initialized to empty sets on registration.
 
     Attributes:
-        id: Unique identifier for this assumption (e.g. ``"A-001"``).
+        id: Unique identifier for this assumption (e.g. ``"A-sensors-calibrated"``).
         statement: The human-readable text of the premise.
         type: Whether the assumption is ``EMPIRICAL`` (testable) or
             ``METHODOLOGICAL`` (a modeling/procedural choice).
@@ -263,7 +263,7 @@ class Prediction:
       (the formula or relationship being tested).
 
     Attributes:
-        id: Unique identifier (e.g. ``"P-001"``).
+        id: Unique identifier (e.g. ``"P-oxygen-below-5"``).
         observable: What is being measured or observed.
         predicted: What is predicted, in a form a verdict can be checked
             against: a number (with ``predicted_uncertainty``), true or false,
@@ -278,9 +278,10 @@ class Prediction:
         tier: Confidence classification. ``FULLY_SPECIFIED``,
             ``CONDITIONAL``, or ``FIT_CHECK``. Defaults to
             ``FULLY_SPECIFIED``.
-        evidence_kind: Temporal/methodological classification.
-            ``NOVEL_PREDICTION``, ``RETRODICTION``, or ``FIT_CONSISTENCY``.
-            Defaults to ``NOVEL_PREDICTION``.
+        evidence_kind: Whether it was made before anyone knew the outcome
+            (``NOVEL_PREDICTION``), after (``RETRODICTION``), or from a model
+            that was fitted to the outcome (``FIT_CONSISTENCY``). Agents have
+            to say which.
         measurement_regime: Evidence form. ``MEASURED``, ``BOUND_ONLY``,
             or ``UNMEASURED``. Defaults to ``MEASURED``.
         specification: The formula or relationship being tested (the "what").
@@ -401,7 +402,7 @@ class IndependenceGroup:
     registration/update. Callers should not set it directly.
 
     Attributes:
-        id: Unique identifier (e.g. ``"IG-001"``).
+        id: Unique identifier (e.g. ``"IG-lake-samples"``).
         label: Human-readable name for the group.
         hypothesis_lineage: IDs of hypotheses in the common derivation chain.
             Caller-maintained annotation. The kernel validates existence
@@ -431,17 +432,25 @@ class PairwiseSeparation:
     missing separation basis.
 
     Attributes:
-        id: Unique identifier (e.g. ``"PS-001"``).
+        id: Unique identifier (e.g. ``"PS-lake-and-lab"``).
         group_a: ID of the first independence group.
         group_b: ID of the second independence group. Must differ
             from ``group_a``.
         basis: Prose explanation of why the two groups provide
             genuinely independent evidence.
+        others: IDs of more groups, if the same explanation holds for them:
+            every group named here is then separate from every other one.
     """
     id: PairwiseSeparationId
     group_a: IndependenceGroupId
     group_b: IndependenceGroupId
     basis: str
+    others: set[IndependenceGroupId] = field(default_factory=set)
+
+    @property
+    def groups(self) -> set[IndependenceGroupId]:
+        """All the groups that are separate from each other."""
+        return {self.group_a, self.group_b, *self.others}
 
 
 @dataclass
@@ -455,7 +464,7 @@ class Review:
     verdict is another one, or the hypothesis or assumption is given up.
 
     Attributes:
-        id: Unique identifier (e.g. ``"R-P-001"``).
+        id: Unique identifier (e.g. ``"R-P-oxygen-below-5"``).
         agrees: Whether they agree.
         note: Why, in their own words. Required to disagree.
         prediction: ID of the prediction whose verdict it is about.
@@ -496,7 +505,7 @@ class Acceptance:
     only resolved.
 
     Attributes:
-        id: Unique identifier (e.g. ``"AC-001"``).
+        id: Unique identifier (e.g. ``"AC-oxygen-below-5"``).
         source: What the finding is about, e.g. ``"predictions/P-001"``.
         finding: What it says, word for word.
         reason: Why it is all right as it is.
@@ -534,7 +543,7 @@ class Analysis:
     this analysis.
 
     Attributes:
-        id: Unique identifier (e.g. ``"AN-001"``).
+        id: Unique identifier (e.g. ``"AN-mean-oxygen"``).
         command: Shell command to invoke the analysis (documentation only).
         path: File path relative to the workspace root.
         hypotheses_covered: IDs of hypotheses linked to this analysis. Backlink
@@ -543,7 +552,8 @@ class Analysis:
             Bidirectional with ``Parameter.used_in_analyses``.
         notes: Free-form notes for the researcher.
         last_result: The recorded output value from the most recent run.
-        last_result_sha: Git SHA of the analysis code at run time.
+        last_result_sha: Which version of the code gave it: the git commit, or
+            a hash of the file.
         last_result_date: Date when the result was recorded.
         last_result_parameters: The value, unit, and uncertainty each
             parameter had when the result was recorded. Written by the graph.
@@ -585,7 +595,7 @@ class Objective:
     are soft navigational links. Scrubbed on removal of the referenced entity.
 
     Attributes:
-        id: Unique identifier (e.g. ``"OBJ-001"``).
+        id: Unique identifier (e.g. ``"OBJ-why-fish-vanish"``).
         title: Human-readable name for the objective.
         kind: The type of objective. ``EXPLANATORY``, ``GOAL``, or
             ``EXPLORATORY``.
@@ -643,7 +653,7 @@ class Discovery:
     predictions that are automatically scrubbed on removal.
 
     Attributes:
-        id: Unique identifier (e.g. ``"D-001"``).
+        id: Unique identifier (e.g. ``"D-algae-use-up-oxygen"``).
         title: Human-readable name for the discovery.
         date: When the discovery was made or recorded. Today, unless given.
         summary: Prose description of what was found.
@@ -683,7 +693,7 @@ class DeadEnd:
     They are leaf entities with soft navigational links.
 
     Attributes:
-        id: Unique identifier (e.g. ``"DE-001"``).
+        id: Unique identifier (e.g. ``"DE-counting-eggs"``).
         title: Human-readable name for the dead end.
         description: Detailed explanation of what was tried and why
             it failed.
@@ -727,7 +737,7 @@ class Parameter:
     that need to be re-run.
 
     Attributes:
-        id: Unique identifier (e.g. ``"PAR-001"``).
+        id: Unique identifier (e.g. ``"PAR-oxygen-limit"``).
         name: Human-readable name for the parameter.
         value: The parameter value. Numeric, string, or structured.
         unit: SI or domain unit string (human-readable), or ``None``.
@@ -778,7 +788,7 @@ class Experiment:
     as ``Prediction.hypothesis_ids``.
 
     Attributes:
-        id: Unique identifier (e.g. ``"EXP-001"``).
+        id: Unique identifier (e.g. ``"EXP-summer-sampling"``).
         title: Human-readable name for this experiment.
         status: Lifecycle state. ``PLANNED``, ``RUNNING``, ``COMPLETE``,
             or ``ABANDONED``.
@@ -841,7 +851,7 @@ class Observation:
     hypotheses and predictions that reference it.
 
     Attributes:
-        id: Unique identifier (e.g. ``"OBS-001"``).
+        id: Unique identifier (e.g. ``"OBS-oxygen-august"``).
         description: What was observed, in human-readable prose.
         value: The observed/measured value (numeric, string, or
             structured).
@@ -851,7 +861,9 @@ class Observation:
         uncertainty: Statistical (random) measurement uncertainty, i.e.
             precision. Same type as ``value``. For example,
             ``value=1.23, uncertainty=0.05`` represents
-            $1.23 \pm 0.05_\text{stat}$.
+            $1.23 \pm 0.05_\text{stat}$. A range is met only if it holds the
+            value together with this uncertainty, so make it as wide as you
+            want to be sure: one standard error, or half of a 95% interval.
         systematic_uncertainty: Systematic measurement uncertainty, i.e.
             accuracy/bias. Same type as ``value``. When both are
             present the total error budget is

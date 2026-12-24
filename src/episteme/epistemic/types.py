@@ -4,7 +4,7 @@ No external dependencies. No I/O. Pure data definitions.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, auto
 from hashlib import sha256
 from typing import NewType
@@ -115,15 +115,23 @@ class Finding:
 class RefutationImpact:
     """Blast radius when a prediction is refuted.
 
+    The first three are what it was derived from: something in there is wrong.
+    The last two may fall along with it.
+
     Attributes:
         hypothesis_ids: Direct hypotheses jointly implying the prediction.
         hypothesis_ancestors: Transitive ancestors via ``depends_on``,
             excluding the direct ``hypothesis_ids``.
         implicit_assumptions: All assumptions in the full derivation chain.
+        dependent_hypotheses: Hypotheses built on the direct ones.
+        dependent_predictions: Other predictions that follow from the direct
+            hypotheses, or from those built on them.
     """
     hypothesis_ids: set[str]
     hypothesis_ancestors: set[str]
     implicit_assumptions: set[str]
+    dependent_hypotheses: set[str] = field(default_factory=set)
+    dependent_predictions: set[str] = field(default_factory=set)
 
 
 @dataclass

@@ -97,7 +97,7 @@ def test_a_colleague_who_agrees_settles_it(decided):
     with connect(decided, "ben") as ben:
         result = ben.review("P-1", agree=True)
         assert result.status == "ok", result.message
-        assert result.message == "Agreed with the verdict on 'P-1'"
+        assert result.message == "Agreed with the verdict on 'P-1' (confirmed)"
         review = result.data
         assert (review.id, review.prediction) == ("R-P-1", "P-1")
         assert (review.by, review.agrees, review.note) == ("ben", True, None)

@@ -34,6 +34,16 @@ def test_every_word_has_to_occur(gw, text, ids):
     assert found(gw, text) == ids
 
 
+def test_a_very_short_word_has_to_stand_alone(gw):
+    ok(gw.register("hypothesis", {"id": "H-3", "statement": "The data say that Ta fits"}))
+    ok(gw.register("hypothesis", {"id": "H-4", "statement": "The statement on data"}))
+    ok(gw.register("hypothesis", {"id": "H-5", "statement": "水质很好"}))
+    assert found(gw, "ta") == ["H-3"]
+    [item] = ok(gw.search("Ta")).data["items"]
+    assert "that Ta fits" in item["text"]
+    assert found(gw, "质很") == ["H-5"]      # no spaces to stand between
+
+
 def test_what_episteme_keeps_track_of_itself_is_not_searched(gw):
     ok(gw.register("observation", {
         "id": "O-1", "description": "d", "value": 1, "date": "2026-01-01", "predictions": ["P-1"]}))

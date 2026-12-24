@@ -383,7 +383,7 @@ def validate_result_provenance(graph: EpistemicGraphPort, only: Scope | None = N
         Finding(
             Severity.INFO,
             f"analyses/{anid}",
-            "Result was recorded without the commit of the code (git_sha): "
+            "Result was recorded without saying which version of the code gave it (git_sha): "
             "it may not be possible to reproduce it",
         )
         for anid, analysis in each(graph, "analysis", only)

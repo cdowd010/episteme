@@ -33,7 +33,7 @@ from pathlib import PurePosixPath
 from ._gateway_catalog import QUERY_SPECS, RESOURCE_SPECS, ResourceSpec
 from ._gateway_results import GatewayResult, Mutation
 from .agent_rules import RESULT_ALONE, objection
-from .schema import describe_queries, describe_resource
+from .schema import describe_queries, describe_resource, describe_resources
 from .search import search
 from .validate import validate_project
 from ..epistemic.criteria import describe_predicted, observed_in, read_predicted
@@ -625,7 +625,9 @@ class Gateway:
 
         Args:
             query_type: One of the keys in ``QUERY_SPECS``.
-            **params: Named query parameters matching the spec.
+            **params: The ID it takes, named after its resource, such as
+                ``hypothesis="H-001"``. The names that version 0.3 used
+                (``cid``, ``pid``, ``aid``) still work.
 
         Returns:
             GatewayResult: ``data["result"]`` holds the serialized query
@@ -637,20 +639,17 @@ class Gateway:
             return self._error_result(
                 f"Unknown query type: {query_type!r} (use one of {', '.join(QUERY_SPECS)})"
             )
-        if set(params) != set(spec.parameter_resources):
-            expected = ", ".join(
-                f"{name}=<{resource} ID>" for name, resource in spec.parameter_resources.items()
+        if set(params) not in ({spec.takes}, {_FORMERLY[spec.takes]}):
+            return self._error_result(
+                f"Query {query_type!r} takes {spec.takes}=<{spec.takes} ID>; got {sorted(params)}"
             )
-            return self._error_result(f"Query {query_type!r} takes {expected}; got {sorted(params)}")
-
-        typed: dict[str, object] = {}
+        [identifier] = params.values()
         try:
-            for name, resource in spec.parameter_resources.items():
-                typed[name] = self._require_entity(self._graph, resource, params[name]).id
+            found = self._require_entity(self._graph, spec.takes, identifier)
         except _Rejected as exc:
             return self._error_result(exc.message)
 
-        result = getattr(self._graph, spec.method_name)(**typed)
+        result = getattr(self._graph, spec.method_name)(found.id)
         return GatewayResult(
             status="ok",
             changed=False,
@@ -667,10 +666,10 @@ class Gateway:
         Returns:
             GatewayResult: For a resource, its fields (type, allowed values,
                 whether required) and status transitions. Otherwise the
-                resource keys and the available queries.
+                resources and the available queries, with what each is for.
         """
         if resource is None:
-            data = {"resources": sorted(RESOURCE_SPECS), "queries": describe_queries()}
+            data = {"resources": describe_resources(), "queries": describe_queries()}
             return GatewayResult("ok", False, "Described the catalog", data=data)
         try:
             self.resolve_resource(resource)
@@ -1002,6 +1001,13 @@ class Gateway:
             raise _Rejected(
                 f"Invalid status {new_status!r} for {resource} (use one of {allowed})"
             ) from None
+        if entity.status == target:
+            return self._made_step(
+                graph, mutation, graph,
+                operation=f"transition_{resource}",
+                identifier=identifier,
+                message=f"{resource.capitalize()} {identifier!r} is {target.value!r} already",
+            )
         return self._made_step(
             graph, mutation, getattr(graph, spec.transition_method)(entity.id, target),
             operation=f"transition_{resource}",
@@ -1103,7 +1109,10 @@ class Gateway:
                 f"{self._agent_id!r} decided {identifier} or recorded evidence it rests on: "
                 f"a review has to come from someone else"
             )
-        what = f"the verdict on {identifier!r}" if resource == "prediction" else repr(identifier)
+        what = (
+            f"the verdict on {identifier!r} ({entity.status.value})" if resource == "prediction"
+            else repr(identifier)
+        )
         current = entity_to_dict(entity)
         return _Step(
             mutation=replace(mutation, payload={**mutation.payload, "id": rid}),
@@ -1130,6 +1139,8 @@ class Gateway:
     ) -> _Step:
         """Assemble a step whose entity is still in the graph afterwards."""
         entity = entity_to_dict(self._require_entity(graph, mutation.resource, identifier))
+        if mutation.resource == "prediction" and mutation.payload.get("supersedes"):
+            note = "; ".join(filter(None, (note, _replaced(previous, graph, entity["supersedes"]))))
         before = before or {}
         status = entity.get("status")
         invalidating = self._resource_spec(mutation.resource).invalidating_statuses
@@ -1169,6 +1180,10 @@ class Gateway:
         if tolerated:
             message += f"; {tolerated} CRITICAL finding(s) need attention as a result"
         if dry_run:
+            message = f"Dry run, nothing was saved: {message}"
+            return GatewayResult("ok", False, message, introduced, data=data)
+        steps = [step for step in steps if step.graph is not step.previous]
+        if not steps:
             return GatewayResult("ok", False, message, introduced, data=data)
 
         transaction_id: str | None = None
@@ -1395,7 +1410,9 @@ class Gateway:
         self, blocking: list[Finding], introduced: list[Finding]
     ) -> GatewayResult:
         """Construct the result for a mutation an invariant has blocked."""
-        reasons = "; ".join(f"[{f.source}] {f.message}" for f in blocking)
+        reasons = "; ".join(f"[{f.source}] {f.message}" for f in blocking[:3])
+        if len(blocking) > 3:
+            reasons += f"; and {len(blocking) - 3} more"
         return GatewayResult(
             status="BLOCKED",
             changed=False,
@@ -1592,6 +1609,18 @@ def _settled(mutation: Mutation, entity: Mapping[str, object]) -> Mutation:
     else:
         return mutation
     return replace(mutation, payload=payload)
+
+
+_FORMERLY = {"hypothesis": "cid", "prediction": "pid", "assumption": "aid", "parameter": "pid"}
+"""What version 0.3 called the ID that a query takes, by resource."""
+
+
+def _replaced(before: EpistemicGraphPort, after: EpistemicGraphPort, pid: str) -> str:
+    """Say what became of a prediction that another one supersedes."""
+    was, now = (graph.predictions[pid].status.value for graph in (before, after))
+    if was == now:
+        return f"{pid} stays {now}: that verdict is final"
+    return f"{pid} was {was} and is {now} now"
 
 
 def _finding_key(finding: Finding) -> tuple[Severity, str, str]:

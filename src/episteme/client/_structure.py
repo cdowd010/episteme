@@ -103,9 +103,10 @@ class _EpistemeClientStructureHelpers:
         group_b: str,
         basis: str,
         *,
+        others: Iterable[str] | None = None,
         dry_run: bool = False,
     ) -> ClientResult[PairwiseSeparation]:
-        """Register why two independence groups are separate evidence."""
+        """Register why two or more independence groups are separate evidence."""
         return self.register(
             "pairwise_separation",
             dry_run=dry_run,
@@ -113,6 +114,7 @@ class _EpistemeClientStructureHelpers:
             group_a=group_a,
             group_b=group_b,
             basis=basis,
+            others=listed(others),
         )
 
     def get_pairwise_separation(self, identifier: str) -> ClientResult[PairwiseSeparation]:

@@ -444,10 +444,23 @@ def test_transition_invalid_status_string(gw_with_hypothesis):
 
 
 def test_transition_illegal_graph_transition(gw_with_hypothesis):
-    """Attempting an invalid status transition (e.g. ACTIVE → ACTIVE) returns error."""
+    """Attempting an invalid status transition (e.g. RETRACTED → ACTIVE) returns error."""
+    gw_with_hypothesis.transition("hypothesis", "H-001", "retracted")
     result = gw_with_hypothesis.transition("hypothesis", "H-001", "active")
     assert result.status == "error"
     assert result.changed is False
+
+
+def test_a_transition_to_the_status_it_has_changes_nothing(gw_with_hypothesis):
+    before = len(gw_with_hypothesis.unsaved)
+    result = gw_with_hypothesis.transition("hypothesis", "H-001", "active")
+    assert (result.status, result.changed) == ("ok", False)
+    assert result.message == "Hypothesis 'H-001' is 'active' already"
+    result = gw_with_hypothesis.apply([
+        {"verb": "transition", "resource": "hypothesis", "identifier": "H-001", "payload": {"status": "active"}},
+        {"verb": "register", "resource": "hypothesis", "payload": {"id": "H-9", "statement": "new"}},
+    ])
+    assert result.changed and len(gw_with_hypothesis.unsaved) == before + 1
 
 
 def test_transition_dry_run_does_not_mutate(gw_with_hypothesis):

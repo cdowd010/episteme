@@ -11,6 +11,8 @@ graph at a time without undoing what the others did.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from hashlib import sha256
+import json
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -40,17 +42,22 @@ assumptions, predictions follow from hypotheses, and observations bear on \
 predictions. It checks every change and says what is missing or inconsistent. \
 It does not run analyses.
 
-- Start each session with `status`: the aims, the hypotheses and their \
-evidence, what awaits evidence, a verdict or a review, the problems, and what \
-changed lately. Call `search` to find what is there already.
+- Start each session with `status`: what was found, what the project holds and \
+what it has dropped, open objections, what awaits evidence, a verdict or a \
+review, the problems, and what changed lately. Call `search` to find what is \
+there already.
 - Call `describe` with a resource before writing one, to learn its fields. \
-Leave out `id` to have the next free one assigned.
+Give an `id` that says what it stands for, such as "H-runoff-feeds-algae". \
+Without one, it is made from the text. Never number them.
+- If a reply has `similar` entries, read them. If one says the same, remove \
+yours and go on with that one.
 - Replies leave out what is empty: a field that is not there has no value, and \
 no `findings` means there are none.
 - Every write returns `findings`: what that change newly gave rise to. Treat a \
 WARNING as a question to settle, not as noise. `status` is "ok", "error" (bad \
 input), "BLOCKED" (it would break an invariant) or "conflict" (someone else \
-changed the same thing: read it again). Only "ok" was saved.
+changed the same thing, or you would replace what you have not seen: read what \
+is there now, and then decide). Only "ok" was saved.
 - Record what did not work out as readily as what did. Recording bad news \
 (refuted, retracted, falsified) is never blocked by the problems it causes \
 further on.
@@ -59,11 +66,18 @@ further on.
 - Write a prediction's `predicted` so that it can be checked: a range such as \
 "< 0.03" or "between 0.1 and 0.2", "0.15 ± 0.01", or true or false. Episteme \
 then says whether an outcome meets it, and refuses a verdict that it \
-contradicts.
+contradicts. Units belong in `observable`.
+- Say in `evidence_kind` whether you made the prediction before you knew the \
+outcome (novel_prediction), after (retrodiction), or fitted to it \
+(fit_consistency).
+- `inconclusive` is the verdict when the evidence cannot tell. `stressed` is \
+for real tension. A verdict takes `observed` from the evidence it cites.
 - Evidence fixes things. Once an observation bears on a prediction, neither its \
 value nor what the prediction claimed can be changed.
-- A verdict you give on evidence that only you recorded awaits review by \
-someone else. Never review your own.\
+- A verdict awaits review by someone else. With `review` you can agree with \
+the verdicts of others, or object to them, to hypotheses and to assumptions. An \
+objection stays open until whoever raised it withdraws it, so answer those that \
+concern you: `set` the `reply` of the review.\
 """
 
 _WRITING_INSTRUCTIONS = """
@@ -73,7 +87,9 @@ Give them its `code` and your reason: `episteme accept CODE --reason "..."`.
 
 When you are stuck on a CRITICAL finding, choose one: retract the hypothesis, \
 register a dead_end saying what was tried and why it failed, register a \
-replacement with `supersedes`, or leave it as it is and raise it with a person.\
+replacement, or leave it as it is and raise it with a person. A new prediction \
+names the one it replaces in `supersedes`. For a hypothesis, register the new \
+one, then set the old one to "revised", with `superseded_by`.\
 """
 
 _READ_ONLY_INSTRUCTIONS = """
@@ -165,7 +181,7 @@ class _Tools:
     def describe(self, resource: Resource | None = None) -> dict[str, Any]:
         """Describe a resource: its fields, allowed values, and status transitions.
 
-        Without a resource, list the resources and the available queries.
+        Without a resource, say what each resource and each query is for.
         """
         return self._call(lambda gateway: gateway.describe(resource), needs_project=False)
 
@@ -225,7 +241,8 @@ class _Tools:
         self,
         name: Query,
         params: Annotated[dict[str, str], Field(
-            description="IDs the query takes. `describe` without a resource lists them."
+            description="The ID it takes, by its resource, e.g. {\"prediction\": \"P-runoff\"}. "
+                        "`describe` without a resource says which that is."
         )],
     ) -> dict[str, Any]:
         """Follow the graph's links, e.g. everything a prediction's refutation would affect."""
@@ -310,11 +327,18 @@ class _Tools:
         agent_id: Annotated[str | None, Field(description="Only changes by this agent")] = None,
         since: Annotated[str | None, Field(description="Only from this date on (YYYY-MM-DD)")] = None,
         limit: Limit = 20,
+        full: Annotated[bool, Field(description="Every field, and long texts whole")] = False,
     ) -> dict[str, Any]:
         """Show what was changed, when, and by whom, latest first, with old and new values."""
-        return self._call(lambda gateway: _part(gateway.history(
-            id, agent_id=agent_id, since=since, limit=limit,
-        )))
+        def told(gateway: Gateway) -> GatewayResult:
+            result = _part(gateway.history(id, agent_id=agent_id, since=since, limit=limit))
+            if result.status == "ok" and not full:
+                items = [_in_short(item, id) for item in result.data["items"]]
+                if items != result.data["items"]:
+                    result.data = {**result.data, "items": items}
+                    result.message += ". Shortened: `full` shows everything"
+            return result
+        return self._call(told)
 
     # ── Writing ───────────────────────────────────────────────────
 
@@ -354,7 +378,10 @@ class _Tools:
                         "`description`, `value`, `predictions` and any other fields. "
                         "In place of description, predictions, observation_id and observation."
         )] = [],  # noqa: B006
-        git_sha: Annotated[str | None, Field(description="Commit of the analysis code")] = None,
+        git_sha: Annotated[str | None, Field(
+            description="Commit of the analysis code. Defaults to a hash of the file at the "
+                        "`path` of the analysis"
+        )] = None,
         result_date: Annotated[str | None, Field(
             description="When it ran (YYYY-MM-DD). Defaults to today."
         )] = None,
@@ -378,12 +405,14 @@ class _Tools:
                 "id": observation_id, "description": description, "predictions": predictions,
                 **observation,
             }
-        return self._write(
-            lambda gateway: gateway.record_run(
+        def recorded(gateway: Gateway) -> GatewayResult:
+            analysis = gateway.graph.analyses.get(analysis_id)
+            version = git_sha or (analysis and _file_hash(self._workspace, analysis.path))
+            return gateway.record_run(
                 analysis_id, result, fields,
-                git_sha=git_sha, result_date=result_date, dry_run=dry_run,
+                git_sha=version, result_date=result_date, dry_run=dry_run,
             )
-        )
+        return self._write(recorded)
 
     def set_fields(
         self, resource: Resource, id: str, fields: Fields, dry_run: DryRun = False
@@ -502,8 +531,9 @@ class _Tools:
             ids = [entity["id"] for entity in entities]
             result.data = {"ids": ids} if "items" in result.data else {"id": ids[0]}
             client.save()       # comparing with others must not make it a conflict
-            for mutation, entity in zip(asked, entities):
-                self._know(mutation, entity)
+            if result.changed:
+                for mutation, entity in zip(asked, entities):
+                    self._know(mutation, entity)
             close = {
                 entity["id"]: found for mutation, entity in zip(asked, entities)
                 if mutation.verb == "register" and (found := similar(
@@ -577,6 +607,42 @@ def _refused(message: str) -> GatewayResult:
 def _held(fields: dict[str, Any]) -> dict[str, Any]:
     """Leave out the fields that hold nothing."""
     return {name: value for name, value in fields.items() if value not in (None, [], {})}
+
+
+_BRIEFLY = 100
+"""How much of a text a short history shows."""
+
+
+def _in_short(change: dict[str, Any], about: str | None) -> dict[str, Any]:
+    """Tell a change in a few words.
+
+    Of what is new, only the fields that say what it is, and long texts are cut.
+    Seen from another entity (``about``), it is that entity's fields that changed.
+    """
+    def cut(value: Any) -> Any:
+        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        return value if len(text) <= _BRIEFLY else text[:_BRIEFLY] + "…"
+
+    spec = RESOURCE_SPECS.get(change.get("resource"))
+    new = change["operation"].startswith("register_") and about in (None, change["id"])
+    told = {
+        name: [cut(old), cut(now)] for name, (old, now) in change["changes"].items()
+        if not new or spec is None or name in spec.brief
+    }
+    return {
+        **{name: value for name, value in change.items() if name != "transaction_id"},
+        "changes": told,
+    }
+
+
+def _file_hash(workspace: Path, path: str | None) -> str | None:
+    """Return a hash of a file in the workspace, to tell its versions apart."""
+    if not path:
+        return None
+    file = (workspace / path).resolve()
+    if not file.is_relative_to(workspace) or not file.is_file():
+        return None
+    return f"sha256:{sha256(file.read_bytes()).hexdigest()[:16]}"
 
 
 _LONGEST = 100

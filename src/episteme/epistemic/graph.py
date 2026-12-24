@@ -368,7 +368,8 @@ class EpistemicGraph:
         """Compute the blast radius when a prediction is refuted.
 
         Answers "what is called into question when this prediction fails?"
-        by tracing backward through the derivation chain.
+        Backward, that is what it was derived from, since one of these must be
+        wrong. Forward, it is what else was derived from the same hypotheses.
 
         Args:
             pid: The prediction ID to analyze.
@@ -376,9 +377,11 @@ class EpistemicGraph:
         Returns:
             RefutationImpact: Typed result with ``hypothesis_ids`` (direct
                 hypotheses), ``hypothesis_ancestors`` (transitive ancestors
-                excluding direct hypotheses), and ``implicit_assumptions``
-                (full assumption chain). All fields are empty sets if the
-                prediction does not exist.
+                excluding direct hypotheses), ``implicit_assumptions`` (full
+                assumption chain), and ``dependent_hypotheses`` and
+                ``dependent_predictions`` (what else rests on the direct
+                hypotheses). All fields are empty sets if the prediction does
+                not exist.
         """
         pred = self.predictions.get(pid)
         if pred is None:
@@ -388,12 +391,18 @@ class EpistemicGraph:
                 implicit_assumptions=set(),
             )
         ancestors: set[HypothesisId] = set()
+        hypotheses: set[HypothesisId] = set()
+        predictions: set[PredictionId] = set()
         for cid in pred.hypothesis_ids:
-            ancestors.update(self.hypothesis_lineage(cid))
+            ancestors |= self.hypothesis_lineage(cid)
+            hypotheses |= self.hypotheses_depending_on_hypothesis(cid)
+            predictions |= self.predictions_depending_on_hypothesis(cid)
         return RefutationImpact(
             hypothesis_ids=pred.hypothesis_ids.copy(),
             hypothesis_ancestors=ancestors - pred.hypothesis_ids,
             implicit_assumptions=self.prediction_implicit_assumptions(pid),
+            dependent_hypotheses=hypotheses - pred.hypothesis_ids,
+            dependent_predictions=predictions - {pid},
         )
 
     def assumption_support_status(self, aid: AssumptionId) -> AssumptionSupportStatus:
@@ -855,12 +864,7 @@ class EpistemicGraph:
         """
         if sep.id in self.pairwise_separations:
             raise DuplicateIdError(f"PairwiseSeparation {sep.id} already exists")
-        if sep.group_a == sep.group_b:
-            raise BrokenReferenceError("Pairwise separation requires two distinct groups")
-        if sep.group_a not in self.independence_groups:
-            raise BrokenReferenceError(f"Group {sep.group_a} does not exist")
-        if sep.group_b not in self.independence_groups:
-            raise BrokenReferenceError(f"Group {sep.group_b} does not exist")
+        self._check_separation(sep)
         new = self._copy()
         new.pairwise_separations[sep.id] = copy.deepcopy(sep)
         return new
@@ -1587,12 +1591,7 @@ class EpistemicGraph:
         """
         if new_sep.id not in self.pairwise_separations:
             raise BrokenReferenceError(f"PairwiseSeparation {new_sep.id} does not exist")
-        if new_sep.group_a == new_sep.group_b:
-            raise BrokenReferenceError("Pairwise separation requires two distinct groups")
-        if new_sep.group_a not in self.independence_groups:
-            raise BrokenReferenceError(f"Group {new_sep.group_a} does not exist")
-        if new_sep.group_b not in self.independence_groups:
-            raise BrokenReferenceError(f"Group {new_sep.group_b} does not exist")
+        self._check_separation(new_sep)
         new = self._copy()
         new.pairwise_separations[new_sep.id] = copy.deepcopy(new_sep)
         return new
@@ -1714,9 +1713,8 @@ class EpistemicGraph:
         ]
         blocking_preds = self._linking("hypothesis", cid, "prediction", "hypothesis_ids")
         if blocking_hypotheses or blocking_preds:
-            raise BrokenReferenceError(
-                f"Hypothesis {cid} is still referenced by "
-                f"hypotheses {blocking_hypotheses} and predictions {blocking_preds}"
+            raise _still_referenced(
+                f"Hypothesis {cid}", hypotheses=blocking_hypotheses, predictions=blocking_preds
             )
         hypothesis = self.hypotheses[cid]
         new = self._copy()
@@ -1765,10 +1763,9 @@ class EpistemicGraph:
             if a_id != aid
         ]
         if blocking_hypotheses or blocking_preds or blocking_assumptions:
-            raise BrokenReferenceError(
-                f"Assumption {aid} is still referenced by "
-                f"hypotheses {blocking_hypotheses}, predictions {blocking_preds}, "
-                f"assumptions {blocking_assumptions}"
+            raise _still_referenced(
+                f"Assumption {aid}", hypotheses=blocking_hypotheses, predictions=blocking_preds,
+                assumptions=blocking_assumptions,
             )
         new = self._copy()
         del new.assumptions[aid]
@@ -1796,9 +1793,7 @@ class EpistemicGraph:
             raise BrokenReferenceError(f"Parameter {pid} does not exist")
         blocking_analyses = self._linking("parameter", pid, "analysis", "uses_parameters")
         if blocking_analyses:
-            raise BrokenReferenceError(
-                f"Parameter {pid} is still used by analyses {blocking_analyses}"
-            )
+            raise _still_referenced(f"Parameter {pid}", analyses=blocking_analyses)
         new = self._copy()
         del new.parameters[pid]
         new._unlink("parameter", pid)
@@ -1826,9 +1821,8 @@ class EpistemicGraph:
         blocking_hypotheses = self._linking("analysis", anid, "hypothesis", "analyses")
         blocking_preds = self._linking("analysis", anid, "prediction", "analyses")
         if blocking_hypotheses or blocking_preds:
-            raise BrokenReferenceError(
-                f"Analysis {anid} is still referenced by "
-                f"hypotheses {blocking_hypotheses} and predictions {blocking_preds}"
+            raise _still_referenced(
+                f"Analysis {anid}", hypotheses=blocking_hypotheses, predictions=blocking_preds
             )
         analysis = self.analyses[anid]
         new = self._copy()
@@ -1861,12 +1855,11 @@ class EpistemicGraph:
             "independence_group", gid, "prediction", "independence_group"
         )
         blocking_seps = self._linking(
-            "independence_group", gid, "pairwise_separation", "group_a", "group_b"
+            "independence_group", gid, "pairwise_separation", "group_a", "group_b", "others"
         )
         if blocking_preds or blocking_seps:
-            raise BrokenReferenceError(
-                f"IndependenceGroup {gid} is still referenced by "
-                f"predictions {blocking_preds} and separations {blocking_seps}"
+            raise _still_referenced(
+                f"IndependenceGroup {gid}", predictions=blocking_preds, separations=blocking_seps
             )
         new = self._copy()
         del new.independence_groups[gid]
@@ -2459,6 +2452,14 @@ class EpistemicGraph:
             if upstream:
                 stack.extend(upstream.depends_on)
 
+    def _check_separation(self, separation: PairwiseSeparation) -> None:
+        """Raise unless a separation is of at least two groups, all of which exist."""
+        if separation.group_a == separation.group_b:
+            raise BrokenReferenceError("Pairwise separation requires two distinct groups")
+        for gid in sorted(separation.groups):
+            if gid not in self.independence_groups:
+                raise BrokenReferenceError(f"Group {gid} does not exist")
+
     def _linking(self, resource: str, identifier: str, owner: str, *names: str) -> list[str]:
         """Return the IDs of the ``owner`` records whose ``names`` link to a record.
 
@@ -2495,6 +2496,14 @@ class EpistemicGraph:
         copied._last_sequence = self._last_sequence
         copied.overview = self.overview
         return copied
+
+
+def _still_referenced(what: str, **owners: list[str]) -> BrokenReferenceError:
+    """Return the refusal to remove something, naming what still links to it by kind."""
+    held = " and ".join(f"{kind} {', '.join(ids)}" for kind, ids in owners.items() if ids)
+    return BrokenReferenceError(
+        f"{what} is still referenced by {held}. Remove these links first, or keep it"
+    )
 
 
 # Domain exceptions live in errors.py. Imported at the top of this module.

@@ -109,6 +109,7 @@ class _Maker:
             a, b = self.chance.sample(groups, 2)
             self.add("add_pairwise_separation", PairwiseSeparation(
                 id=f"PS-{i}", group_a=a, group_b=b, basis="different data",
+                others=set(random.Random(f"others {i}").choices(groups, k=2)) if self.calm else set(),
             ))
 
     def prediction(self, i: int | str) -> None:

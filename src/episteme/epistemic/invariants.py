@@ -39,7 +39,7 @@ from .types import (
     Severity,
     ObjectiveStatus,
 )
-from .model import Prediction
+from .model import Experiment, Prediction
 from .codec import COLLECTIONS
 from .ports import EpistemicGraphPort
 from . import links
@@ -54,9 +54,10 @@ _GROUPED = "~hypothesis_ids"
 def _separated(graph: EpistemicGraphPort, a: str, b: str) -> bool:
     """Whether a pairwise separation says why groups ``a`` and ``b`` are independent."""
     return any(
-        {separation.group_a, separation.group_b} == {a, b}
+        {a, b} <= separation.groups
         for sid in links.ids(graph, ("independence_group", a), "~group_a", "pairwise_separation")
         | links.ids(graph, ("independence_group", a), "~group_b", "pairwise_separation")
+        | links.ids(graph, ("independence_group", a), "~others", "pairwise_separation")
         if (separation := graph.pairwise_separations[sid])
     )
 
@@ -168,8 +169,9 @@ def validate_tier_constraints(graph: EpistemicGraphPort, only: Scope | None = No
     independence_group=("member_predictions:independence_group",),
     hypothesis=(
         ":", f"{_GROUPED}:independence_group,status",
-        f"{_GROUPED}.independence_group.~group_a:group_a,group_b",
-        f"{_GROUPED}.independence_group.~group_b:group_a,group_b",
+        f"{_GROUPED}.independence_group.~group_a:group_a,group_b,others",
+        f"{_GROUPED}.independence_group.~group_b:group_a,group_b,others",
+        f"{_GROUPED}.independence_group.~others:group_a,group_b,others",
     ),
 )
 def validate_independence_semantics(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
@@ -184,7 +186,7 @@ def validate_independence_semantics(graph: EpistemicGraphPort, only: Scope | Non
     2. **Separation completeness** (CRITICAL): Where predictions about the
        same hypothesis belong to different groups, they are about to be
        counted as separate evidence for it, so each pair of these groups must
-       have a ``PairwiseSeparation`` that says why. Groups that never bear on
+       be covered by a ``PairwiseSeparation`` that says why. Groups that never bear on
        the same hypothesis need none, and superseded predictions do not count.
 
     Args:
@@ -221,13 +223,16 @@ def validate_independence_semantics(graph: EpistemicGraphPort, only: Scope | Non
                     Severity.CRITICAL,
                     f"hypotheses/{hid}",
                     f"Predictions in {a} and {b} both bear on this hypothesis, and nothing says "
-                    f"why they are independent: a pairwise_separation of {a} and {b} is missing",
+                    f"why they are independent: a pairwise_separation of {a} and {b} is missing "
+                    f"(one can cover more groups, as its 'others')",
                 ))
 
     return findings
 
 
-@reads(pairwise_separation=("group_a.~independence_group:observations", "group_b.~independence_group:observations"))
+@reads(pairwise_separation=tuple(
+    f"{group}.~independence_group:observations" for group in ("group_a", "group_b", "others")
+))
 def validate_separated_evidence(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
     """Check that groups said to be independent do not rest on the same data.
 
@@ -236,21 +241,22 @@ def validate_separated_evidence(graph: EpistemicGraphPort, only: Scope | None = 
         only: Only these records, or ``None`` for all of them (see ``scope.each``).
 
     Returns:
-        list[Finding]: WARNING for each ``PairwiseSeparation`` between groups
+        list[Finding]: WARNING for each two groups in a ``PairwiseSeparation``
             whose predictions share an observation.
     """
     findings: list[Finding] = []
     for psid, separation in each(graph, "pairwise_separation", only):
-        shared = sorted(
-            _observations_in(graph, separation.group_a) & _observations_in(graph, separation.group_b)
-        )
-        if shared:
-            findings.append(Finding(
-                Severity.WARNING,
-                f"pairwise_separations/{psid}",
-                f"{separation.group_a} and {separation.group_b} are recorded as independent, "
-                f"but {', '.join(shared)} bears on predictions in both",
-            ))
+        seen = {gid: _observations_in(graph, gid) for gid in separation.groups}
+        for a, b in combinations(dict.fromkeys(
+            [separation.group_a, separation.group_b, *sorted(separation.others)]
+        ), 2):
+            if shared := sorted(seen[a] & seen[b]):
+                findings.append(Finding(
+                    Severity.WARNING,
+                    f"pairwise_separations/{psid}",
+                    f"{a} and {b} are recorded as independent, "
+                    f"but {', '.join(shared)} bears on predictions in both",
+                ))
     return findings
 
 
@@ -1659,16 +1665,20 @@ def validate_experiment_coverage(graph: EpistemicGraphPort, only: Scope | None =
     return findings
 
 
-@reads(experiment=("replicate_of:status,predictions_tested",))
+@reads(experiment=(
+    "replicate_of:status,predictions_tested", "predictions_tested:hypothesis_ids",
+    "replicate_of.predictions_tested:hypothesis_ids",
+))
 def validate_replicate_coherence(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
     """Flag replication relationships that are structurally incoherent.
 
     - A replicate that points to an ``ABANDONED`` parent experiment is
       suspicious: if the original was abandoned, replicating it is
       unlikely to be intentional. Severity: WARNING.
-    - A replicate whose ``predictions_tested`` set shares no overlap
-      with its parent's ``predictions_tested`` is likely a misconfigured
-      link. Severity: WARNING.
+    - A replicate that tests neither the predictions of its parent nor others
+      about the same hypotheses is likely a misconfigured link. An independent
+      replication has predictions of its own, in a group of their own.
+      Severity: WARNING.
 
     Args:
         graph: The epistemic graph to validate.
@@ -1696,14 +1706,23 @@ def validate_replicate_coherence(graph: EpistemicGraphPort, only: Scope | None =
             exp.predictions_tested
             and parent.predictions_tested
             and not (exp.predictions_tested & parent.predictions_tested)
+            and not (_behind(graph, exp) & _behind(graph, parent))
         ):
             findings.append(Finding(
                 Severity.WARNING,
                 f"experiments/{eid}",
-                f"Replicate {eid} shares no predictions_tested with parent "
-                f"{exp.replicate_of} — check replicate_of link",
+                f"Said to replicate {exp.replicate_of}, but tests other predictions, "
+                f"about other hypotheses",
             ))
     return findings
+
+
+def _behind(graph: EpistemicGraphPort, experiment: Experiment) -> set[HypothesisId]:
+    """The hypotheses that an experiment's predictions follow from."""
+    return {
+        hid for pid in experiment.predictions_tested if pid in graph.predictions
+        for hid in graph.predictions[pid].hypothesis_ids
+    }
 
 
 VALIDATORS = (

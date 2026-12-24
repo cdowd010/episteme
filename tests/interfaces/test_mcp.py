@@ -121,7 +121,8 @@ def test_describe_leads_from_overview_to_fields(agent):
     assert "refutation_impact" in overview["queries"]
     for resource in overview["resources"]:
         fields = agent.describe(resource=resource)["data"]["fields"]
-        assert fields["id"]["required"]
+        assert "required" not in fields["id"]
+        assert overview["resources"][resource]
 
 
 def test_reads(ran):
@@ -151,6 +152,47 @@ def test_history_shows_what_changed(ran):
     assert latest[0]["who"] == "bot-1"
     assert ran.history(agent_id="nobody")["data"]["count"] == 0
     assert ran.history(id="nope")["status"] == "error"
+
+
+def test_history_is_short_unless_asked_for_in_full(ran):
+    ran.register(resource="hypothesis", fields={
+        "id": "H-2", "statement": "word " * 100, "notes": "n" * 500, "scope": "lakes",
+    })
+    ran.set(resource="hypothesis", id="H-2", fields={"notes": "m" * 500})
+    reply = ran.history(id="H-2")
+    changed, registered = reply["data"]["items"]
+    assert "`full` shows everything" in reply["message"]
+    assert set(registered["changes"]) <= {"statement", "status"}
+    assert registered["changes"]["statement"][1] == ("word " * 20) + "…"
+    assert changed["changes"]["notes"] == ["n" * 100 + "…", "m" * 100 + "…"]
+    whole = ran.history(id="H-2", full=True)
+    assert "full" not in whole["message"]
+    assert whole["data"]["items"][1]["changes"]["scope"] == [None, "lakes"]
+    assert whole["data"]["items"][0]["changes"]["notes"][1] == "m" * 500
+
+
+def test_a_run_takes_the_hash_of_the_file_it_came_from(ran, tmp_path):
+    def result(**fields):
+        reply = ran.record_run(
+            analysis_id="AN-1", result=1.0, description="d", predictions=["P-1"], **fields,
+        )
+        assert reply["status"] == "ok"
+        said = [f["message"] for f in reply.get("findings", [])]
+        held = ran.get(resource="analysis", id="AN-1")["data"]["resource"]
+        return held.get("last_result_sha"), any("git_sha" in message for message in said)
+
+    assert result() == (None, True)
+    (tmp_path / "fit.py").write_text("print(1)")
+    first, complains = result()
+    assert first.startswith("sha256:") and not complains
+    (tmp_path / "fit.py").write_text("print(2)")
+    second, _ = result()
+    assert second.startswith("sha256:") and second != first
+    assert result(git_sha="abc1234")[0] == "abc1234"
+    (tmp_path.parent / "outside.py").write_text("x")
+    ran.register(resource="analysis", fields={"id": "AN-2", "path": "../outside.py"})
+    ran.record_run(analysis_id="AN-2", result=1.0, description="d2", predictions=["P-1"])
+    assert "last_result_sha" not in ran.get(resource="analysis", id="AN-2")["data"]["resource"]
 
 
 def test_validate_filters_by_severity_but_counts_everything(ran):
@@ -382,6 +424,15 @@ def test_making_the_same_change_again_goes_through(ran, other):
     other.set(resource="hypothesis", id="H-1", fields={"notes": "a"})
     change = {"resource": "hypothesis", "id": "H-1", "fields": {"notes": "b"}}
     assert [ran.set(**change)["status"] for _ in range(2)] == ["conflict", "ok"]
+
+
+def test_a_dry_run_does_not_count_as_having_written(ran):
+    assert ran.get(resource="hypothesis", id="H-1")["status"] == "ok"
+    change = {"resource": "hypothesis", "id": "H-1", "fields": {"notes": "mine"}}
+    assert ran.set(**change)["changed"]
+    tried = ran.set(resource="hypothesis", id="H-1", fields={"notes": "other"}, dry_run=True)
+    assert not tried["changed"] and "Dry run" in tried["message"]
+    assert ran.set(resource="hypothesis", id="H-1", fields={"notes": "third"})["changed"]
 
 
 def test_what_was_seen_and_changed_since_is_not_replaced(ran, other):

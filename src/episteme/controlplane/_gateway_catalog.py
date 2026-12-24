@@ -60,20 +60,18 @@ class QuerySpec:
     """Metadata describing a named read-only query exposed by the gateway.
 
     Each entry in ``QUERY_SPECS`` maps a caller-facing query name to the
-    concrete ``EpistemicGraphPort`` method that implements it, and declares
-    which parameters must be coerced to typed entity IDs before dispatch.
+    concrete ``EpistemicGraphPort`` method that implements it.
 
     Attributes:
         method_name: Name of the ``EpistemicGraphPort`` method to call,
             e.g. ``"hypothesis_lineage"``.
-        parameter_resources: Mapping of parameter name to resource key.
-            Every parameter is required, and is an ID coerced to its type
-            before the call. For example ``{"cid": "hypothesis"}`` means the ``cid``
-            parameter should be coerced to a ``HypothesisId``.
+        takes: The resource whose ID it takes, e.g. ``"hypothesis"``.
+        answers: What it returns, in one sentence.
     """
 
     method_name: str
-    parameter_resources: dict[str, str]
+    takes: str
+    answers: str
 
 
 RESOURCE_SPECS: dict[str, ResourceSpec] = {
@@ -154,37 +152,39 @@ Covers all built-in entity types. The gateway resolves operations
 
 
 QUERY_SPECS: dict[str, QuerySpec] = {
-    "hypothesis_lineage": QuerySpec("hypothesis_lineage", {"cid": "hypothesis"}),
-    "assumption_lineage": QuerySpec("assumption_lineage", {"cid": "hypothesis"}),
-    "prediction_implicit_assumptions": QuerySpec(
-        "prediction_implicit_assumptions",
-        {"pid": "prediction"},
-    ),
-    "refutation_impact": QuerySpec("refutation_impact", {"pid": "prediction"}),
-    "assumption_support_status": QuerySpec(
-        "assumption_support_status",
-        {"aid": "assumption"},
-    ),
-    "predictions_depending_on_hypothesis": QuerySpec(
-        "predictions_depending_on_hypothesis",
-        {"cid": "hypothesis"},
-    ),
-    "hypotheses_depending_on_hypothesis": QuerySpec(
-        "hypotheses_depending_on_hypothesis",
-        {"cid": "hypothesis"},
-    ),
-    "hypotheses_using_assumption": QuerySpec(
-        "hypotheses_using_assumption",
-        {"aid": "assumption"},
-    ),
-    "parameter_impact": QuerySpec("parameter_impact", {"pid": "parameter"}),
+    spec.method_name: spec for spec in (
+        QuerySpec("hypothesis_lineage", "hypothesis", "Every hypothesis it is derived from."),
+        QuerySpec("assumption_lineage", "hypothesis", "Every assumption it rests on."),
+        QuerySpec(
+            "prediction_implicit_assumptions", "prediction",
+            "Every assumption it rests on, also by way of its hypotheses.",
+        ),
+        QuerySpec(
+            "refutation_impact", "prediction",
+            "What its refutation calls into question, and what else would fall along with that.",
+        ),
+        QuerySpec(
+            "assumption_support_status", "assumption", "What rests on it, and what tests it.",
+        ),
+        QuerySpec(
+            "predictions_depending_on_hypothesis", "hypothesis",
+            "Every prediction that follows from it, or from what is built on it.",
+        ),
+        QuerySpec(
+            "hypotheses_depending_on_hypothesis", "hypothesis", "Every hypothesis built on it.",
+        ),
+        QuerySpec("hypotheses_using_assumption", "assumption", "The hypotheses that name it."),
+        QuerySpec(
+            "parameter_impact", "parameter",
+            "The analyses, hypotheses and predictions that a change of its value affects.",
+        ),
+    )
 }
 """Mapping of query names to their ``QuerySpec`` descriptors.
 
-Each entry declares a named read-only query that the gateway exposes
-via ``Gateway.query(query_type, **params)``. Parameters listed in
-``QuerySpec.parameter_resources`` are coerced to typed entity IDs
-before the underlying graph method is invoked.
+Each entry declares a named read-only query that the gateway exposes via
+``Gateway.query(query_type, **params)``. A query takes the ID of one record, as
+the parameter named after its resource.
 """
 
 

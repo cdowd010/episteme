@@ -14,7 +14,7 @@ import re
 from types import UnionType
 from typing import Any, Union, get_args, get_origin, get_type_hints
 
-from ._gateway_catalog import QUERY_SPECS
+from ._gateway_catalog import QUERY_SPECS, RESOURCE_SPECS
 from ..epistemic.codec import get_entity_class, reference_fields, serialize_value
 from ..epistemic.types import (
     ASSUMPTION_TRANSITIONS,
@@ -71,14 +71,24 @@ def describe_resource(resource: str) -> dict[str, object]:
     return description
 
 
+def describe_resources() -> dict[str, str]:
+    """Return what each resource is for, in one sentence."""
+    return {
+        resource: (getdoc(get_entity_class(resource)) or "").partition("\n")[0]
+        for resource in sorted(RESOURCE_SPECS)
+    }
+
+
 def describe_queries() -> dict[str, dict[str, str]]:
     """Describe the named queries.
 
     Returns:
-        dict[str, dict[str, str]]: Maps each query name to its parameters,
-            and each parameter to the resource whose ID it takes.
+        dict[str, dict[str, str]]: For each query, the resource whose ID it
+            ``takes``, as the parameter of that name, and what it ``answers``.
     """
-    return {name: dict(spec.parameter_resources) for name, spec in QUERY_SPECS.items()}
+    return {
+        name: {"takes": spec.takes, "answers": spec.answers} for name, spec in QUERY_SPECS.items()
+    }
 
 
 def _describe_fields(cls: type, references: dict[str, str]) -> dict[str, dict[str, object]]:
@@ -91,6 +101,8 @@ def _describe_fields(cls: type, references: dict[str, str]) -> dict[str, dict[st
             info["refers_to"] = references[f.name]
         if "managed_by" in f.metadata:
             info["managed_by"] = f.metadata["managed_by"]
+        elif f.name == "id":
+            info["default"] = "made from what it says. A short, telling one is better"
         elif "defaults_to" in f.metadata:
             info["default"] = f.metadata["defaults_to"]
         elif f.default is MISSING and f.default_factory is MISSING:
@@ -137,4 +149,4 @@ def _describe_type(annotation: object) -> dict[str, object]:
     return {"type": names[annotation]}
 
 
-__all__ = ["describe_queries", "describe_resource"]
+__all__ = ["describe_queries", "describe_resource", "describe_resources"]

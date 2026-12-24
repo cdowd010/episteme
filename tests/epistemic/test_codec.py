@@ -84,6 +84,7 @@ def test_every_id_field_is_recognised_as_a_reference():
     assert reference_fields("hypothesis")["parameter_constraints"] == "parameter"
     assert reference_fields("pairwise_separation") == {
         "group_a": "independence_group", "group_b": "independence_group",
+        "others": "independence_group",
     }
 
 

@@ -217,6 +217,79 @@ def test_apply_accepts_what_is_only_valid_together():
     assert [item["resource_type"] for item in result.data["items"]][-1] == "pairwise_separation"
 
 
+def test_one_separation_can_cover_every_group_and_a_refusal_stays_short():
+    gw = make()
+    ok(gw.register("hypothesis", {"id": "H-1", "statement": "h"}))
+    groups = [f"G-{number}" for number in range(10)]
+    steps = [
+        {"verb": "register", "resource": "independence_group", "payload": {"id": gid, "label": gid}}
+        for gid in groups
+    ] + [
+        {"verb": "register", "resource": "prediction", "payload": {
+            "id": f"P-{gid}", "observable": "y", "predicted": 1, "independence_group": gid,
+            "hypothesis_ids": ["H-1"]}}
+        for gid in groups
+    ]
+    refused = gw.apply(steps)
+    assert refused.status == "BLOCKED" and "and 42 more" in refused.message
+    assert len(refused.message) < 1000 and "'others'" in refused.message
+    first, second, *others = groups
+    separation = {"verb": "register", "resource": "pairwise_separation", "payload": {
+        "id": "S-1", "group_a": first, "group_b": second, "others": others, "basis": "ten labs"}}
+    ok(gw.apply([*steps, separation]))
+
+
+def test_a_dry_run_says_that_nothing_was_saved(gw):
+    one = gw.register("hypothesis", {"statement": "z"}, dry_run=True)
+    several = gw.apply([
+        {"verb": "register", "resource": "hypothesis", "payload": {"statement": "z"}},
+    ], dry_run=True)
+    for result in (one, several):
+        assert result.status == "ok" and not result.changed
+        assert result.message.startswith("Dry run, nothing was saved: ")
+
+
+@pytest.mark.parametrize("status, says", [
+    ("pending", "P-1 was pending and is superseded now"),
+    ("refuted", "P-1 stays refuted: that verdict is final"),
+])
+def test_what_is_superseded_is_told(gw, status, says):
+    if status != "pending":
+        ok(gw.set("prediction", "P-1", {"status": status, "observed": 3}))
+    result = ok(gw.register("prediction", {
+        "id": "P-2", "observable": "y", "predicted": 2, "hypothesis_ids": ["H-1"],
+        "supersedes": "P-1",
+    }))
+    assert says in result.message
+
+
+def test_a_refusal_to_remove_names_only_what_is_in_the_way(gw):
+    result = gw.remove("hypothesis", "H-1")
+    assert "still referenced by predictions P-1." in result.message
+    assert "[]" not in result.message and "hypotheses" not in result.message
+
+
+def test_a_refutation_reaches_what_else_rests_on_the_hypothesis(gw):
+    ok(gw.register("hypothesis", {"id": "H-0", "statement": "deeper"}))
+    ok(gw.set("hypothesis", "H-1", {"depends_on": ["H-0"]}))
+    ok(gw.register("hypothesis", {"id": "H-2", "statement": "built on it", "depends_on": ["H-1"]}))
+    for pid, hid in (("P-2", "H-1"), ("P-3", "H-2"), ("P-0", "H-0")):
+        ok(gw.register("prediction", {
+            "id": pid, "observable": "y", "predicted": 1, "hypothesis_ids": [hid],
+        }))
+    impact = ok(gw.query("refutation_impact", prediction="P-1")).data["result"]
+    assert impact["hypothesis_ids"] == ["H-1"] and impact["hypothesis_ancestors"] == ["H-0"]
+    assert impact["dependent_hypotheses"] == ["H-2"]
+    assert impact["dependent_predictions"] == ["P-2", "P-3"]
+
+
+def test_queries_take_an_id_by_its_resource_or_by_its_old_name(gw):
+    for name in ("prediction", "pid"):
+        assert ok(gw.query("refutation_impact", **{name: "P-1"})).data["result"]
+    refused = gw.query("refutation_impact", hypothesis="H-1")
+    assert refused.status == "error" and "takes prediction=<prediction ID>" in refused.message
+
+
 @pytest.mark.parametrize("mutations", [[], [{"verb": "register"}], [{"verb": "explode", "resource": "hypothesis"}]])
 def test_apply_reports_malformed_input(gw, mutations):
     assert gw.apply(mutations).status == "error"
@@ -287,7 +360,9 @@ def test_editing_a_prediction_does_not_claim_its_rationale():
 def test_describe_covers_every_resource_and_query(gw):
     overview = gw.describe().data
     assert set(overview["resources"]) == set(ENTITY_TYPES)
-    assert overview["queries"]["parameter_impact"] == {"pid": "parameter"}
+    assert all(overview["resources"].values())
+    impact = overview["queries"]["parameter_impact"]
+    assert impact["takes"] == "parameter" and "affects" in impact["answers"]
     for resource, cls in ENTITY_TYPES.items():
         described = gw.describe(resource).data
         assert set(described["fields"]) == set(cls.__dataclass_fields__)
@@ -312,7 +387,8 @@ def test_every_field_is_explained(gw):
 
 def test_described_choices_are_accepted(gw):
     fields = gw.describe("prediction").data["fields"]
-    assert fields["id"]["required"] and "required" not in fields["notes"]
+    assert fields["observable"]["required"] and "required" not in fields["notes"]
+    assert "required" not in fields["id"] and "made from" in fields["id"]["default"]
     assert "managed_by" in fields["observations"]
     assert fields["hypothesis_ids"]["refers_to"] == "hypothesis"
     for tier in fields["tier"]["choices"]:

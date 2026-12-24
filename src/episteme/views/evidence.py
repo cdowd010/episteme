@@ -25,6 +25,7 @@ from ..epistemic.ports import EpistemicGraphPort
 from ..epistemic.types import (
     AnalysisId,
     AssumptionId,
+    AssumptionStatus,
     ConfidenceTier,
     Criticality,
     EvidenceKind,
@@ -127,6 +128,7 @@ class AssumptionDetail:
         tested_by: Prediction IDs that explicitly test this assumption.
         direct: Whether the hypothesis directly references this
             assumption (as opposed to inheriting it transitively).
+        status: Whether it still holds, as far as anyone knows.
     """
 
     id: AssumptionId
@@ -134,6 +136,7 @@ class AssumptionDetail:
     criticality: Criticality
     tested_by: list[PredictionId] = field(default_factory=list)
     direct: bool = True
+    status: AssumptionStatus = AssumptionStatus.ACTIVE
 
 
 @dataclass
@@ -189,6 +192,8 @@ class EvidenceSummary:
             with criticality and test coverage.
         analyses: Linked analyses with staleness flags.
         objectives: Motivating objectives.
+        retracted_foundations: Hypotheses it is derived from that have been
+            retracted.
     """
 
     hypothesis_id: HypothesisId
@@ -201,6 +206,7 @@ class EvidenceSummary:
     assumptions: list[AssumptionDetail] = field(default_factory=list)
     analyses: list[AnalysisDetail] = field(default_factory=list)
     objectives: list[ObjectiveDetail] = field(default_factory=list)
+    retracted_foundations: list[HypothesisId] = field(default_factory=list)
 
 
 # ── Builder ──────────────────────────────────────────────────────
@@ -284,6 +290,7 @@ def evidence_summary(
                 criticality=assumption.criticality,
                 tested_by=sorted(assumption.tested_by),
                 direct=aid in direct_aids,
+                status=assumption.status,
             )
         )
 
@@ -321,6 +328,11 @@ def evidence_summary(
         assumptions=assumption_details,
         analyses=analysis_details,
         objectives=objective_details,
+        retracted_foundations=sorted(
+            parent for parent in graph.hypothesis_lineage(hid)
+            if (found := graph.hypotheses.get(parent)) is not None
+            and found.status == HypothesisStatus.RETRACTED
+        ),
     )
 
 
@@ -331,12 +343,19 @@ def describe_evidence(summary: EvidenceSummary) -> str:
         summary: The evidence for the hypothesis.
 
     Returns:
-        str: What its own predictions show, then those of derived hypotheses.
+        str: What its own predictions show, then those of derived hypotheses,
+            then what it rests on that no longer holds.
     """
     text = _in_words(summary.own, _independence_in_words(summary)) or "no predictions"
     text = text[0].upper() + text[1:] + "."
     inherited = _in_words(summary.inherited)
-    return f"{text} Hypotheses that depend on it: {inherited}." if inherited else text
+    if inherited:
+        text += f" Hypotheses that depend on it: {inherited}."
+    shaky = [f"{hid} (retracted)" for hid in summary.retracted_foundations] + [
+        f"{assumption.id} ({assumption.status.value})" for assumption in summary.assumptions
+        if assumption.status in (AssumptionStatus.FALSIFIED, AssumptionStatus.QUESTIONED)
+    ]
+    return f"{text} Rests on {', '.join(shaky)}." if shaky else text
 
 
 # ── Private helpers ───────────────────────────────────────────────

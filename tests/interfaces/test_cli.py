@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 import subprocess
 import sys
 
@@ -386,12 +388,40 @@ def test_init_keeps_the_settings_there_are(tmp_path):
 ])
 def test_init_sets_up_claude_code(tmp_path, monkeypatch, uvx, command, args):
     from episteme.interfaces.cli import app
-    monkeypatch.setattr(app.shutil, "which", lambda name: uvx if name == "uvx" else None)
+    monkeypatch.setattr(app.shutil, "which", lambda name, path=None: uvx if name == "uvx" else None)
     result = run("init", str(tmp_path), "--claude")
     assert result.exit_code == 0 and "Created .mcp.json" in result.output
     assert "Claude Code will ask" in result.output
     config = json.loads((tmp_path / ".mcp.json").read_text())
     assert config == {"mcpServers": {"episteme": {"command": command, "args": args}}}
+
+
+def test_what_only_this_environment_has_is_started_by_its_full_path(tmp_path, monkeypatch):
+    """Claude Code is not started in the environment that is active here."""
+    from episteme.interfaces.cli import app
+    here, elsewhere = tmp_path / "venv" / "bin", tmp_path / "usr" / "bin"
+    for folder in (here, elsewhere):
+        folder.mkdir(parents=True)
+        suffix = ".exe" if sys.platform == "win32" else ""
+        (folder / f"episteme-mcp{suffix}").write_text("")
+        (folder / f"episteme-mcp{suffix}").chmod(0o755)
+    monkeypatch.setattr(app.sys, "executable", str(here / "python"))
+
+    monkeypatch.setenv("PATH", str(here))
+    result = run("init", str(tmp_path / "a"), "--claude")
+    server = json.loads((tmp_path / "a" / ".mcp.json").read_text())["mcpServers"]["episteme"]
+    assert Path(server["command"]).parent == here
+    assert "full path" in result.output
+
+    monkeypatch.setenv("PATH", os.pathsep.join([str(here), str(elsewhere)]))
+    result = run("init", str(tmp_path / "b"), "--claude")
+    server = json.loads((tmp_path / "b" / ".mcp.json").read_text())["mcpServers"]["episteme"]
+    assert server["command"] == "episteme-mcp" and "full path" not in result.output
+
+
+def test_init_says_what_comes_next(tmp_path):
+    assert "Next: write down a first hypothesis" in run("init", str(tmp_path)).output
+    assert "Next" not in run("init", str(tmp_path)).output
 
 
 def test_init_adds_to_the_servers_claude_code_has_and_leaves_its_own(tmp_path):

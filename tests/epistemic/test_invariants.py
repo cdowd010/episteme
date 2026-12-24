@@ -1182,49 +1182,30 @@ def test_replicate_of_active_parent_no_finding():
     assert findings == []
 
 
-def test_replicate_disjoint_predictions_warns():
-    """Replicate with no overlapping predictions_tested should warn."""
-    from episteme.epistemic.model import Experiment, ExperimentId
-    from episteme.epistemic.invariants import validate_replicate_coherence
+@pytest.mark.parametrize("tested, says", [
+    ({"P-A"}, False),
+    ({"P-A2"}, False),      # an independent replication, with predictions of its own
+    ({"P-B"}, True),
+])
+def test_a_replicate_has_to_be_about_what_the_original_was_about(tested, says):
     from episteme.epistemic.graph import EpistemicGraph
+    from episteme.epistemic.invariants import validate_replicate_coherence
+    from episteme.epistemic.model import Experiment, Hypothesis
 
     graph = EpistemicGraph()
-    # Need two predictions to make them disjoint; reuse conftest fixture won't work
-    # so build a minimal standalone graph
-    from episteme.epistemic.model import (
-        Hypothesis, HypothesisId, Prediction, PredictionId
-    )
-    graph = graph.register_hypothesis(
-        Hypothesis(id=HypothesisId("H-A"), statement="H A")
-    )
-    graph = graph.register_hypothesis(
-        Hypothesis(id=HypothesisId("H-B"), statement="H B")
-    )
-    graph = graph.register_prediction(
-        Prediction(id=PredictionId("P-A"), observable="x", predicted=1,
-                   hypothesis_ids={HypothesisId("H-A")})
-    )
-    graph = graph.register_prediction(
-        Prediction(id=PredictionId("P-B"), observable="y", predicted=2,
-                   hypothesis_ids={HypothesisId("H-B")})
-    )
-    graph = graph.register_experiment(
-        Experiment(
-            id=ExperimentId("EXP-001"),
-            title="Original",
-            predictions_tested={PredictionId("P-A")},
+    for hid in ("H-A", "H-B"):
+        graph = graph.register_hypothesis(Hypothesis(id=hid, statement=hid))
+    for pid, hid in (("P-A", "H-A"), ("P-A2", "H-A"), ("P-B", "H-B")):
+        graph = graph.register_prediction(
+            Prediction(id=pid, observable="x", predicted=1, hypothesis_ids={hid})
         )
-    )
     graph = graph.register_experiment(
-        Experiment(
-            id=ExperimentId("EXP-002"),
-            title="Replicate — wrong predictions",
-            replicate_of=ExperimentId("EXP-001"),
-            predictions_tested={PredictionId("P-B")},  # disjoint
-        )
+        Experiment(id="EXP-1", title="Original", predictions_tested={"P-A"})
+    ).register_experiment(
+        Experiment(id="EXP-2", title="Again", replicate_of="EXP-1", predictions_tested=tested)
     )
     findings = validate_replicate_coherence(graph)
-    assert any("no predictions_tested" in f.message for f in findings)
+    assert any("about other hypotheses" in f.message for f in findings) is says
 
 
 # ── validate_coverage ────────────────────────────────────────────

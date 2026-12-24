@@ -30,6 +30,7 @@ from episteme.epistemic.model import (
     ObjectiveStatus,
 )
 from episteme.epistemic.types import (
+    AssumptionStatus,
     ConfidenceTier,
     Criticality,
     EvidenceKind,
@@ -305,3 +306,19 @@ def test_independence_is_put_into_words(groups, words):
         separations=[("G-1", "G-2")],
     )
     assert describe_evidence(evidence_summary(graph, "H-0")) == words
+
+
+def test_what_it_rests_on_that_no_longer_holds_is_said():
+    graph = EpistemicGraph().register_assumption(
+        Assumption("A-1", "calibrated", AssumptionType.EMPIRICAL)
+    ).register_hypothesis(Hypothesis("H-1", "base")).register_hypothesis(
+        Hypothesis("H-2", "built on it", depends_on={"H-1"}, assumptions={"A-1"})
+    )
+    before = evidence_summary(graph, "H-2")
+    assert "Rests on" not in describe_evidence(before) and before.retracted_foundations == []
+    graph = graph.transition_assumption("A-1", AssumptionStatus.QUESTIONED)
+    graph = graph.transition_hypothesis("H-1", HypothesisStatus.RETRACTED)
+    after = evidence_summary(graph, "H-2")
+    assert after.retracted_foundations == ["H-1"]
+    assert [found.status for found in after.assumptions] == [AssumptionStatus.QUESTIONED]
+    assert describe_evidence(after).endswith("Rests on H-1 (retracted), A-1 (questioned).")

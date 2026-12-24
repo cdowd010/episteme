@@ -139,7 +139,9 @@ _COLUMNS: dict[str, dict[str, Callable]] = {
     },
     "pairwise_separations": {
         "ID": lambda s: _text(s.id),
-        "Between": lambda s: f"{_text(s.group_a)} and {_text(s.group_b)}",
+        "Between": lambda s: " and ".join(
+            _text(gid) for gid in dict.fromkeys([s.group_a, s.group_b, *sorted(s.others)])
+        ),
         "Why they are independent": lambda s: _text(s.basis),
     },
     "objectives": {
