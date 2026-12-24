@@ -16,9 +16,7 @@ from itertools import combinations
 
 from . import _invariants_adjudication
 from .criteria import checkable
-from .evidence import (
-    ADJUDICATED, awaiting_review, current_review, evidence_drift, stale_parameters,
-)
+from .evidence import ADJUDICATED, evidence_drift, stale_parameters
 from .types import (
     AssumptionId,
     AssumptionStatus,
@@ -46,6 +44,7 @@ from .codec import COLLECTIONS
 from .ports import EpistemicGraphPort
 from . import links
 from .links import CONDITIONED, RESTING_ON
+from .reviews import TARGETS, awaiting_review, decided_alone, objections
 from .scope import Check, Scope, affected, changed, each, reads
 
 _GROUPED = "~hypothesis_ids"
@@ -1283,43 +1282,49 @@ def validate_adjudication_rationale(graph: EpistemicGraphPort, only: Scope | Non
     return findings
 
 
-@reads(prediction=("observations",))
+@reads(prediction=("observations", "~prediction"))
 def validate_independence_of_adjudication(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
-    """Flag verdicts that only the party who recorded the evidence has looked at.
+    """Flag verdicts that nobody but whoever decided them has looked at.
 
     Self-attestation is weaker than an independent reading of the same
     evidence. This surfaces the pattern without blocking it, until someone
-    else reviews the verdict (see ``evidence.awaiting_review``). Only the
-    decisive statuses (CONFIRMED, REFUTED) are checked; STRESSED is
-    explicitly provisional.
+    else reviews the verdict (see ``reviews.awaiting_review``).
 
-    Severity: WARNING.
+    Severity: WARNING if whoever decided it also recorded all of the evidence
+    it cites, INFO if others did.
 
     Args:
         graph: The epistemic graph to validate.
         only: Only these records, or ``None`` for all of them (see ``scope.each``).
 
     Returns:
-        list[Finding]: One WARNING per such verdict. The message is the same
-            for all verdicts by one party, so that they can be listed together.
+        list[Finding]: One per such verdict. The message is the same for all
+            verdicts by one party, so that they can be listed together.
     """
-    return [
-        Finding(
-            Severity.WARNING,
+    findings: list[Finding] = []
+    for pid, pred in each(graph, "prediction", only):
+        author = awaiting_review(graph, pred)
+        if author is None:
+            continue
+        alone = decided_alone(graph, pred)
+        findings.append(Finding(
+            Severity.WARNING if alone else Severity.INFO,
             f"predictions/{pid}",
             f"Decided by {author!r}, who also recorded all of the evidence: "
-            f"awaits review by someone else",
-        )
-        for pid, pred in each(graph, "prediction", only)
-        if (author := awaiting_review(graph, pred)) is not None
-    ]
+            f"awaits review by someone else" if alone else
+            f"Decided by {author!r}: awaits review by someone else",
+        ))
+    return findings
 
 
-@reads(prediction=())
-def validate_review_disagreements(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
-    """Flag verdicts that a reviewer disagrees with.
+@reads(
+    prediction=("~prediction",), hypothesis=("~hypothesis",), assumption=("~assumption",),
+)
+def validate_open_objections(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+    """Flag verdicts, hypotheses and assumptions that someone objects to.
 
-    The finding stays until the verdict changes, which also ends the review.
+    The finding stays until whoever objected withdraws it, or what they object
+    to gives way (see ``reviews.is_open``). An answer does not close it.
 
     Severity: WARNING.
 
@@ -1328,16 +1333,19 @@ def validate_review_disagreements(graph: EpistemicGraphPort, only: Scope | None 
         only: Only these records, or ``None`` for all of them (see ``scope.each``).
 
     Returns:
-        list[Finding]: One WARNING per verdict, with the reviewer's reason.
+        list[Finding]: One WARNING per objection, with the reason for it.
     """
     return [
         Finding(
             Severity.WARNING,
-            f"predictions/{pid}",
-            f"{review.by!r} disagrees with this verdict: {review.note}",
+            f"{COLLECTIONS[resource]}/{identifier}",
+            f"{review.by or 'Someone'} objects"
+            + (f" ({review.id})" if review.id else "") + f": {review.note}"
+            + (f". {review.replied_by or 'Someone'} replied: {review.reply}" if review.reply else ""),
         )
-        for pid, pred in each(graph, "prediction", only)
-        if (review := current_review(pred)) is not None and not review.agrees
+        for resource in TARGETS
+        for identifier, _ in each(graph, resource, only)
+        for review in objections(graph, resource, identifier)
     ]
 
 
@@ -1732,7 +1740,7 @@ VALIDATORS = (
     validate_experiment_coverage,
     validate_replicate_coherence,
     validate_independence_of_adjudication,
-    validate_review_disagreements,
+    validate_open_objections,
     validate_stale_analyses,
     *_invariants_adjudication.VALIDATORS,
 )

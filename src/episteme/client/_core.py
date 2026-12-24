@@ -16,7 +16,7 @@ from ..controlplane.gateway import Gateway, GatewayResult, Mutation
 from ..controlplane.validate import validate_project
 from ..epistemic.codec import deserialize_entity
 from ..epistemic.errors import EpistemicError, TransactionConflictError
-from ..epistemic.model import Acceptance, Analysis, Prediction
+from ..epistemic.model import Acceptance, Analysis, Review
 from ..epistemic.ports import (
     EpistemicGraphPort,
     GraphRepository,
@@ -438,23 +438,25 @@ class _EpistemeClientCore:
 
     def review(
         self,
-        prediction_id: str,
+        identifier: str,
         *,
         agree: bool,
         note: str | None = None,
+        resource: str | None = None,
         dry_run: bool = False,
-    ) -> ClientResult[Prediction]:
-        """Review someone else's verdict on a prediction.
+    ) -> ClientResult[Review]:
+        """Say what you make of someone else's verdict, or object to a hypothesis or assumption.
 
         Needs the session's ``agent_id``, which must not be that of whoever
-        decided the verdict or recorded its evidence. A note is required to
-        disagree, and for agents also to agree. The review lapses when the
-        verdict changes.
+        decided the verdict or recorded the evidence it cites. A note is
+        required to disagree, and for agents also to agree. A review of a
+        verdict no longer counts once that changes. ``resource`` is only
+        needed if the ID stands for two things.
         """
         result = self._invoke_gateway(
-            self._gateway.review, prediction_id, agree, note, dry_run=dry_run
+            self._gateway.review, identifier, agree, note, resource=resource, dry_run=dry_run
         )
-        return self._handle_resource_result("prediction", result)
+        return self._handle_resource_result("review", result)
 
     def accept(
         self, finding: Finding | str, reason: str, *, dry_run: bool = False

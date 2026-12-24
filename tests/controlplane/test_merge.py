@@ -122,6 +122,40 @@ def test_the_same_id_used_twice_keeps_both(base):
     assert evidence_drift(graph, prediction.adjudication_rationale) == []
 
 
+def test_what_was_tested_is_renamed_along(base):
+    def theirs(client):
+        client.register_assumption("A-2", "theirs", type="empirical")
+        client.register_hypothesis("H-2", "theirs", assumptions=["A-2"])
+        client.register_prediction("P-2", "y", 1, hypothesis_ids=["H-2"], observed=5, status="refuted",
+                                   adjudication_rationale="t")
+
+    def ours(client):
+        client.register_hypothesis("H-2", "ours")
+        client.register_assumption("A-2", "ours", type="empirical")
+
+    _, graph = merged(base, ours, theirs)
+    assert graph.predictions["P-2"].grounds == {
+        "H-2-2": {"statement": "theirs", "assumptions": ["A-2-2"]}}
+
+
+def test_reviews_from_both_sides_are_kept(base):
+    client = session(base)
+    client.set_prediction("P-1", status="confirmed", observed=1, adjudication_rationale={
+        "text": "t", "evidence_refs": ["O-1"], "authored_by": "ana"})
+
+    def reviewed(name):
+        def work(client):
+            by = ep.connect(graph=client.gateway.graph, agent_id=name)
+            by.review("P-1", agree=True)
+            client.gateway.adopt(by.gateway.graph)
+        return work
+
+    outcome, graph = merged(client.gateway.graph, reviewed("ben"), reviewed("cy"))
+    assert not outcome.conflicts
+    assert {r.id: (r.by, r.prediction) for r in graph.reviews.values()} == {
+        "R-P-1": ("ben", "P-1"), "R-P-1-2": ("cy", "P-1")}
+
+
 def test_renaming_does_not_hide_that_evidence_was_edited(base):
     def theirs(client):
         client.register_observation("O-2", "d", 5, "2026-01-01", predictions=["P-1"])

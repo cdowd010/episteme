@@ -24,8 +24,9 @@ from ..epistemic.evidence import (
     has_evidence,
     tests_decided,
 )
-from ..epistemic.model import Analysis, Hypothesis, Observation, Prediction
+from ..epistemic.model import Analysis, Hypothesis, Observation, Prediction, Review
 from ..epistemic.ports import EpistemicGraphPort
+from ..epistemic.reviews import TARGETS, objections
 from ..epistemic.types import MeasurementRegime, ObservationStatus, PredictionStatus
 
 RESULT_ALONE = "Use record_run to record a result, together with the observation it gave"
@@ -37,6 +38,7 @@ def objection(
     after: EpistemicGraphPort,
     mutation: Mutation,
     identifier: str,
+    agent: str | None,
 ) -> str | None:
     """Say why an agent may not make a change, or ``None`` if it may.
 
@@ -45,6 +47,7 @@ def objection(
         after: The graph with the change.
         mutation: What was asked for.
         identifier: ID of the entity concerned.
+        agent: Who is asking.
 
     Returns:
         str | None: What is wrong, and what to do instead.
@@ -54,6 +57,17 @@ def objection(
     forged = _claims_authorship(mutation)
     if forged:
         return forged
+    if mutation.resource == "review":
+        return _judge_review(
+            before.reviews.get(identifier), after.reviews.get(identifier), agent
+        )
+    if mutation.verb == "remove" and mutation.resource in TARGETS:
+        raised = [review.id for review in objections(before, mutation.resource, identifier)]
+        if raised:
+            return (
+                f"Someone objects to {identifier} ({', '.join(raised)}), so it stays on record. "
+                f"If they are right, use `transition`"
+            )
     judge = _JUDGES.get(mutation.resource)
     if judge is None:
         return None
@@ -213,6 +227,24 @@ def _too_close(prediction: Prediction) -> bool:
         prediction.status == PredictionStatus.INCONCLUSIVE
         and result is not None and result.met is None
     )
+
+
+def _judge_review(old: Review, new: Review | None, agent: str | None) -> str | None:
+    """Object to closing or rewriting what someone else said."""
+    if new is None:
+        return f"Review {old.id} stays on record. Whoever gave it can withdraw it"
+    if old.by == agent:
+        return None if old.reply == new.reply else (
+            "The reply is for whoever your review concerns. Say more in the 'note'"
+        )
+    if (old.note, old.status) != (new.note, new.status):
+        return (
+            f"Only {old.by!r}, who gave it, or a person can change or withdraw review {old.id}. "
+            f"You can answer it: `set` its 'reply'"
+        )
+    if old.reply is not None and old.reply != new.reply and old.replied_by != agent:
+        return f"{old.replied_by or 'Someone'} replied to {old.id} already. Leave that as it is"
+    return None
 
 
 def _judge_observation(

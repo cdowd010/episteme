@@ -14,7 +14,7 @@ from typing import get_type_hints
 
 from episteme.epistemic.codec import COLLECTIONS, reference_fields
 from episteme.epistemic.errors import EpistemicError
-from episteme.epistemic.evidence import pin_evidence, verdict_hash
+from episteme.epistemic.evidence import pin_evidence
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.links import BACKLINKS
 from episteme.epistemic.model import (
@@ -205,12 +205,21 @@ class _Maker:
             observed_uncertainty=self.maybe(0.05),
             adjudication_rationale=pin_evidence(self.graph, rationale),
         )
-        if self.chance.random() < 0.4:
-            judged = replace(judged, review=Review(
-                by=self.chance.choice(PEOPLE), agrees=self.chance.random() < 0.5,
-                date=date(2026, 2, 1), verdict=verdict_hash(judged), note="looked",
-            ))
         self.add("update_prediction", judged)
+        if self.chance.random() < 0.4:
+            self.review(self.chance.randint(0, 99), prediction=pid)
+
+    def review(self, i: int, **about) -> None:
+        """Say something about a verdict, a hypothesis or an assumption."""
+        if not about:
+            name, attr = self.chance.choice([
+                ("prediction", "predictions"), ("hypothesis", "hypotheses"), ("assumption", "assumptions"),
+            ])
+            about = {name: self.one(attr, 0)}
+        self.add("register_review", Review(
+            f"R-{i}", agrees="prediction" in about and self.chance.random() < 0.5, note="looked",
+            by=self.chance.choice(PEOPLE), date=date(2026, 2, 1), reply=self.maybe("no", 0.3), **about,
+        ))
 
 
 def random_graph(seed: int, size: int = 6) -> EpistemicGraph:
@@ -244,6 +253,7 @@ def random_graph(seed: int, size: int = 6) -> EpistemicGraph:
     for i in range(size // 2):
         maker.discovery(i)
         maker.dead_end(i)
+        maker.review(100 + i)
     if maker.chance.random() < 0.3:
         maker.scene(0)
     for pid in maker.chance.sample(sorted(maker.graph.predictions), len(maker.graph.predictions) // 5):
@@ -274,6 +284,10 @@ def hand_edited(graph: EpistemicGraph, chance: random.Random) -> EpistemicGraph:
         pid = chance.choice(list(edited.predictions))
         pred = edited.predictions[pid]
         move = chance.random()
+        conditional = [p for p, held in edited.predictions.items() if held.conditional_on]
+        if 0.5 <= move < 0.7 and conditional:
+            pid = chance.choice(conditional)
+            pred = edited.predictions[pid]
         if move < 0.1:
             resource = chance.choice([r for r, attr in COLLECTIONS.items() if getattr(edited, attr)])
             _cut(edited, resource, chance.choice(list(getattr(edited, COLLECTIONS[resource]))))

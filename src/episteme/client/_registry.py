@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from datetime import date
 
 from ._types import ClientResult, listed
-from ..epistemic.model import Acceptance, DeadEnd, Discovery, Objective
+from ..epistemic.model import Acceptance, DeadEnd, Discovery, Objective, Review
 from ..epistemic.types import (
     DeadEndStatus,
     DiscoveryStatus,
@@ -15,7 +15,7 @@ from ..epistemic.types import (
 
 
 class _EpistemeClientRegistryHelpers:
-    """Typed helpers for objectives, discoveries, dead ends, and acceptances."""
+    """Typed helpers for objectives, discoveries, dead ends, acceptances, and reviews."""
 
     # ── Objective ────────────────────────────────────────────────────
 
@@ -240,6 +240,39 @@ class _EpistemeClientRegistryHelpers:
     def remove_acceptance(self, identifier: str, *, dry_run: bool = False) -> ClientResult[Acceptance]:
         """Withdraw an acceptance, so that the finding is open again."""
         return self.remove("acceptance", identifier, dry_run=dry_run)
+
+    # ── Review ───────────────────────────────────────────────────────
+
+    def get_review(self, identifier: str) -> ClientResult[Review]:
+        return self.get("review", identifier)
+
+    def list_reviews(self, **filters: object) -> ClientResult[list[Review]]:
+        return self.list("review", **filters)
+
+    def set_review(
+        self, identifier: str, *, dry_run: bool = False, **payload: object
+    ) -> ClientResult[Review]:
+        """Change the ``note`` or the ``reply``. Give another ``review`` to change what it says."""
+        return self.set("review", identifier, dry_run=dry_run, **payload)
+
+    def transition_review(
+        self, identifier: str, new_status: object, *, dry_run: bool = False
+    ) -> ClientResult[Review]:
+        return self.transition("review", identifier, new_status, dry_run=dry_run)
+
+    def remove_review(self, identifier: str, *, dry_run: bool = False) -> ClientResult[Review]:
+        """Remove a review given by mistake. Use ``withdraw_review`` for one that no longer holds."""
+        return self.remove("review", identifier, dry_run=dry_run)
+
+    def reply_to_review(
+        self, identifier: str, reply: str, *, dry_run: bool = False
+    ) -> ClientResult[Review]:
+        """Answer a review. An objection stays open until whoever raised it withdraws it."""
+        return self.set("review", identifier, dry_run=dry_run, reply=reply)
+
+    def withdraw_review(self, identifier: str, *, dry_run: bool = False) -> ClientResult[Review]:
+        """Take back a review. That closes an objection."""
+        return self.transition("review", identifier, "withdrawn", dry_run=dry_run)
 
 
 __all__ = ["_EpistemeClientRegistryHelpers"]

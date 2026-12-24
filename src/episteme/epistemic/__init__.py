@@ -30,6 +30,7 @@ from .model import (
     Parameter,
     Prediction,
     Objective,
+    Review,
 )
 from .types import (
     AcceptanceId,
@@ -66,6 +67,8 @@ from .types import (
     ObjectiveId,
     ObjectiveKind,
     ObjectiveStatus,
+    ReviewId,
+    ReviewStatus,
 )
 from .errors import (
     BrokenReferenceError,
@@ -81,16 +84,16 @@ __all__ = [
     # types
     "HypothesisId", "AssumptionId", "PredictionId", "ObjectiveId", "DiscoveryId",
     "AnalysisId", "IndependenceGroupId", "ParameterId", "DeadEndId",
-    "PairwiseSeparationId", "ObservationId", "ExperimentId", "AcceptanceId",
+    "PairwiseSeparationId", "ObservationId", "ExperimentId", "AcceptanceId", "ReviewId",
     "Severity", "Finding", "ConfidenceTier", "EvidenceKind", "MeasurementRegime",
     "PredictionStatus", "DeadEndStatus", "HypothesisStatus", "ObjectiveStatus", "ObjectiveKind", "DiscoveryStatus",
     "ObservationStatus", "ExperimentStatus", "Criticality", "AssumptionStatus",
-    "AssumptionType", "HypothesisType", "HypothesisCategory",
+    "AssumptionType", "HypothesisType", "HypothesisCategory", "ReviewStatus",
     "RefutationImpact", "AssumptionSupportStatus", "ParameterImpact",
     # model
     "Hypothesis", "Assumption", "Prediction", "Objective", "IndependenceGroup",
     "PairwiseSeparation", "Analysis", "Discovery", "DeadEnd", "Parameter",
-    "Observation", "Experiment", "Acceptance", "AdjudicationRationale",
+    "Observation", "Experiment", "Acceptance", "Review", "AdjudicationRationale",
     # graph
     "EpistemicGraph", "EpistemicError", "DuplicateIdError", "BrokenReferenceError",
     "CycleError", "InvariantViolation", "TransactionConflictError",

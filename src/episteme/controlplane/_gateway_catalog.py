@@ -141,6 +141,10 @@ RESOURCE_SPECS: dict[str, ResourceSpec] = {
         author_path=("accepted_by",),
         brief=("finding", "source", "reason"),
     ),
+    "review": ResourceSpec(
+        "R", "reviews", "register_review", "update_review", "remove_review", "transition_review",
+        brief=("note", "agrees", "by", "prediction", "hypothesis", "assumption", "status"),
+    ),
 }
 """Mapping of canonical resource keys to their ``ResourceSpec`` descriptors.
 

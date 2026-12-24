@@ -294,7 +294,7 @@ def _ids(value: object) -> set[str]:
 
 def _own(key: str, fields: Fields) -> Fields:
     """Return the fields that the graph does not maintain by itself."""
-    managed = managed_fields(_resource(key))
+    managed = set(managed_fields(_resource(key))) - {"by"}      # who gave a review is part of it
     return {name: value for name, value in fields.items() if name not in managed}
 
 

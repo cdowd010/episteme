@@ -44,6 +44,9 @@ DeadEndId = NewType("DeadEndId", str)
 AcceptanceId = NewType("AcceptanceId", str)
 """Nominal identifier for an :class:`~episteme.epistemic.model.Acceptance`."""
 
+ReviewId = NewType("ReviewId", str)
+"""Nominal identifier for a :class:`~episteme.epistemic.model.Review`."""
+
 PairwiseSeparationId = NewType("PairwiseSeparationId", str)
 """Nominal identifier for a :class:`~episteme.epistemic.model.PairwiseSeparation`."""
 
@@ -412,6 +415,19 @@ class AssumptionStatus(Enum):
     RETIRED = "retired"
 
 
+class ReviewStatus(Enum):
+    """Whether a review still says what the one who gave it thinks.
+
+    STANDING:
+        It does. Default state.
+    WITHDRAWN:
+        It no longer does. An objection is closed that way.
+    """
+
+    STANDING = "standing"
+    WITHDRAWN = "withdrawn"
+
+
 class Criticality(Enum):
     """How load-bearing an assumption is within the epistemic graph.
 
@@ -545,6 +561,12 @@ OBJECTIVE_TRANSITIONS: dict[ObjectiveStatus, frozenset[ObjectiveStatus]] = {
     ObjectiveStatus.SUPERSEDED: frozenset(),    # terminal
     ObjectiveStatus.ACHIEVED: frozenset(),      # terminal
     ObjectiveStatus.INFEASIBLE: frozenset(),    # terminal
+}
+
+
+REVIEW_TRANSITIONS: dict[ReviewStatus, frozenset[ReviewStatus]] = {
+    ReviewStatus.STANDING: frozenset({ReviewStatus.WITHDRAWN}),
+    ReviewStatus.WITHDRAWN: frozenset(),        # terminal: give a new one
 }
 
 

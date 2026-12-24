@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 import copy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from enum import Enum
 from typing import TYPE_CHECKING
@@ -29,6 +29,7 @@ from .model import (
     Parameter,
     Prediction,
     Objective,
+    Review,
 )
 from ._layers import Layer
 from .codec import COLLECTIONS
@@ -37,6 +38,7 @@ from .evidence import (
     prediction_terms,
 )
 from .links import CONDITIONED, RESTING_ON, forward_fields, ids, linkers
+from .reviews import TARGETS, target_of, verdict_hash
 from .errors import (
     BrokenReferenceError,
     CycleError,
@@ -72,6 +74,8 @@ from .types import (
     RefutationImpact,
     ObjectiveId,
     ObjectiveStatus,
+    ReviewId,
+    ReviewStatus,
     PREDICTION_TRANSITIONS,
     HYPOTHESIS_TRANSITIONS,
     OBJECTIVE_TRANSITIONS,
@@ -80,6 +84,7 @@ from .types import (
     DISCOVERY_TRANSITIONS,
     DEAD_END_TRANSITIONS,
     EXPERIMENT_TRANSITIONS,
+    REVIEW_TRANSITIONS,
 )
 
 
@@ -122,6 +127,7 @@ class EpistemicGraph:
         experiments: Registry of all experiments, keyed by ``ExperimentId``.
         acceptances: Registry of findings accepted as they are, keyed by
             ``AcceptanceId``.
+        reviews: Registry of reviews and objections, keyed by ``ReviewId``.
         version: Monotonically increasing integer, incremented by the
             repository on each successful save. Zero for in-memory webs.
             Used for optimistic concurrency control when multiple sessions
@@ -143,6 +149,7 @@ class EpistemicGraph:
     observations: dict[ObservationId, Observation] = field(default_factory=dict)
     experiments: dict[ExperimentId, Experiment] = field(default_factory=dict)
     acceptances: dict[AcceptanceId, Acceptance] = field(default_factory=dict)
+    reviews: dict[ReviewId, Review] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         for resource, attr in COLLECTIONS.items():
@@ -911,6 +918,121 @@ class EpistemicGraph:
             raise BrokenReferenceError(f"Acceptance {acid} does not exist")
         new = self._copy()
         del new.acceptances[acid]
+        return new
+
+    def register_review(self, review: Review) -> EpistemicGraph:
+        """Record what someone makes of a verdict, a hypothesis or an assumption.
+
+        Args:
+            review: The record. Must have a unique ``id``, and name what it is
+                about in ``prediction``, ``hypothesis`` or ``assumption``.
+
+        Returns:
+            EpistemicGraph: A new graph instance containing the review, along
+                with the verdict it is of.
+
+        Raises:
+            DuplicateIdError: If ``review.id`` already exists.
+            BrokenReferenceError: If what it is about does not exist.
+            InvariantViolation: If it is about nothing or several things, about
+                a prediction without a verdict, agrees with something other
+                than a verdict, or objects without saying why.
+        """
+        if review.id in self.reviews:
+            raise DuplicateIdError(f"Review {review.id} already exists")
+        about = [name for name in TARGETS if getattr(review, name) is not None]
+        if len(about) != 1:
+            raise InvariantViolation(
+                f"Review {review.id} has to name what it is about: one of {', '.join(TARGETS)}"
+            )
+        resource, identifier = target_of(review)
+        self._check_refs_exist({identifier}, getattr(self, COLLECTIONS[resource]), resource)
+        if not review.agrees and not (review.note or "").strip():
+            raise InvariantViolation("Say why you disagree: give a note")
+        stored = copy.deepcopy(review)
+        if resource == "prediction":
+            prediction = self.predictions[identifier]
+            if prediction.status not in ADJUDICATED:
+                raise InvariantViolation(
+                    f"{identifier} has no verdict to review: it is {prediction.status.value}"
+                )
+            stored.verdict = verdict_hash(prediction)
+            stored.verdict_status = prediction.status.value
+        elif review.agrees:
+            raise InvariantViolation(
+                f"{identifier} can only be objected to: agreeing with "
+                f"{'a hypothesis' if resource == 'hypothesis' else 'an assumption'} "
+                f"is no evidence for it"
+            )
+        new = self._copy()
+        new.reviews[review.id] = stored
+        return new
+
+    def update_review(self, new_review: Review) -> EpistemicGraph:
+        """Replace a review's note, status or reply.
+
+        Args:
+            new_review: The updated record. Must have the same ``id`` as an
+                existing one, and be about the same thing.
+
+        Returns:
+            EpistemicGraph: A new graph instance with the updated review.
+
+        Raises:
+            BrokenReferenceError: If the review does not exist.
+            InvariantViolation: If it would be about something else, or the
+                transition is not allowed.
+        """
+        if new_review.id not in self.reviews:
+            raise BrokenReferenceError(f"Review {new_review.id} does not exist")
+        old = self.reviews[new_review.id]
+        self._check_status_change(old, new_review, REVIEW_TRANSITIONS, "review")
+        fixed = (*TARGETS, "agrees")
+        if any(getattr(old, name) != getattr(new_review, name) for name in fixed):
+            raise InvariantViolation(
+                f"What review {old.id} is about, and whether it agrees, cannot be changed: "
+                f"give a new review"
+            )
+        new = self._copy()
+        new.reviews[old.id] = replace(
+            new_review, verdict=old.verdict, verdict_status=old.verdict_status,
+        )
+        return new
+
+    def transition_review(self, rid: ReviewId, new_status: ReviewStatus) -> EpistemicGraph:
+        """Withdraw a review.
+
+        Args:
+            rid: The review ID to transition.
+            new_status: The new status to assign.
+
+        Returns:
+            EpistemicGraph: A new graph instance with the updated status.
+
+        Raises:
+            BrokenReferenceError: If the review does not exist.
+            InvariantViolation: If the transition is not allowed.
+        """
+        if rid not in self.reviews:
+            raise BrokenReferenceError(f"Review {rid} does not exist")
+        return self.update_review(replace(self.reviews[rid], status=new_status))
+
+    def remove_review(self, rid: ReviewId) -> EpistemicGraph:
+        """Remove a review.
+
+        Args:
+            rid: The review ID to remove.
+
+        Returns:
+            EpistemicGraph: A new graph instance without the review.
+
+        Raises:
+            BrokenReferenceError: If the review does not exist.
+        """
+        if rid not in self.reviews:
+            raise BrokenReferenceError(f"Review {rid} does not exist")
+        new = self._copy()
+        del new.reviews[rid]
         return new
 
     def transition_prediction(
@@ -2192,6 +2314,9 @@ class EpistemicGraph:
             if name not in forward_fields(owner):
                 continue
             registry = getattr(self, COLLECTIONS[owner])
+            if owner == "review":       # there is nothing left for it to be about
+                del registry[owner_id]
+                continue
             entity = registry[owner_id] = copy.deepcopy(registry[owner_id])
             linked = getattr(entity, name)
             if isinstance(linked, set):

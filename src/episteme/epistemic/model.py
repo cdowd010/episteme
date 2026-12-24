@@ -42,6 +42,8 @@ from .types import (
     ObjectiveId,
     ObjectiveKind,
     ObjectiveStatus,
+    ReviewId,
+    ReviewStatus,
 )
 
 BACKLINK = {"managed_by": "the graph, from the entities that link here"}
@@ -50,11 +52,11 @@ BACKLINK = {"managed_by": "the graph, from the entities that link here"}
 SEQUENCE = {"managed_by": "the graph, when the entity is registered"}
 """Field metadata marking the place of an entity in the order of registration."""
 
-REVIEWED = {
-    "managed_by": "reviews: `episteme review`, or the review tool",
-    "in_history": True,
-}
-"""Metadata of a field that only a review writes, and that the history shows."""
+GIVEN = {"managed_by": "reviews: `episteme review`, or the review tool"}
+"""Metadata of a field that is filled in when a review is given or answered."""
+
+PAST = {"managed_by": "version 0.3. Reviews are records of their own now", "in_history": True}
+"""Metadata of a field that is read in older records, and no longer written."""
 
 TODAY = {"defaults_to": "today"}
 """Metadata of a date that is today's unless one is given."""
@@ -84,20 +86,15 @@ class AdjudicationRationale:
 
 
 @dataclass
-class Review:
-    """A second party's reading of a prediction's verdict.
-
-    It counts for as long as the verdict is the one that was reviewed. A new
-    status, observed value or rationale, or another wording of the claim,
-    makes it lapse.
+class EarlierReview:
+    """A review as version 0.3 kept it, with the prediction. ``Review`` took its place.
 
     Attributes:
-        by: Who reviewed it. Someone other than whoever decided it or
-            recorded its evidence.
+        by: Who reviewed it.
         agrees: Whether they agree with the verdict.
         date: When.
         verdict: A hash of the verdict as it was reviewed.
-        note: Why, in their own words. Required to disagree.
+        note: Why, in their own words.
     """
     by: str
     agrees: bool
@@ -347,7 +344,7 @@ class Prediction:
         sequence: Place in the order in which predictions and observations
             were registered. Shows whether a prediction came before the
             observation it is judged by.
-        review: A second party's reading of the verdict, if there is one.
+        review: A review from before they were records of their own.
     """
     id: PredictionId
     observable: str
@@ -387,7 +384,7 @@ class Prediction:
     )
     withdrawn_observations: set[str] = field(default_factory=set, metadata=BACKLINK)
     sequence: int | None = field(default=None, metadata=SEQUENCE)
-    review: Review | None = field(default=None, metadata=REVIEWED)
+    review: EarlierReview | None = field(default=None, metadata=PAST)
 
 
 @dataclass
@@ -445,6 +442,48 @@ class PairwiseSeparation:
     group_a: IndependenceGroupId
     group_b: IndependenceGroupId
     basis: str
+
+
+@dataclass
+class Review:
+    """What someone else makes of a verdict, a hypothesis or an assumption.
+
+    A verdict can be agreed with or objected to. The review is of the verdict
+    as it was, and no longer counts once that changes. A hypothesis or an
+    assumption can only be objected to, since agreeing with one proves
+    nothing. An objection stays open until whoever raised it withdraws it, the
+    verdict is another one, or the hypothesis or assumption is given up.
+
+    Attributes:
+        id: Unique identifier (e.g. ``"R-P-001"``).
+        agrees: Whether they agree.
+        note: Why, in their own words. Required to disagree.
+        prediction: ID of the prediction whose verdict it is about.
+        hypothesis: ID of the hypothesis it is about.
+        assumption: ID of the assumption it is about. Exactly one of the
+            three is given.
+        status: ``STANDING``, or ``WITHDRAWN`` by the one who gave it.
+        reply: What whoever it concerns has to say to it. Does not close it.
+        by: Who gave it. For a verdict, someone other than whoever decided it
+            or recorded the evidence it cites.
+        replied_by: Who replied.
+        date: When.
+        verdict: A hash of the verdict that was reviewed.
+        verdict_status: What that verdict was, e.g. ``"confirmed"``.
+    """
+    id: ReviewId
+    agrees: bool
+    note: str | None = None
+    prediction: PredictionId | None = None
+    hypothesis: HypothesisId | None = None
+    assumption: AssumptionId | None = None
+    status: ReviewStatus = ReviewStatus.STANDING
+    reply: str | None = None
+    by: str | None = field(default=None, metadata=GIVEN)
+    replied_by: str | None = field(default=None, metadata=GIVEN)
+    date: date | None = field(default=None, metadata=GIVEN)
+    verdict: str | None = field(default=None, metadata=GIVEN)
+    verdict_status: str | None = field(default=None, metadata=GIVEN)
 
 
 @dataclass

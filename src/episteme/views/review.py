@@ -11,14 +11,12 @@ from ..epistemic.codec import serialize_value
 from ..epistemic.criteria import Outcome, describe_predicted, outcome
 from ..epistemic.evidence import (
     ADJUDICATED,
-    awaiting_review,
     cited_ids,
-    current_review,
-    parties,
 )
 from ..epistemic.model import Prediction, Review
 from ..epistemic.overview import overview_of
 from ..epistemic.ports import EpistemicGraphPort
+from ..epistemic.reviews import counts, decided_by, is_open, parties, reviews_of
 from ..epistemic.types import PredictionId
 
 
@@ -49,7 +47,7 @@ class Verdict:
 
     Attributes:
         id: Prediction ID.
-        status: ``confirmed``, ``stressed`` or ``refuted``.
+        status: ``confirmed``, ``stressed``, ``refuted`` or ``inconclusive``.
         decided_by: Who wrote the rationale, if named.
         observable: What was measured.
         claim: What was predicted, e.g. ``"< 0.03"``.
@@ -58,7 +56,8 @@ class Verdict:
         reason: The rationale's text.
         evidence: The observations on the prediction.
         hypotheses: ID and statement of each hypothesis it follows from.
-        review: The review of this verdict, if it has had one.
+        reviews: What others made of it: reviews of this verdict, and
+            objections that are still open.
     """
 
     id: PredictionId
@@ -71,29 +70,33 @@ class Verdict:
     reason: str | None
     evidence: list[EvidenceLine] = field(default_factory=list)
     hypotheses: list[tuple[str, str]] = field(default_factory=list)
-    review: Review | None = None
+    reviews: list[Review] = field(default_factory=list)
 
 
 def review_queue(
     graph: EpistemicGraphPort, *, everything: bool = False, reviewer: str | None = None,
 ) -> list[Verdict]:
-    """Return the verdicts that are waiting for a review, by ID.
+    """Return the verdicts that are waiting for a review.
 
     Args:
         graph: The epistemic graph.
-        everything: Every verdict that has had no review, not only those that
-            the party who recorded the evidence decided alone.
-        reviewer: Leave out the verdicts this party decided or recorded
+        everything: Every verdict that has had no review, also those without
+            a name on them and those that leave the question open.
+        reviewer: Leave out the verdicts this party decided or recorded the
             evidence for, since they cannot review those.
 
     Returns:
-        list[Verdict]: In order of prediction ID.
+        list[Verdict]: First those by whoever recorded all of the evidence,
+            then the others, each in order of ID. With ``everything``, all of
+            them in order of ID.
     """
     if everything:
         waiting = sorted(
             pid for pid, prediction in graph.predictions.items()
-            if awaiting_review(graph, prediction) is not None
-            or prediction.status in ADJUDICATED and current_review(prediction) is None
+            if prediction.status in ADJUDICATED and not any(
+                counts(prediction, review) and review.by != decided_by(prediction)
+                for review in reviews_of(graph, "prediction", pid)
+            )
         )
     else:
         waiting = [note.about for note in overview_of(graph).first("awaiting_review")]
@@ -146,7 +149,10 @@ def lay_out(graph: EpistemicGraphPort, prediction: Prediction) -> Verdict:
             (hid, graph.hypotheses[hid].statement)
             for hid in sorted(prediction.hypothesis_ids) if hid in graph.hypotheses
         ],
-        review=current_review(prediction),
+        reviews=[
+            review for review in reviews_of(graph, "prediction", prediction.id)
+            if counts(prediction, review) or is_open(graph, review)
+        ],
     )
 
 

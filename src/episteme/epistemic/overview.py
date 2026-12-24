@@ -13,10 +13,11 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from .codec import COLLECTIONS
-from .evidence import awaiting_review, standing_observations
+from .evidence import standing_observations
 from .graph import EpistemicGraph
 from .invariants import VALIDATORS, compare
 from .ports import EpistemicGraphPort
+from .reviews import awaiting_review, decided_alone, is_open
 from .scope import Check, Scope, each, reads
 from .types import (
     DeadEndStatus,
@@ -100,11 +101,20 @@ def _pending(name: str, *, with_evidence: bool) -> Check:
     return listed
 
 
-@reads(prediction=("observations:recorded_by",))
+@reads(prediction=("observations:recorded_by", "~prediction"))
 def _awaiting_review(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Note]:
     return [
-        Note("awaiting_review", 0, pid) for pid, prediction in each(graph, "prediction", only)
+        Note("awaiting_review", 0 if decided_alone(graph, prediction) else 1, pid)
+        for pid, prediction in each(graph, "prediction", only)
         if awaiting_review(graph, prediction) is not None
+    ]
+
+
+@reads(review=("", "prediction:status", "hypothesis:status", "assumption:status"))
+def _objections(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Note]:
+    return [
+        Note("objections", 0, rid) for rid, review in each(graph, "review", only)
+        if is_open(graph, review)
     ]
 
 
@@ -130,12 +140,14 @@ LISTS: dict[str, Check] = {
     "awaiting_verdict": _pending("awaiting_verdict", with_evidence=True),
     "awaiting_evidence": _pending("awaiting_evidence", with_evidence=False),
     "awaiting_review": _awaiting_review,
+    "objections": _objections,
     "dead_ends": _of_status("dead_end", "dead_ends", {DeadEndStatus.ACTIVE: 0}),
     **{status.value: _of_status("prediction", status.value, {status: 0}) for status in SETTLED},
 }
 """What goes on each list, as checks that say what they read (see ``scope``).
 
-``hypotheses`` has those still in play, the active first.
+``hypotheses`` has those still in play, the active first, and
+``awaiting_review`` first the verdicts by whoever recorded all of the evidence.
 """
 
 

@@ -5,9 +5,13 @@ import pytest
 
 import episteme as ep
 from episteme.controlplane.gateway import Mutation
-from episteme.epistemic.evidence import awaiting_review, current_review, verdict_hash
-from episteme.epistemic.model import PredictionStatus
-from episteme.views.review import format_verdict, review_queue
+from episteme.epistemic.codec import content_hash, entity_to_dict
+from episteme.epistemic.evidence import prediction_terms
+from episteme.epistemic.model import EarlierReview
+from episteme.epistemic.overview import overview_of
+from episteme.epistemic.reviews import awaiting_review, counts, verdict_hash
+from episteme.epistemic.types import PredictionStatus, Severity
+from episteme.views.review import format_verdict, lay_out, review_queue
 
 AWAITS = "awaits review by someone else"
 DAY = "2026-12-01"
@@ -42,6 +46,10 @@ def prediction(client):
     return client.get_prediction("P-1").data
 
 
+def reviews(client):
+    return client.list_reviews().data
+
+
 # ── When a verdict waits ──────────────────────────────────────────
 
 
@@ -51,10 +59,23 @@ def test_a_verdict_decided_alone_waits_for_someone_else(decided):
     assert awaiting_review(client.gateway.graph, prediction(client)) == "ana"
 
 
-def test_evidence_from_someone_else_is_enough(decided):
+def test_a_verdict_on_evidence_by_others_waits_too_but_less_urgently(decided):
     with connect(decided, "ben") as ben:
         ben.register_observation("O-2", "ECE, rerun", 0.022, DAY, predictions=["P-1"])
-    assert not any(AWAITS in m for m in messages(connect(decided)))
+        [finding] = [f for f in ben.validate() if AWAITS in f.message]
+        assert finding.severity == Severity.WARNING         # the verdict does not rest on it
+    with connect(decided, "ana") as ana:
+        ana.set_prediction("P-1", adjudication_rationale={"text": "t", "evidence_refs": ["O-1", "O-2"]})
+        [finding] = [f for f in ana.validate() if AWAITS in f.message]
+        assert (finding.severity, finding.message) == (Severity.INFO, f"Decided by 'ana': {AWAITS}")
+        assert overview_of(ana.gateway.graph).count("awaiting_review") == 1
+
+
+def test_a_verdict_that_leaves_the_question_open_needs_no_review(decided):
+    with connect(decided, "ana") as ana:
+        ana.set_prediction("P-1", status="inconclusive", adjudication_rationale={
+            "text": "one seed failed", "evidence_refs": ["O-1"]})
+        assert not any(AWAITS in m for m in messages(ana))
 
 
 def test_work_done_without_names_is_not_held_up(tmp_path):
@@ -77,29 +98,140 @@ def test_a_colleague_who_agrees_settles_it(decided):
         result = ben.review("P-1", agree=True)
         assert result.status == "ok", result.message
         assert result.message == "Agreed with the verdict on 'P-1'"
-        review = result.data.review
+        review = result.data
+        assert (review.id, review.prediction) == ("R-P-1", "P-1")
         assert (review.by, review.agrees, review.note) == ("ben", True, None)
-        assert review.verdict == verdict_hash(result.data)
+        assert (review.verdict, review.verdict_status) == (verdict_hash(prediction(ben)), "confirmed")
         assert not any(AWAITS in m for m in messages(ben))
 
 
-def test_a_disagreement_stays_on_record_until_the_verdict_changes(decided):
+def test_every_review_is_kept(decided):
+    with connect(decided, "ben") as ben:
+        ben.review("P-1", agree=False, note="One seed is an outlier")
+    with connect(decided, "cy") as cy:
+        cy.review("P-1", agree=True, note="So what")
+        assert {(r.by, r.agrees) for r in reviews(cy)} == {("ben", False), ("cy", True)}
+        assert any("ben objects" in m for m in messages(cy))
+
+
+def test_a_reviewer_who_changes_their_mind_gives_another_review(decided):
+    with connect(decided, "ben") as ben:
+        first = ben.review("P-1", agree=False, note="One seed is an outlier").data
+        second = ben.review("P-1", agree=True, note="It is not").data
+        assert first.id == second.id
+        [review] = reviews(ben)
+        assert (review.agrees, review.note) == (True, "It is not")
+        assert not any("objects" in m for m in messages(ben))
+
+
+# ── Objections ────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def disputed(decided):
+    """'ben' objects to the verdict on P-1."""
     with connect(decided, "ben") as ben:
         assert ben.review("P-1", agree=False, note="One seed is an outlier").status == "ok"
-        assert "'ben' disagrees with this verdict: One seed is an outlier" in messages(ben)
-        assert not any(AWAITS in m for m in messages(ben))
-    with connect(decided, "ana") as ana:
+    return decided
+
+
+def objects(client):
+    return [m for m in messages(client) if "objects" in m]
+
+
+def test_an_objection_outlives_another_wording_of_the_reason(disputed):
+    client = connect(disputed)
+    assert objects(client) == ["ben objects (R-P-1): One seed is an outlier"]
+    assert not any(AWAITS in m for m in messages(client))
+    with connect(disputed, "ana") as ana:
         ana.set_prediction("P-1", adjudication_rationale={
             "text": "Below 0.03 on every seed, the outlier included", "evidence_refs": ["O-1"],
         })
-        found = messages(ana)
-        assert not any("disagrees" in m for m in found)
-        assert any(AWAITS in m for m in found)
+        assert objects(ana)
+        ana.set_prediction("P-1", observed_uncertainty=0.0021)
+        assert objects(ana)         # it is still the verdict that ben objects to
+        assert [n.about for n in overview_of(ana.gateway.graph).first("objections")] == ["R-P-1"]
+
+
+def test_an_objection_is_settled_by_another_verdict(disputed):
+    with connect(disputed, "ana") as ana:
+        ana.set_prediction("P-1", status="inconclusive", adjudication_rationale={
+            "text": "ben is right", "evidence_refs": ["O-1"]})
+        assert not objects(ana)
+        ana.set_prediction("P-1", status="confirmed", adjudication_rationale={
+            "text": "or not", "evidence_refs": ["O-1"]})
+        assert objects(ana)
+
+
+def test_an_objection_is_settled_by_whoever_raised_it(disputed):
+    with connect(disputed, "ben") as ben:
+        assert ben.withdraw_review("R-P-1").status == "ok"
+        assert not objects(ben)
+        assert any(AWAITS in m for m in messages(ben))
+        ben.review("P-1", agree=False, note="On second thought")
+        assert {(r.id == "R-P-1", r.status.value) for r in reviews(ben)} == \
+            {(True, "withdrawn"), (False, "standing")}
+
+
+def test_an_agent_can_answer_an_objection_but_not_close_it(disputed):
+    with connect(disputed, "ana", agent_rules=True) as ana:
+        for result in (
+            ana.withdraw_review("R-P-1"),
+            ana.set("review", "R-P-1", note="Never mind"),
+        ):
+            assert result.status == "error" and "Only 'ben', who gave it" in result.message
+        assert "stays on record" in ana.remove("review", "R-P-1").message
+        assert ana.reply_to_review("R-P-1", "It has the same seed count").status == "ok"
+        assert objects(ana) == [
+            "ben objects (R-P-1): One seed is an outlier. ana replied: It has the same seed count"]
+    with connect(disputed, "cy", agent_rules=True) as cy:
+        assert "ana replied to R-P-1 already" in cy.reply_to_review("R-P-1", "No").message
+    with connect(disputed, "ben", agent_rules=True) as ben:
+        assert "for whoever your review concerns" in ben.reply_to_review("R-P-1", "Hm").message
+        assert ben.set("review", "R-P-1", note="Two seeds are outliers").status == "ok"
+        assert ben.withdraw_review("R-P-1").status == "ok"
+
+
+def test_a_person_can_settle_an_objection(disputed):
+    with connect(disputed, "ana") as ana:
+        assert ana.withdraw_review("R-P-1").status == "ok"
+        assert not objects(ana)
+
+
+@pytest.mark.parametrize("resource, over", [("hypothesis", "retracted"), ("assumption", "falsified")])
+def test_a_hypothesis_or_an_assumption_can_be_objected_to(decided, resource, over):
+    identifier = {"hypothesis": "H-1", "assumption": "A-1"}[resource]
+    with connect(decided, "ana") as ana:
+        ana.register_assumption("A-1", "The seeds are representative", type="empirical")
+    with connect(decided, "ben") as ben:
+        assert "can only be objected to" in ben.review(identifier, agree=True, note="n").message
+        result = ben.review(identifier, agree=False, note="Not shown")
+        assert result.message == f"Objected to {identifier!r}"
+        assert getattr(result.data, resource) == identifier and result.data.verdict is None
+        assert objects(ben) == [f"ben objects (R-{identifier}): Not shown"]
+    with connect(decided, "ana", agent_rules=True) as ana:
+        # Taking away what is objected to would take the objection away too.
+        refusal = ana.remove(resource, identifier).message
+        assert "still referenced" in refusal if resource == "hypothesis" else "stays on record" in refusal
+        ana.transition(resource, identifier, over)
+        assert not objects(ana)
+
+
+def test_what_is_removed_takes_its_reviews_along(decided):
+    with connect(decided, "ana") as ana:
+        ana.register_hypothesis("H-2", "h")
+    with connect(decided, "ben") as ben:
+        ben.review("H-2", agree=False, note="n")
+        ben.remove("hypothesis", "H-2")
+        assert reviews(ben) == []
+
+
+# ── Who may not ───────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize("name, agree, note, says", [
     (None, True, "fine", "needs the name of whoever gives it"),
-    ("ana", True, "fine", "'ana' decided P-1 or recorded evidence on it"),
+    ("ana", True, "fine", "'ana' decided P-1 or recorded evidence it rests on"),
     ("ben", False, None, "Say why you disagree"),
     ("ben", False, "   ", "Say why you disagree"),
 ])
@@ -107,23 +239,25 @@ def test_a_review_is_refused(decided, name, agree, note, says):
     client = connect(decided, name)
     result = client.review("P-1", agree=agree, note=note)
     assert result.status == "error" and says in result.message
-    assert prediction(client).review is None
+    assert reviews(client) == []
 
 
 def test_evidence_recorded_by_the_reviewer_rules_them_out(decided):
     with connect(decided, "ben") as ben:
         ben.register_observation("O-2", "ECE, rerun", 0.022, DAY, predictions=["P-1"])
-        assert "recorded evidence on it" in ben.review("P-1", agree=True).message
+    with connect(decided, "ana") as ana:
+        ana.set_prediction("P-1", adjudication_rationale={"text": "t", "evidence_refs": ["O-1", "O-2"]})
+    assert "evidence it rests on" in connect(decided, "ben").review("P-1", agree=True).message
 
 
-def test_only_a_verdict_can_be_reviewed(decided):
+def test_there_has_to_be_something_to_review(decided):
     with connect(decided, "ana") as ana:
         ana.register_prediction("P-2", "ECE", "< 0.05")
         ana.register_hypothesis("H-2", "h")
     ben = connect(decided, "ben")
     assert "it is pending" in ben.review("P-2", agree=True).message
     assert "not found" in ben.review("P-9", agree=True).message.lower()
-    stray = ben.gateway.apply([Mutation("review", "hypothesis", "H-2", {"agrees": True})])
+    stray = ben.gateway.apply([Mutation("review", "analysis", "AN-1", {"agrees": True})])
     assert "Only the verdict on a prediction" in stray.message
     vague = ben.gateway.apply([Mutation("review", "prediction", "P-1", {"agrees": "yes"})])
     assert "'agrees' is true or false" in vague.message
@@ -138,7 +272,7 @@ def test_an_agent_says_why_it_agrees(decided):
 def test_a_dry_run_changes_nothing(decided):
     ben = connect(decided, "ben")
     assert ben.review("P-1", agree=True, dry_run=True).status == "ok"
-    assert prediction(ben).review is None
+    assert reviews(ben) == []
 
 
 def test_several_verdicts_are_reviewed_at_once(decided):
@@ -165,10 +299,12 @@ def test_a_review_lapses_when_the_verdict_changes_but_not_for_a_note(decided):
         ben.review("P-1", agree=True)
     with connect(decided, "ana") as ana:
         ana.set_prediction("P-1", notes="Seeds 1 to 3")
-        assert current_review(prediction(ana)) is not None
+        ana.set_prediction("P-1", adjudication_rationale={
+            "text": "Below 0.03 for each seed", "evidence_refs": ["O-1"]})
+        [review] = reviews(ana)
+        assert counts(prediction(ana), review)
         ana.set_prediction("P-1", observed=0.0205)
-        assert prediction(ana).review is not None
-        assert current_review(prediction(ana)) is None
+        assert not counts(prediction(ana), review)
         assert any(AWAITS in m for m in messages(ana))
 
 
@@ -176,6 +312,10 @@ def test_a_review_cannot_be_set_directly(decided):
     ben = connect(decided, "ben")
     result = ben.set_prediction("P-1", review={"by": "ben", "agrees": True})
     assert result.status == "error" and "review" in result.message
+    assert "Use `review`" in ben.register("review", id=None, agrees=True, prediction="P-1").message
+    ben.review("P-1", agree=True)
+    for change in ({"by": "cy"}, {"agrees": False, "note": "n"}, {"prediction": None}):
+        assert ben.set("review", "R-P-1", **change).status == "error"
 
 
 def test_the_history_shows_who_reviewed(decided):
@@ -183,7 +323,33 @@ def test_the_history_shows_who_reviewed(decided):
         ben.review("P-1", agree=False, note="Too few seeds")
     latest = connect(decided).history("P-1").data[0]
     assert (latest["operation"], latest["who"]) == ("review_prediction", "ben")
-    assert latest["changes"]["review"][1]["note"] == "Too few seeds"
+    assert latest["changes"]["review"] == [None, "R-P-1"]
+    assert latest["changes"]["note"] == [None, "Too few seeds"]
+
+
+def test_reviews_that_version_0_3_kept_with_the_prediction_still_count(decided):
+    client = connect(decided, "ana")
+    held = prediction(client)
+    fields = ("status", "observed", "observed_uncertainty", "observed_bound", "adjudication_rationale")
+    then = content_hash({**{f: getattr(held, f) for f in fields}, "terms": prediction_terms(held)})
+    graph = client.gateway.graph._copy()
+    assert awaiting_review(graph, held) == "ana"
+    for agrees, waits in ((True, False), (False, False)):
+        held.review = EarlierReview("ben", agrees, held.created, then, "looked")
+        graph.predictions["P-1"] = held
+        assert entity_to_dict(held)["review"]["by"] == "ben"
+        found = [m for f in ep.epistemic.invariants.validate_all(graph) if (m := f.message)]
+        assert any(AWAITS in m for m in found) is waits
+        assert ("ben objects: looked" in found) is not agrees
+
+
+def test_two_reviewers_at_once_both_get_through(decided):
+    ben, cy = connect(decided, "ben"), connect(decided, "cy")
+    ben.review("P-1", agree=True)
+    late = cy.review("P-1", agree=False, note="Too few seeds")
+    if late.status != "ok":     # both would have been called R-P-1: ask again, as the MCP server does
+        assert connect(decided, "cy").review("P-1", agree=False, note="Too few seeds").status == "ok"
+    assert {r.by for r in reviews(connect(decided))} == {"ben", "cy"}
 
 
 def test_a_review_of_a_verdict_that_changed_meanwhile_is_a_conflict(decided):
@@ -209,7 +375,7 @@ def test_the_queue_lays_out_what_a_reviewer_needs(decided):
     assert verdict.hypotheses == [("H-1", "Label smoothing improves calibration")]
     data = format_verdict(verdict)
     assert data["outcome"] == {"met": True, "text": "observed 0.021 ± 0.002 is within the predicted < 0.03"}
-    assert "review" not in data
+    assert "reviews" not in data
 
 
 def test_a_reviewed_verdict_leaves_the_queue_but_is_still_laid_out(decided):
@@ -217,3 +383,5 @@ def test_a_reviewed_verdict_leaves_the_queue_but_is_still_laid_out(decided):
         ben.review("P-1", agree=True)
         assert review_queue(ben.gateway.graph, everything=True) == []
         assert prediction(ben).status == PredictionStatus.CONFIRMED
+        [review] = lay_out(ben.gateway.graph, prediction(ben)).reviews
+        assert review.by == "ben"

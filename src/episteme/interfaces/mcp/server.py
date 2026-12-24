@@ -384,22 +384,26 @@ class _Tools:
 
     def review(
         self,
-        prediction_id: Annotated[str, Field(description="ID of a decided prediction")],
-        agrees: Annotated[bool, Field(description="Whether you agree with the verdict")],
+        id: Annotated[str, Field(
+            description="ID of a decided prediction, or of a hypothesis or assumption you object to"
+        )],
+        agrees: Annotated[bool, Field(
+            description="Whether you agree. A hypothesis or assumption can only be objected to."
+        )],
         reason: Annotated[str, Field(
             description="Why, having looked at the claim, the outcome and the evidence"
         )],
         dry_run: DryRun = False,
     ) -> dict[str, Any]:
-        """Review someone else's verdict on a prediction, and say whether you agree.
+        """Say whether you agree with someone else's verdict, or object to a hypothesis or assumption.
 
-        Only for verdicts you neither made nor recorded evidence for. Look at
-        the prediction and its observations with `get` first. The review lapses
-        when the verdict changes.
+        Not for verdicts you made or whose evidence you recorded. Look at the
+        prediction and its observations with `get` first. An objection stays
+        open until you withdraw it (`transition` the review to "withdrawn"),
+        or what it is about changes. To answer one that concerns you, `set`
+        the review's `reply`.
         """
-        return self._write(
-            lambda gateway: gateway.review(prediction_id, agrees, reason, dry_run=dry_run)
-        )
+        return self._write(lambda gateway: gateway.review(id, agrees, reason, dry_run=dry_run))
 
     def transition(
         self, resource: Resource, id: str, status: str, dry_run: DryRun = False

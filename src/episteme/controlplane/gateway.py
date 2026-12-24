@@ -49,7 +49,7 @@ from ..epistemic.codec import (
     status_enum_type,
     wrap_lone_items,
 )
-from ..epistemic.evidence import ADJUDICATED, parties, verdict_hash
+from ..epistemic.evidence import ADJUDICATED
 from ..epistemic.history import Changes, changes_between, visible_changes
 from ..epistemic.links import forward_fields, outgoing
 from ..epistemic.model import Prediction, Review
@@ -60,16 +60,21 @@ from ..epistemic.ports import (
     GraphValidator,
     TransactionLog,
 )
+from ..epistemic.reviews import TARGETS, parties, reviews_of
 from ..epistemic.types import Finding, MeasurementRegime, Severity
 from ..epistemic.errors import EpistemicError
 
 
 _NO_FIELD = object()
 
-_VERDICT_FIELDS = (
-    "status", "observed", "observed_uncertainty", "observed_bound", "adjudication_rationale",
-    "predicted", "predicted_uncertainty",
-)
+_REVIEWED = {
+    "prediction": (
+        "status", "observed", "observed_uncertainty", "observed_bound", "adjudication_rationale",
+        "predicted", "predicted_uncertainty",
+    ),
+    "hypothesis": ("status", "statement"),
+    "assumption": ("status", "statement"),
+}
 """What a review is of. If another session changed any of it, the review is a conflict."""
 
 
@@ -435,33 +440,54 @@ class Gateway:
 
     def review(
         self,
-        prediction_id: str,
+        identifier: str,
         agrees: bool,
         note: str | None = None,
         *,
+        resource: str | None = None,
         dry_run: bool = False,
     ) -> GatewayResult:
-        """Record a second party's reading of a prediction's verdict.
+        """Record what someone makes of a verdict, a hypothesis or an assumption.
 
-        The review is of the verdict as it is now: when the verdict changes,
-        it lapses. It has to come from someone other than whoever decided the
-        verdict or recorded its evidence.
+        A review of a verdict has to come from someone other than whoever
+        decided it or recorded the evidence it cites, and no longer counts
+        when the verdict changes. A hypothesis or an assumption can only be
+        objected to. Each review is kept. Giving another one of the same
+        verdict replaces one's own.
 
         Args:
-            prediction_id: ID of a confirmed, stressed or refuted prediction.
-            agrees: Whether the reviewer agrees with the verdict.
+            identifier: ID of a decided prediction, a hypothesis or an
+                assumption.
+            agrees: Whether the reviewer agrees.
             note: Why. Required to disagree, and for agents also to agree.
+            resource: Which kind of thing the ID is of. Only needed if there
+                are two things by that name, and it is not the prediction.
             dry_run: If ``True``, validate without mutating the graph.
 
         Returns:
-            GatewayResult: ``data["resource"]`` is the prediction.
+            GatewayResult: ``data["resource"]`` is the review.
                 ``status="error"`` without a name for the reviewer, or from
                 someone who took part in the verdict.
         """
         return self._apply_one(
-            Mutation("review", "prediction", prediction_id, {"agrees": agrees, "note": note}),
+            Mutation("review", resource or self.reviewable(identifier), identifier,
+                     {"agrees": agrees, "note": note}),
             dry_run,
         )
+
+    def reviewable(self, identifier: str) -> str:
+        """Return which kind of thing that can be reviewed an ID is of.
+
+        Args:
+            identifier: ID of a prediction, a hypothesis or an assumption.
+
+        Returns:
+            str: Its resource key. ``"prediction"`` if there is no such thing.
+        """
+        return next((
+            kind for kind in TARGETS
+            if identifier in getattr(self._graph, RESOURCE_SPECS[kind].collection_attr)
+        ), "prediction")
 
     def accept(self, code: str, reason: str, *, dry_run: bool = False) -> GatewayResult:
         """Accept an open finding as it is, so that it no longer counts as open.
@@ -743,14 +769,14 @@ class Gateway:
                 refused = self._error_result(
                     f"Conflict: {what}: {exc.message}", findings=exc.findings
                 )
+                made = "review" if mutation.verb == "review" else mutation.resource
+                name = mutation.payload.get("id")
                 if (
-                    mutation.verb == "register"
-                    and f"{mutation.resource}/{original.identifier}" in self._named
-                    and original.identifier in getattr(
-                        graph, RESOURCE_SPECS[mutation.resource].collection_attr
-                    )
+                    mutation.verb in ("register", "review")
+                    and f"{made}/{name}" in self._named
+                    and name in getattr(graph, RESOURCE_SPECS[made].collection_attr)
                 ):
-                    refused.data = {"name_taken": original.identifier}
+                    refused.data = {"name_taken": name}
                 return refused
             changed = sorted(
                 name for name, value in original.before.items()
@@ -832,7 +858,11 @@ class Gateway:
             return self._error_result("No mutations to apply")
 
         items = [
-            {"resource_type": step.mutation.resource, "resource": step.entity}
+            {
+                "resource_type": "review" if step.mutation.verb == "review"
+                else step.mutation.resource,
+                "resource": step.entity,
+            }
             for step in steps
         ]
         notes = [f"{step.identifier}: {step.note}" for step in steps if step.note]
@@ -867,7 +897,7 @@ class Gateway:
         except EpistemicError as exc:
             raise _Rejected(str(exc)) from exc
         if self._agent_rules:
-            refusal = objection(graph, step.graph, mutation, step.identifier)
+            refusal = objection(graph, step.graph, mutation, step.identifier, self._agent_id)
             if refusal:
                 raise _Rejected(refusal)
         return step
@@ -876,6 +906,8 @@ class Gateway:
         self, graph: EpistemicGraphPort, mutation: Mutation, spec: ResourceSpec
     ) -> _Step:
         resource = mutation.resource
+        if resource == "review":
+            raise _Rejected("Use `review` to give one: it says what it is of, and who gave it")
         if mutation.payload.get("id") is None:
             named = new_id(
                 spec.id_prefix, _telling(resource, spec, mutation.payload),
@@ -943,6 +975,8 @@ class Gateway:
                 taken = describe_predicted(updated.observed, updated.observed_uncertainty)
                 note = "; ".join(filter(None, (note, f"took observed {taken} from the evidence")))
         self._stamp_author(updated, spec, changes, registering=False)
+        if resource == "review" and changes.get("reply") != current["reply"] and "reply" in changes:
+            updated.replied_by = self._agent_id if changes["reply"] else None
         return self._made_step(
             graph, mutation, getattr(graph, spec.update_method)(updated),
             operation=f"update_{resource}",
@@ -1030,37 +1064,56 @@ class Gateway:
     def _step_review(
         self, graph: EpistemicGraphPort, mutation: Mutation, spec: ResourceSpec
     ) -> _Step:
-        if mutation.resource != "prediction":
-            raise _Rejected(f"Only the verdict on a prediction can be reviewed, not {mutation.resource!r}")
-        prediction = self._require_entity(graph, "prediction", mutation.identifier)
+        resource, identifier = mutation.resource, mutation.identifier
+        if resource not in TARGETS:
+            raise _Rejected(
+                f"Only the verdict on a prediction, a hypothesis or an assumption can be "
+                f"reviewed, not {resource!r}"
+            )
+        entity = self._require_entity(graph, resource, identifier)
         agrees = mutation.payload.get("agrees")
         if not isinstance(agrees, bool):
-            raise _Rejected("Say whether you agree with the verdict: 'agrees' is true or false")
-        note = str(mutation.payload.get("note") or "").strip() or None
-        if prediction.status not in ADJUDICATED:
-            raise _Rejected(
-                f"{prediction.id} has no verdict to review: it is {prediction.status.value}"
-            )
+            raise _Rejected("Say whether you agree: 'agrees' is true or false")
         if not self._agent_id:
             raise _Rejected("A review needs the name of whoever gives it (--by NAME, or agent_id)")
-        if self._agent_id in parties(graph, prediction):
+        note = str(mutation.payload.get("note") or "").strip() or None
+        if note is None and self._agent_rules:
+            raise _Rejected(f"Say why you {'agree' if agrees else 'disagree'}: give a note")
+
+        # Someone's review of what they reviewed before takes the place of the earlier one.
+        mine = next((
+            review for review in reviews_of(graph, resource, identifier)
+            if review.id and review.by == self._agent_id
+            and (resource != "prediction" or review.verdict_status == entity.status.value)
+        ), None)
+        rid = mine.id if mine else mutation.payload.get("id")
+        if rid is None:
+            rid = f"{RESOURCE_SPECS['review'].id_prefix}-{identifier}"
+            if rid in graph.reviews:
+                rid = new_id(rid, "", graph.reviews.__contains__)
+            self._named.add(f"review/{rid}")
+        review = Review(
+            id=rid, agrees=agrees, note=note, by=self._agent_id, date=date.today(),
+            reply=mine and mine.reply, replied_by=mine and mine.replied_by,
+            **{resource: entity.id},
+        )
+        reviewed = (graph.remove_review(rid) if mine else graph).register_review(review)
+        if resource == "prediction" and self._agent_id in parties(graph, entity):
             raise _Rejected(
-                f"{self._agent_id!r} decided {prediction.id} or recorded evidence on it: "
+                f"{self._agent_id!r} decided {identifier} or recorded evidence it rests on: "
                 f"a review has to come from someone else"
             )
-        if note is None and (not agrees or self._agent_rules):
-            raise _Rejected(f"Say why you {'agree' if agrees else 'disagree'}: give a note")
-        current = entity_to_dict(prediction)
-        reviewed = replace(prediction, review=Review(
-            by=self._agent_id, agrees=agrees, date=date.today(),
-            verdict=verdict_hash(prediction), note=note,
-        ))
-        return self._made_step(
-            graph, mutation, graph.update_prediction(reviewed),
-            operation="review_prediction",
-            identifier=prediction.id,
-            message=f"{'Agreed' if agrees else 'Disagreed'} with the verdict on {prediction.id!r}",
-            before={name: current[name] for name in (*_VERDICT_FIELDS, "review")},
+        what = f"the verdict on {identifier!r}" if resource == "prediction" else repr(identifier)
+        current = entity_to_dict(entity)
+        return _Step(
+            mutation=replace(mutation, payload={**mutation.payload, "id": rid}),
+            before={name: current[name] for name in _REVIEWED[resource]},
+            previous=graph,
+            graph=reviewed,
+            operation=f"review_{resource}",
+            identifier=identifier,
+            entity=entity_to_dict(reviewed.reviews[rid]),
+            message=f"{'Agreed with' if agrees else 'Objected to'} {what}",
         )
 
     def _made_step(
@@ -1430,6 +1483,11 @@ def _told(
         if resource is not None and kind != resource:
             continue
         visible = visible_changes(key, changes[key]) if key in changes else {}
+        if key == about and entry["operation"].startswith("review_"):
+            for other, change in changes.items():
+                if other.startswith("review/"):
+                    visible |= {"review": (None, other.partition("/")[2])}
+                    visible |= visible_changes(other, change)
         if key != about and not visible:
             continue    # only its links to other entities were kept up
         items.append({

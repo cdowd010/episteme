@@ -25,6 +25,7 @@ from ..epistemic.types import (
     OBJECTIVE_TRANSITIONS,
     OBSERVATION_TRANSITIONS,
     PREDICTION_TRANSITIONS,
+    REVIEW_TRANSITIONS,
 )
 
 _TRANSITIONS = {
@@ -36,6 +37,7 @@ _TRANSITIONS = {
     "discovery": DISCOVERY_TRANSITIONS,
     "dead_end": DEAD_END_TRANSITIONS,
     "experiment": EXPERIMENT_TRANSITIONS,
+    "review": REVIEW_TRANSITIONS,
 }
 
 

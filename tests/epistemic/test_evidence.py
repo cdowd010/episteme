@@ -147,15 +147,23 @@ def test_adjudicating_own_evidence_is_flagged():
     assert "agent-a" in finding.message
 
 
-@pytest.mark.parametrize("author, recorder", [("agent-b", "agent-a"), (None, None), ("agent-a", None)])
-def test_independent_or_unidentified_adjudication_is_not_flagged(author, recorder):
+@pytest.mark.parametrize("author, recorder", [("agent-b", "agent-a"), ("agent-a", None)])
+def test_adjudicating_the_evidence_of_others_only_deserves_a_mention(author, recorder):
     graph = _adjudicated("OBS-1", authored_by=author, recorded_by=recorder)
-    assert validate_independence_of_adjudication(graph) == []
+    [finding] = validate_independence_of_adjudication(graph)
+    assert finding.severity == Severity.INFO
+    assert finding.message == f"Decided by {author!r}: awaits review by someone else"
 
 
-def test_one_independent_observation_is_enough():
+def test_a_verdict_without_a_name_on_it_is_not_flagged():
+    assert validate_independence_of_adjudication(
+        _adjudicated("OBS-1", authored_by=None, recorded_by="agent-a")) == []
+
+
+def test_only_evidence_the_verdict_rests_on_makes_it_independent():
     graph = _adjudicated("OBS-1", authored_by="agent-a", recorded_by="agent-a")
     graph = graph.register_observation(Observation(
         "OBS-2", "replication", 1, date(2026, 5, 2), predictions={"P-1"}, recorded_by="agent-b",
     ))
-    assert validate_independence_of_adjudication(graph) == []
+    [finding] = validate_independence_of_adjudication(graph)
+    assert finding.severity == Severity.WARNING

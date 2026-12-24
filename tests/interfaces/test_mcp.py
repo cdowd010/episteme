@@ -339,16 +339,23 @@ def test_confirming_your_own_evidence_is_flagged_and_a_colleague_settles_it(ran,
     own = ran.set(resource="prediction", id="P-1", fields=adjudication)
     assert own["status"] == "ok"
     assert any("awaits review" in f["message"] for f in own["findings"])
-    assert "someone else" in ran.review(prediction_id="P-1", agrees=True, reason="r")["message"]
+    assert "someone else" in ran.review(id="P-1", agrees=True, reason="r")["message"]
 
     reviewer = Agent(tmp_path, agent_id="bot-2")
-    reviewed = reviewer.review(prediction_id="P-1", agrees=True, reason="Recomputed it, and agree")
-    assert reviewed["status"] == "ok" and reviewed["data"] == {"id": "P-1"}
+    reviewed = reviewer.review(id="P-1", agrees=True, reason="Recomputed it, and agree")
+    assert reviewed["status"] == "ok" and reviewed["data"] == {"id": "R-P-1"}
     assert not any("awaits review" in f["message"]
                    for f in reviewer.validate()["data"]["findings"])
-    doubt = reviewer.review(prediction_id="P-1", agrees=False, reason="One run is not enough")
-    assert any("'bot-2' disagrees with this verdict: One run is not enough" == f["message"]
+    doubt = reviewer.review(id="P-1", agrees=False, reason="One run is not enough")
+    assert any("bot-2 objects (R-P-1): One run is not enough" == f["message"]
                for f in doubt["findings"])
+
+    first = Agent(tmp_path, agent_id="bot-1")
+    refusal = first.transition(resource="review", id="R-P-1", status="withdrawn")
+    assert "Only 'bot-2', who gave it" in refusal["message"]
+    answer = first.set(resource="review", id="R-P-1", fields={"reply": "I ran it again"})
+    assert answer["status"] == "ok"
+    assert reviewer.transition(resource="review", id="R-P-1", status="withdrawn")["status"] == "ok"
 
 
 # ── Trouble ───────────────────────────────────────────────────────

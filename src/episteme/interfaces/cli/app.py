@@ -312,27 +312,48 @@ _by = click.option(
 @click.option("--agree", "verdict", flag_value="agree",
               help="Agree with the verdicts on these predictions.")
 @click.option("--disagree", "verdict", flag_value="disagree",
-              help="Disagree with the verdicts on these predictions.")
+              help="Object to the verdicts on these predictions, or to these hypotheses "
+                   "or assumptions.")
+@click.option("--reply", help="Answer the reviews with these IDs. An objection stays open.")
+@click.option("--withdraw", "verdict", flag_value="withdraw",
+              help="Take back the reviews with these IDs, which closes objections.")
 @click.option("--note", help="Why. Required to disagree.")
 @click.option("--all", "everything", is_flag=True,
-              help="Every verdict without a review, not only those decided by "
-                   "whoever recorded the evidence.")
+              help="Every verdict without a review, also those without a name on them.")
 @_by
 @_common_options
 def review(
-    identifiers: tuple[str, ...], verdict: str | None, note: str | None, everything: bool,
-    agent_id: str | None, workspace: Path, as_json: bool,
+    identifiers: tuple[str, ...], verdict: str | None, reply: str | None, note: str | None,
+    everything: bool, agent_id: str | None, workspace: Path, as_json: bool,
 ) -> None:
     """Look at verdicts someone else made, and say whether you agree.
 
     Without IDs, go through the verdicts that await review one at a time, or
     list them when not run at a terminal. With IDs and --agree or --disagree,
-    record that for each of them. Your name comes from --by, from
-    EPISTEME_AGENT_ID, or from git's user.name.
+    record that for each of them. You can also object to a hypothesis or an
+    assumption. Your name comes from --by, from EPISTEME_AGENT_ID, or from
+    git's user.name.
+
+    An objection stays open until it is withdrawn, or what it is about gives
+    way. 'episteme list reviews' shows them all.
     """
     name = agent_id or _git_name(workspace)
     notes: dict[str, str] = {}
     with _session(workspace, name) as client:
+        if identifiers and (reply or verdict == "withdraw"):
+            fields = {"reply": reply} if reply else {}
+            if verdict == "withdraw":
+                fields["status"] = "withdrawn"
+            _require(client.gateway.apply([
+                {"verb": "set", "resource": "review", "identifier": identifier, "payload": fields}
+                for identifier in identifiers
+            ]))
+            done = "Withdrew" if verdict == "withdraw" else "Replied to"
+            if as_json:
+                _print_json({done.lower().replace(" ", "_"): list(identifiers)})
+            else:
+                click.echo(f"{done} {', '.join(identifiers)}")
+            return
         if identifiers:
             if verdict is None:
                 raise _CannotRun("Say --agree or --disagree")
@@ -352,7 +373,8 @@ def review(
             _require(client.gateway.review(identifier, agrees, notes.get(identifier, note)))
         else:
             _require(client.gateway.apply([
-                {"verb": "review", "resource": "prediction", "identifier": identifier,
+                {"verb": "review", "resource": client.gateway.reviewable(identifier),
+                 "identifier": identifier,
                  "payload": {"agrees": agrees, "note": notes.get(identifier, note)}}
                 for identifier, agrees in decided.items()
             ]))
@@ -363,7 +385,7 @@ def review(
     for agrees in (True, False):
         chosen = [identifier for identifier, a in decided.items() if a == agrees]
         if chosen:
-            click.echo(f"{'Agreed' if agrees else 'Disagreed'} with the verdict on {', '.join(chosen)}")
+            click.echo(f"{'Agreed with' if agrees else 'Objected to'} {', '.join(chosen)}")
 
 
 def _go_through(queue: list[Verdict], own: int) -> tuple[dict[str, bool], dict[str, str]]:
@@ -378,7 +400,7 @@ def _go_through(queue: list[Verdict], own: int) -> tuple[dict[str, bool], dict[s
             "dim",
         ))
     if not queue:
-        console.print("No verdict awaits your review. '--all' shows those nobody asked for one on")
+        console.print("No verdict awaits your review. '--all' also shows those nobody put a name on")
         return {}, {}
     if not _interactive():
         for item in queue:
@@ -431,6 +453,13 @@ def _print_verdict_for_review(console: Console, item: Verdict) -> None:
         )))
     for identifier, statement in item.hypotheses:
         rows.append(("follows from", f"{identifier}  {statement}"))
+    for made in item.reviews:
+        rows.append((
+            "agrees" if made.agrees else "objects",
+            f"{made.by}: {made.note or '(no reason given)'}"
+            + (f" ({made.id})" if made.id else "")
+            + (f"; {made.replied_by or 'someone'} replied: {made.reply}" if made.reply else ""),
+        ))
     for label, value in rows:
         console.print(Text(f"  {label:<13}", "dim"), Text(value))
     console.print()

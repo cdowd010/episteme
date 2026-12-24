@@ -19,6 +19,7 @@ from .model import (
     Parameter,
     Prediction,
     Objective,
+    Review,
 )
 from .types import (
     AcceptanceId,
@@ -45,6 +46,8 @@ from .types import (
     RefutationImpact,
     ObjectiveId,
     ObjectiveStatus,
+    ReviewId,
+    ReviewStatus,
 )
 
 
@@ -92,6 +95,7 @@ class EpistemicGraphPort(Protocol):
             ``ExperimentId``.
         acceptances: Registry of findings accepted as they are, keyed by
             ``AcceptanceId``.
+        reviews: Registry of reviews and objections, keyed by ``ReviewId``.
     """
 
     version: int
@@ -109,6 +113,7 @@ class EpistemicGraphPort(Protocol):
     observations: Mapping[ObservationId, Observation]
     experiments: Mapping[ExperimentId, Experiment]
     acceptances: Mapping[AcceptanceId, Acceptance]
+    reviews: Mapping[ReviewId, Review]
 
     overview: Overview | None
     """The notes storage keeps on the graph as it was read from there, if it does."""
@@ -463,6 +468,43 @@ class EpistemicGraphPort(Protocol):
 
         Raises:
             BrokenReferenceError: If the acceptance does not exist.
+        """
+        ...
+
+    def register_review(self, review: Review) -> EpistemicGraphPort:
+        """Record what someone makes of a record. Returns a new graph instance.
+
+        Raises:
+            DuplicateIdError: If ``review.id`` already exists.
+            BrokenReferenceError: If what it is about does not exist.
+            InvariantViolation: If it is about nothing or several things, or
+                about a prediction without a verdict.
+        """
+        ...
+
+    def update_review(self, new_review: Review) -> EpistemicGraphPort:
+        """Replace a review's note, status or reply. Returns a new graph instance.
+
+        Raises:
+            BrokenReferenceError: If the review does not exist.
+            InvariantViolation: If it would be about something else.
+        """
+        ...
+
+    def transition_review(self, rid: ReviewId, new_status: ReviewStatus) -> EpistemicGraphPort:
+        """Withdraw a review. Returns a new graph instance.
+
+        Raises:
+            BrokenReferenceError: If the review does not exist.
+            InvariantViolation: If the transition is not allowed.
+        """
+        ...
+
+    def remove_review(self, rid: ReviewId) -> EpistemicGraphPort:
+        """Remove a review. Returns a new graph instance.
+
+        Raises:
+            BrokenReferenceError: If the review does not exist.
         """
         ...
 

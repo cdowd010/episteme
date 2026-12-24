@@ -97,4 +97,6 @@ def test_managed_fields_cover_every_backlink():
         ("experiment", "observations"), ("prediction", "terms_at_evidence"),
         ("prediction", "grounds"), ("prediction", "withdrawn_observations"), ("prediction", "sequence"),
         ("observation", "sequence"), ("prediction", "review"),
+        ("review", "by"), ("review", "replied_by"), ("review", "date"), ("review", "verdict"),
+        ("review", "verdict_status"),
     }

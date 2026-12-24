@@ -35,6 +35,7 @@ from .model import (
     Parameter,
     Prediction,
     Objective,
+    Review,
 )
 
 
@@ -52,6 +53,7 @@ ENTITY_TYPES: dict[str, type[object]] = {
     "observation": Observation,
     "experiment": Experiment,
     "acceptance": Acceptance,
+    "review": Review,
 }
 """Mapping of canonical resource keys to their dataclass types.
 
@@ -74,6 +76,7 @@ COLLECTIONS: dict[str, str] = {
     "experiment": "experiments",
     "observation": "observations",
     "acceptance": "acceptances",
+    "review": "reviews",
 }
 """Mapping of canonical resource keys to the graph attribute that holds them.
 

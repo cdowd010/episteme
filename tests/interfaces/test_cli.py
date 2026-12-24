@@ -543,8 +543,7 @@ def verdicts(tmp_path):
 
 
 def reviews(workspace):
-    client = ep.connect(workspace=workspace)
-    return {pid: client.get_prediction(pid).data.review for pid in ("P-1", "P-2")}
+    return {r.prediction or r.hypothesis: r for r in ep.connect(workspace=workspace).list_reviews().data}
 
 
 def test_review_lists_what_awaits_it_when_nobody_is_at_the_terminal(verdicts):
@@ -569,7 +568,7 @@ def test_review_lists_verdicts_as_json_and_leaves_out_your_own(verdicts):
 def test_review_records_agreement_for_several_at_once(verdicts):
     result = run("review", "P-1", "P-2", "--agree", "--by", "ben", workspace=verdicts)
     assert result.exit_code == 0, result.output
-    assert "Agreed with the verdict on P-1, P-2" in result.output
+    assert "Agreed with P-1, P-2" in result.output
     assert {pid: (r.by, r.agrees) for pid, r in reviews(verdicts).items()} == {
         "P-1": ("ben", True), "P-2": ("ben", True),
     }
@@ -597,8 +596,8 @@ def test_review_asks_about_each_verdict_at_a_terminal(verdicts, monkeypatch):
     )
     assert result.exit_code == 0, result.output
     assert "1 of 2" in result.output and "2 of 2" in result.output
-    assert "Agreed with the verdict on P-1" in result.output
-    assert "Disagreed with the verdict on P-2" in result.output
+    assert "Agreed with P-1" in result.output
+    assert "Objected to P-2" in result.output
     found = reviews(verdicts)
     assert (found["P-1"].agrees, found["P-1"].note) == (True, None)
     assert (found["P-2"].agrees, found["P-2"].note) == (False, "One seed")
@@ -620,6 +619,18 @@ def test_review_takes_the_name_from_git_or_the_environment(verdicts, monkeypatch
     runner = CliRunner(env={"EPISTEME_AGENT_ID": "eve"})
     assert runner.invoke(cli, ["review", "P-2", "--agree", "--workspace", str(verdicts)]).exit_code == 0
     assert {pid: r.by for pid, r in reviews(verdicts).items()} == {"P-1": "gil", "P-2": "eve"}
+
+
+def test_an_objection_is_answered_and_withdrawn(verdicts):
+    result = run("review", "H-1", "P-1", "--disagree", "--note", "No control", "--by", "ben", workspace=verdicts)
+    assert result.exit_code == 0 and "Objected to H-1, P-1" in result.output
+    assert "ben objects (R-H-1): No control" in run("validate", workspace=verdicts).output
+    result = run("review", "R-H-1", "--reply", "There is one", "--by", "ana", workspace=verdicts)
+    assert result.exit_code == 0 and "Replied to R-H-1" in result.output
+    assert (reviews(verdicts)["H-1"].reply, reviews(verdicts)["H-1"].replied_by) == ("There is one", "ana")
+    result = run("review", "R-H-1", "R-P-1", "--withdraw", "--by", "ben", workspace=verdicts)
+    assert result.exit_code == 0 and "Withdrew R-H-1, R-P-1" in result.output
+    assert "objects" not in run("validate", workspace=verdicts).output
 
 
 def test_review_needs_a_name(verdicts, monkeypatch):

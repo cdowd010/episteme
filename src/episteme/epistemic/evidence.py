@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 from .codec import content_hash, serialize_value
 from .errors import BrokenReferenceError
-from .model import AdjudicationRationale, Analysis, Observation, Parameter, Prediction, Review
+from .model import AdjudicationRationale, Analysis, Observation, Parameter, Prediction
 from .types import (
     ConfidenceTier, EvidenceKind, ObservationStatus, ParameterId, PredictionStatus,
 )
@@ -57,11 +57,6 @@ _MORE_MODEST = {
     )),
 }
 """Terms whose values are ranked, from the strongest claim to the weakest."""
-
-_VERDICT = (
-    "status", "observed", "observed_uncertainty", "observed_bound", "adjudication_rationale",
-)
-"""What a verdict consists of, besides the terms of the claim it is on."""
 
 ADJUDICATED = frozenset({
     PredictionStatus.CONFIRMED, PredictionStatus.STRESSED, PredictionStatus.REFUTED,
@@ -294,81 +289,6 @@ def deviation(prediction: Prediction) -> float | None:
     return abs(predicted - observed) / uncertainty
 
 
-def verdict_hash(prediction: Prediction) -> str:
-    """Return a hash of a prediction's verdict, and of the claim it is on.
-
-    Args:
-        prediction: The prediction.
-
-    Returns:
-        str: Changes with the status, the observed value, the rationale, or
-            the terms of the claim.
-    """
-    return content_hash({
-        **{name: getattr(prediction, name) for name in _VERDICT},
-        "terms": prediction_terms(prediction),
-    })
-
-
-def current_review(prediction: Prediction) -> Review | None:
-    """Return the review of a prediction's verdict, if it is of this verdict.
-
-    Args:
-        prediction: The prediction.
-
-    Returns:
-        Review | None: ``None`` if there is none, or the verdict has changed
-            since.
-    """
-    review = prediction.review
-    return review if review is not None and review.verdict == verdict_hash(prediction) else None
-
-
-def parties(graph: EpistemicGraphPort, prediction: Prediction) -> set[str | None]:
-    """Return who decided a prediction and who recorded its evidence.
-
-    Args:
-        graph: The graph holding the observations.
-        prediction: The prediction.
-
-    Returns:
-        set[str | None]: Their names. ``None`` for whatever was recorded
-            without one.
-    """
-    author = prediction.adjudication_rationale and prediction.adjudication_rationale.authored_by
-    return {author} | {
-        obs.recorded_by for oid in prediction.observations
-        if (obs := graph.observations.get(oid)) is not None
-    }
-
-
-def awaiting_review(graph: EpistemicGraphPort, prediction: Prediction) -> str | None:
-    """Say who decided a verdict alone, if nobody else has looked at it yet.
-
-    That is a confirmation or refutation by the party that recorded all of
-    the evidence too. Nothing is reported unless both are named, so work done
-    without an ``agent_id`` is unaffected. One observation recorded by
-    someone else is enough to count as independent evidence.
-
-    Args:
-        graph: The graph holding the observations.
-        prediction: The prediction.
-
-    Returns:
-        str | None: Who decided it, or ``None`` if the verdict needs no
-            review or has had one.
-    """
-    if prediction.status not in {PredictionStatus.CONFIRMED, PredictionStatus.REFUTED}:
-        return None
-    author = prediction.adjudication_rationale and prediction.adjudication_rationale.authored_by
-    if not author or parties(graph, prediction) != {author}:
-        return None
-    review = current_review(prediction)
-    if review is not None and review.by != author:
-        return None
-    return author
-
-
 def standing_observations(
     graph: EpistemicGraphPort, prediction: Prediction
 ) -> list[Observation]:
@@ -494,11 +414,7 @@ def _find_evidence(
 
 __all__ = [
     "ADJUDICATED",
-    "awaiting_review",
     "current_grounds",
-    "current_review",
-    "parties",
-    "verdict_hash",
     "as_number",
     "changed_terms",
     "cited_ids",

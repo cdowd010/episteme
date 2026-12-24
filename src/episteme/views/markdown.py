@@ -15,7 +15,9 @@ from ..epistemic.codec import serialize_value
 from ..epistemic.criteria import describe_predicted
 from ..epistemic.model import Hypothesis
 from ..epistemic.ports import Artifact, EpistemicGraphPort, GraphValidator
-from ..epistemic.types import Finding, HypothesisId, HypothesisStatus, PredictionStatus
+from ..epistemic.types import (
+    Finding, HypothesisId, HypothesisStatus, PredictionStatus, ReviewStatus,
+)
 from .brief import brief
 from .evidence import describe_evidence, evidence_summary
 from .health import run_health_check
@@ -158,6 +160,16 @@ _COLUMNS: dict[str, dict[str, Callable]] = {
         "Title": lambda d: _text(d.title),
         "Status": lambda d: _text(d.status),
         "What was tried": lambda d: _text(d.description),
+    },
+    "reviews": {
+        "ID": lambda r: _text(r.id),
+        "Of": lambda r: _text(r.prediction or r.hypothesis or r.assumption),
+        "By": lambda r: _text(r.by),
+        "Says": lambda r: ("agrees" if r.agrees else "objects")
+        + (" (withdrawn)" if r.status == ReviewStatus.WITHDRAWN else ""),
+        "Why": lambda r: _text(r.note),
+        "Reply": lambda r: _text(r.reply),
+        "Date": lambda r: _text(r.date),
     },
     "acceptances": {
         "ID": lambda a: _text(a.id),
@@ -353,6 +365,7 @@ class MarkdownRenderer:
         findings = run_health_check(graph, self._validator).findings
         yield _page("summary.md", "Summary", {
             **_story(graph, findings), "Open findings": _findings(findings),
+            "Reviews": _collection_table(graph, "reviews"),
             "Accepted findings": _collection_table(graph, "acceptances"),
         })
         yield _page("hypotheses.md", "Hypotheses", {
