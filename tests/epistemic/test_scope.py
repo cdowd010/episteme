@@ -9,15 +9,17 @@ import random
 import pytest
 
 from episteme.epistemic import evidence, links
-from episteme.epistemic.codec import COLLECTIONS, reference_fields
+from episteme.epistemic.codec import COLLECTIONS, content_hash, reference_fields
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.history import changes_between
 from episteme.epistemic.invariants import VALIDATORS, check_change, validate_all
+from episteme.epistemic.overview import CHECKS, LISTS, differences, notes
 from episteme.epistemic.links import BACKLINKS, ids_in, outgoing, parse, reverse, walk
 from episteme.epistemic.scope import affected, changed
 
 from ._graphs import changes_to, random_change, random_graph
 
+ALL = (*VALIDATORS, *LISTS.values())
 GRAPHS = range(24)
 CHANGES = range(120)
 
@@ -39,8 +41,25 @@ def graphs():
     return {seed: random_graph(seed) for seed in GRAPHS}
 
 
+def test_the_number_of_the_checks_goes_up_when_they_find_something_else(graphs):
+    """If this fails, raise ``overview.CHECKS`` and put it here with the new digest.
+
+    Databases then have their notes made anew by the new version.
+    """
+    found = [sorted(map(astuple, notes(graph))) for graph in graphs.values()]
+    assert (CHECKS, content_hash(found)[:12]) == (1, "987924b32e4a")
+
+
+@pytest.mark.parametrize("seed", CHANGES[:40])
+def test_notes_kept_up_to_date_are_those_made_anew(graphs, seed):
+    before = graphs[seed % len(GRAPHS)]
+    after = random_change(before, seed)
+    gone, new = differences(before, after)
+    assert notes(before) - gone | new == notes(after)
+
+
 def test_every_check_says_what_it_reads():
-    for check in VALIDATORS:
+    for check in ALL:
         assert hasattr(check, "reads"), _name(check)
         for resource, paths in check.reads.items():
             assert resource in COLLECTIONS, (_name(check), resource)
@@ -49,9 +68,9 @@ def test_every_check_says_what_it_reads():
 
 
 def test_the_random_graphs_give_every_check_something_to_find(graphs):
-    quiet = {_name(check) for check in VALIDATORS}
+    quiet = {_name(check) for check in ALL}
     for graph in graphs.values():
-        quiet -= {_name(check) for check in VALIDATORS if check(graph)}
+        quiet -= {_name(check) for check in ALL if check(graph)}
     assert not quiet
 
 
@@ -70,7 +89,7 @@ def test_the_random_graphs_keep_links_in_step_at_both_ends(graphs):
 def test_a_check_given_every_record_finds_what_it_finds_unscoped(graphs, seed):
     graph = graphs[seed]
     everything = _everything(graph)
-    for check in VALIDATORS:
+    for check in ALL:
         assert _counted(check(graph, everything)) == _counted(check(graph)), _name(check)
 
 
@@ -84,7 +103,7 @@ def test_findings_on_records_checked_apart_add_up(graphs, seed):
         for identifier in ids:
             (one if chance.random() < 0.5 else other).setdefault(resource, set()).add(identifier)
     both = _everything(graph)
-    for check in VALIDATORS:
+    for check in ALL:
         assert _counted(check(graph, one)) + _counted(check(graph, other)) == _counted(check(graph, both)), \
             _name(check)
 
@@ -100,7 +119,7 @@ def test_a_change_alters_findings_only_where_it_reaches(graphs, seed):
     after = random_change(before, seed)
     records = changed(before, after)
     walked: dict = {}
-    for check in VALIDATORS:
+    for check in ALL:
         scope = affected(check, before, after, records, walked)
         assert _counted(check(after)) + _counted(check(before, scope)) \
             == _counted(check(before)) + _counted(check(after, scope)), _name(check)
@@ -125,11 +144,11 @@ def _missed(check, before, chance) -> tuple | None:
     are near is found by following every link, whatever the check declares.
     """
     found = _counted(check(before))
-    flagged = {source for _, source, _, _ in found}
+    flagged = {str(part).rpartition("/")[2] for finding in found for part in finding}
     starts = []
     for resource in check.reads:
         records = sorted(getattr(before, COLLECTIONS[resource]))
-        starts += [(resource, r) for r in records if f"{COLLECTIONS[resource]}/{r}" in flagged][:3]
+        starts += [(resource, r) for r in records if r in flagged][:3]
         starts += [(resource, r) for r in chance.sample(records, min(2, len(records)))]
     close = set(starts) | {other for ref in starts for other in _near(before, ref)}
     further = {other for ref in close for other in _near(before, ref)} - close
@@ -147,7 +166,7 @@ def small_graphs():
     return [random_graph(seed, size=4) for seed in range(8)]
 
 
-@pytest.mark.parametrize("check", VALIDATORS, ids=_name)
+@pytest.mark.parametrize("check", ALL, ids=_name)
 def test_a_change_to_anything_near_a_finding_is_checked_again(small_graphs, check):
     chance = random.Random(_name(check))
     for before in small_graphs:
@@ -217,7 +236,7 @@ def test_a_check_reads_only_what_it_says(graphs, seed, monkeypatch):
     watched = EpistemicGraph(**{
         attr: _Watched(resource, getattr(graph, attr), read) for resource, attr in COLLECTIONS.items()
     })
-    for check in VALIDATORS:
+    for check in ALL:
         for resource, paths in check.reads.items():
             for identifier in getattr(graph, COLLECTIONS[resource]):
                 read.clear()

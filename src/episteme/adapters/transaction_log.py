@@ -420,6 +420,15 @@ def parsed(line: str) -> dict[str, object] | None:
     return entry if isinstance(entry, dict) else None
 
 
+def mentioned(entry: Mapping[str, object]) -> set[str]:
+    """Return which records an entry says something about, as ``"hypothesis/H-1"``."""
+    changes = entry.get("changes")
+    return {
+        f"{entry.get('resource_type')}/{entry.get('identifier')}",
+        *(changes if isinstance(changes, dict) else ()),
+    }
+
+
 def own_hash(line: str, entry: dict[str, object] | None) -> str:
     """Return an entry's own hash, or a hash of its line if it has none."""
     return (entry or {}).get("entry_hash") or content_hash(line.strip())
@@ -427,5 +436,5 @@ def own_hash(line: str, entry: dict[str, object] | None) -> str:
 
 __all__ = [
     "BufferedTransactionLog", "HashChainedTransactionLog", "JsonlTransactionLog", "chained",
-    "made_entry", "own_hash", "parsed",
+    "made_entry", "mentioned", "own_hash", "parsed",
 ]

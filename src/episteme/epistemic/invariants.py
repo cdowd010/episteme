@@ -44,7 +44,7 @@ from .codec import COLLECTIONS
 from .ports import EpistemicGraphPort
 from . import links
 from .links import CONDITIONED, RESTING_ON
-from .scope import Scope, affected, changed, each, reads
+from .scope import Check, Scope, affected, changed, each, reads
 
 _GROUPED = "~hypothesis_ids"
 """From a hypothesis to the predictions that bear on it."""
@@ -1758,6 +1758,24 @@ def check_change(
 ) -> tuple[list[Finding], list[Finding]]:
     """Return the findings a change may alter, as they were and as they are.
 
+    What ``compare`` does, for every rule there is.
+
+    Args:
+        before: The graph before the change.
+        after: The graph after it.
+
+    Returns:
+        tuple[list[Finding], list[Finding]]: The findings on the records a
+            change may affect, before it and after it.
+    """
+    return compare(VALIDATORS, before, after)
+
+
+def compare(
+    checks: Iterable[Check], before: EpistemicGraphPort, after: EpistemicGraphPort
+) -> tuple[list, list]:
+    """Return what checks find that a change may alter, as it was and as it is.
+
     Only the records from which a check can reach what changed are checked,
     so this costs what the change touches, not the size of the graph.
     Findings on all other records are the same before and after. A change to
@@ -1769,24 +1787,24 @@ def check_change(
     stored graph edited by hand may not; ``check_refs`` reports that.
 
     Args:
+        checks: The checks, each marked with ``scope.reads``.
         before: The graph before the change.
         after: The graph after it.
 
     Returns:
-        tuple[list[Finding], list[Finding]]: The findings on the records a
-            change may affect, before it and after it.
+        tuple[list, list]: What they find on the records a change may affect,
+            before it and after it.
     """
     records = changed(before, after)
     if not records:
         return [], []
-    if len(records) * _WHOLE > _size(before) + _size(after):
-        return validate_all(before), validate_all(after)
+    was: list = []
+    now: list = []
+    whole = len(records) * _WHOLE > _size(before) + _size(after)
     walked: dict = {}
-    was: list[Finding] = []
-    now: list[Finding] = []
-    for validate in VALIDATORS:
-        scope = affected(validate, before, after, records, walked)
-        if scope:
-            was.extend(validate(before, scope))
-            now.extend(validate(after, scope))
+    for check in checks:
+        scope = None if whole else affected(check, before, after, records, walked)
+        if whole or scope:
+            was.extend(check(before, scope))
+            now.extend(check(after, scope))
     return was, now

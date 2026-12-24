@@ -28,10 +28,13 @@ from .ports import EpistemicGraphPort
 Scope = Mapping[str, Collection[str]]
 """IDs by resource: the records to check, such as ``{"prediction": {"P-1"}}``."""
 
-Check = TypeVar("Check", bound=Callable[..., object])
+Check = Callable[..., list]
+"""A check: takes a graph and a scope, and returns what it finds."""
+
+_Marked = TypeVar("_Marked", bound=Check)
 
 
-def reads(**paths: tuple[str, ...]) -> Callable[[Check], Check]:
+def reads(**paths: tuple[str, ...]) -> Callable[[_Marked], _Marked]:
     """Say which records a check reports on, and what it reads to do so.
 
     Args:
@@ -42,7 +45,7 @@ def reads(**paths: tuple[str, ...]) -> Callable[[Check], Check]:
     Returns:
         A decorator that records this on the check, as ``reads``.
     """
-    def mark(check: Check) -> Check:
+    def mark(check: _Marked) -> _Marked:
         check.reads = {resource: tuple(found) for resource, found in paths.items()}  # type: ignore[attr-defined]
         return check
     return mark
@@ -99,7 +102,7 @@ def changed(before: EpistemicGraphPort, after: EpistemicGraphPort) -> set[Ref]:
 
 
 def affected(
-    check: Callable[..., object],
+    check: Check,
     before: EpistemicGraphPort,
     after: EpistemicGraphPort,
     records: Collection[Ref],
@@ -160,4 +163,4 @@ def _reversed(path: str, resource: str) -> list[Point]:
     return _REVERSED[key]
 
 
-__all__ = ["Scope", "affected", "changed", "each", "reads"]
+__all__ = ["Check", "Scope", "affected", "changed", "each", "reads"]

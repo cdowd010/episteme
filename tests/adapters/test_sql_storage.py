@@ -14,6 +14,7 @@ from episteme.adapters.storage import open_storage
 from episteme.client import SaveConflictError, Workspace
 from episteme.epistemic.errors import TransactionConflictError
 from episteme.epistemic.history import graph_state
+from episteme.epistemic.overview import FINDINGS, LISTS, overview_of
 
 from storages import DATABASES, keep_in, setting
 
@@ -26,6 +27,14 @@ def state(graph):
         key: {**f, "sequence": places.index(f["sequence"])} if f.get("sequence") else f
         for key, f in fields.items()
     }
+
+
+def noted(graph):
+    """The findings, and what is waiting to be done."""
+    overview = overview_of(graph)
+    lists = {name: overview.first(name) for name in (FINDINGS, *LISTS)}
+    assert all(overview.count(name) == len(notes) for name, notes in lists.items())
+    return lists
 
 
 class Script:
@@ -102,7 +111,7 @@ class Script:
             # What is refused is dropped, as it is outside a block.
             client.refresh()
             return "conflict", exc.message
-        return "saved", state(client.gateway.graph)
+        return "saved", state(client.gateway.graph), noted(client.gateway.graph)
 
     def run(self, steps):
         for _ in range(steps):
@@ -124,6 +133,7 @@ def test_sessions_come_to_the_same_outcome_as_with_files(tmp_path, storage, seed
         assert ours == theirs
     files, database = (Workspace(script.workspace) for script in scripts)
     assert state(files.repo.load()) == state(database.repo.load())
+    assert noted(files.repo.load()) == noted(database.repo.load())
     assert files.repo.check() == database.repo.check() == []
     assert [e["operation"] for e in files.log.entries()] == [e["operation"] for e in database.log.entries()]
 
@@ -246,6 +256,35 @@ def test_a_write_takes_few_trips_and_never_reads_a_whole_collection(workspace, m
     client.set_hypothesis("H-2", notes="n")
     client.remove("prediction", "P-3")
     assert len(trips) <= 12
+
+
+def test_notes_are_made_anew_when_the_checks_have_changed(workspace, monkeypatch):
+    from episteme.adapters import _sql
+    before = noted(Workspace(workspace).repo.load())
+    monkeypatch.setattr(_sql, "CHECKS", _sql.CHECKS + 1)
+    newer = ep.connect(workspace=workspace)
+    assert newer.gateway.graph.overview is None and noted(newer.gateway.graph) == before
+    newer.set_hypothesis("H-1", notes="n")
+    assert newer.gateway.graph.overview is not None and noted(newer.gateway.graph) == before
+
+    monkeypatch.undo()
+    older = ep.connect(workspace=workspace)
+    assert older.get_hypothesis("H-1").data.notes == "n"
+    with pytest.raises(OSError, match="newer version"):
+        older.set_hypothesis("H-1", notes="again")
+
+
+def test_the_notes_on_a_graph_that_is_not_saved_yet_include_its_changes(workspace):
+    client = ep.connect(workspace=workspace)
+    with client:
+        client.register_observation("O-1", "d", 1, predictions=["P-1"], date="2026-01-01")
+        client.remove("prediction", "P-2")
+        found = overview_of(client.gateway.graph)
+        assert [note.about for note in found.first("awaiting_verdict")] == ["P-1"]
+        assert [note.about for note in found.first("awaiting_evidence", 2)] == ["P-3", "P-4"]
+        assert found.count("awaiting_evidence") == 3
+        unsaved = noted(client.gateway.graph)
+    assert noted(ep.connect(workspace=workspace).gateway.graph) == unsaved
 
 
 def test_the_history_of_a_record_moves_with_it(workspace):

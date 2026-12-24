@@ -13,6 +13,7 @@ import copy
 from dataclasses import dataclass, field
 from datetime import date
 from enum import Enum
+from typing import TYPE_CHECKING
 
 from .model import (
     Acceptance,
@@ -79,6 +80,10 @@ from .types import (
 )
 
 
+if TYPE_CHECKING:
+    from .overview import Overview
+
+
 @dataclass
 class EpistemicGraph:
     """Complete epistemic state of a research project.
@@ -142,6 +147,9 @@ class EpistemicGraph:
             if not isinstance(collection, Layer):
                 setattr(self, attr, Layer(resource, collection))
         self._last_sequence: int | None = None
+        # The notes that storage keeps on the graph as it was read from there
+        # (see ``overview.overview_of``). Each copy has them too.
+        self.overview: Overview | None = None
 
     @property
     def last_sequence(self) -> int:
@@ -2344,6 +2352,7 @@ class EpistemicGraph:
             **{attr: getattr(self, attr).copy() for attr in COLLECTIONS.values()},
         )
         copied._last_sequence = self._last_sequence
+        copied.overview = self.overview
         return copied
 
 

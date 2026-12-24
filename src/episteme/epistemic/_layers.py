@@ -116,6 +116,12 @@ class Layer(MutableMapping):
         """Yield the keys that differ from the base, removed ones included."""
         return iter(self._changes)
 
+    def origin(self) -> Layer:
+        """Return the collection as it was before the changes."""
+        unchanged = Layer(self.resource)
+        unchanged._base = self._base
+        return unchanged
+
     def next_id(self, prefix: str) -> str:
         """Return the next free ID for a new record.
 

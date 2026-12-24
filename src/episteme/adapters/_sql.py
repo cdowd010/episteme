@@ -14,6 +14,10 @@ What an entity links to is kept in ``links`` as well as in the entity. The
 links the graph mirrors at the other end (``links.BACKLINKS``) are stored only
 there, so registering a hypothesis does not write to the assumptions it uses.
 
+Findings and what is waiting to be done are kept in ``notes`` and brought up
+to date by each save (``overview``), so that nobody has to go through
+everything to find out where the project stands.
+
 What differs from one database to another is in ``sqlite.py`` and
 ``postgres.py``.
 """
@@ -22,12 +26,14 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 import copy
-from dataclasses import dataclass, field
+from dataclasses import astuple, dataclass, field
 import json
 from typing import Any, Protocol
 
 from ._agreement import baseline, disagreements
-from .transaction_log import HashChainedTransactionLog, chained, made_entry, own_hash, parsed
+from .transaction_log import (
+    HashChainedTransactionLog, chained, made_entry, mentioned, own_hash, parsed,
+)
 from ..epistemic._layers import may_differ
 from ..epistemic.codec import COLLECTIONS, build_entity, entity_to_dict
 from ..epistemic.errors import TransactionConflictError
@@ -35,6 +41,7 @@ from ..epistemic.graph import EpistemicGraph
 from ..epistemic.history import GENESIS, graph_state
 from ..epistemic.links import BACKLINKS, outgoing
 from ..epistemic.naming import next_id, numbering
+from ..epistemic.overview import CHECKS, Note, differences, notes
 from ..epistemic.ports import EpistemicGraphPort
 from ..epistemic.types import Finding
 
@@ -46,8 +53,9 @@ FOREVER = 2 ** 63 - 1
 
 SCHEMA = (
     """CREATE TABLE {s}head (
-        format BIGINT NOT NULL, version BIGINT NOT NULL, sequence BIGINT NOT NULL,
-        places BIGINT NOT NULL, logged BIGINT NOT NULL, hash {t} NOT NULL, counts {t} NOT NULL
+        format BIGINT NOT NULL, checks BIGINT NOT NULL, version BIGINT NOT NULL,
+        sequence BIGINT NOT NULL, places BIGINT NOT NULL, logged BIGINT NOT NULL,
+        hash {t} NOT NULL, counts {t} NOT NULL
     ){hot}""",
     """CREATE TABLE {s}records (
         ref {t} NOT NULL, added BIGINT NOT NULL, ended BIGINT NOT NULL, place BIGINT NOT NULL,
@@ -60,14 +68,21 @@ SCHEMA = (
     """CREATE TABLE {s}touched (
         version BIGINT NOT NULL, ref {t} NOT NULL, PRIMARY KEY (version, ref)
     ){keyed}""",
-    "CREATE INDEX touched_ref ON {s}touched (ref, version)",
+    """CREATE TABLE {s}notes (
+        name {t} NOT NULL, rank BIGINT NOT NULL, about {t} NOT NULL, text {t} NOT NULL,
+        added BIGINT NOT NULL, ended BIGINT NOT NULL
+    )""",
+    "CREATE INDEX notes_in_order ON {s}notes (name, rank, about)",
     """CREATE TABLE {s}log (
         position BIGINT PRIMARY KEY, version BIGINT NOT NULL, entry {t} NOT NULL
     )""",
     """CREATE TABLE {s}counters (
         resource {t} PRIMARY KEY, start {t} NOT NULL, digits BIGINT NOT NULL, value BIGINT NOT NULL
     ){hot}""",
-    f"INSERT INTO {{s}}head VALUES ({FORMAT}, 0, 0, 0, 0, '{GENESIS}', '{{{{}}}}')",
+    """CREATE TABLE {s}mentions (
+        ref {t} NOT NULL, position BIGINT NOT NULL, PRIMARY KEY (ref, position)
+    ){keyed}""",
+    f"INSERT INTO {{s}}head VALUES ({FORMAT}, {CHECKS}, 0, 0, 0, 0, '{GENESIS}', '{{{{}}}}')",
 )
 """The tables. ``s`` is what goes before a name, ``t`` the type of text.
 
@@ -76,11 +91,13 @@ SCHEMA = (
 - ``links``: which entity links to which, by which field.
 - ``touched``: what each version changed. ``"~hypothesis/H-1"`` stands for
   what links to it, and ``"*"`` for more than is worth listing.
+- ``notes``: the findings, and what is waiting to be done (``overview.Note``).
 - ``log``: the log entries, as in ``transactions.jsonl``.
+- ``mentions``: which log entries are about a record.
 - ``counters``: the last number given out for an ID, by resource.
 """
 
-_HEAD = "SELECT version, sequence, places, logged, hash, counts FROM {s}head"
+_HEAD = "SELECT checks, version, sequence, places, logged, hash, counts FROM {s}head"
 _EVERYTHING = "*"
 _MANY = 5_000
 """How many touched records to list one by one."""
@@ -149,6 +166,7 @@ class Database(Reader, Protocol):
 class _Head:
     """What there is as of one version."""
 
+    checks: int
     version: int
     sequence: int
     places: int
@@ -158,7 +176,11 @@ class _Head:
 
     @classmethod
     def of(cls, row: tuple) -> _Head:
-        return cls(*map(int, row[:4]), row[4], json.loads(row[5]))
+        return cls(*map(int, row[:5]), row[5], json.loads(row[6]))
+
+    def noted(self, name: str) -> int:
+        """Return how many notes are on a list."""
+        return self.counts.get(f"~{name}", 0)
 
 
 @dataclass
@@ -224,11 +246,11 @@ class _Snapshot:
             prefix, after = f"{resource}/", f"{resource}0"      # "0" comes after "/"
             version = self.head.version
             self.nodes.update(self._nodes(*self.source.read(
-                (self._sql(
+                (self.sql(
                     "SELECT ref, place, body FROM {s}records WHERE ref >= ? AND ref < ? "
                     "AND added <= ? AND ended > ? ORDER BY place"
                 ), (prefix, after, version, version)),
-                (self._sql(
+                (self.sql(
                     "SELECT target, owner, field FROM {s}links WHERE target >= ? AND target < ? "
                     "AND added <= ? AND ended > ?"
                 ), (prefix, after, version, version)),
@@ -255,11 +277,11 @@ class _Snapshot:
         refs, version = self.repository.database.several(wanted), self.head.version
         among = self.repository.database.among
         fetched = self._nodes(*self.source.read(
-            (self._sql(
+            (self.sql(
                 f"SELECT ref, place, body FROM {{s}}records WHERE {among('ref')} "
                 "AND added <= ? AND ended > ?"
             ), (refs, version, version)),
-            (self._sql(
+            (self.sql(
                 f"SELECT target, owner, field FROM {{s}}links WHERE {among('target')} "
                 "AND added <= ? AND ended > ?"
             ), (refs, version, version)),
@@ -310,7 +332,7 @@ class _Snapshot:
         nodes.update((ref, _Node(linked=to_it)) for ref, to_it in linked.items())
         return nodes
 
-    def _sql(self, text: str) -> str:
+    def sql(self, text: str) -> str:
         return text.format(s=self.repository.database.prefix)
 
     # ── Moving on ─────────────────────────────────────────────────
@@ -406,6 +428,24 @@ class _Collection(Mapping):
         return self.snapshot.next_id(self._resource, prefix, taken)
 
 
+class _Notes:
+    """The notes on a snapshot, as an ``Overview``."""
+
+    def __init__(self, snapshot: _Snapshot) -> None:
+        self._snapshot = snapshot
+
+    def count(self, name: str) -> int:
+        return self._snapshot.head.noted(name)
+
+    def first(self, name: str, most: int | None = None) -> list[Note]:
+        snapshot, version = self._snapshot, self._snapshot.head.version
+        [rows] = snapshot.source.read((snapshot.sql(
+            "SELECT name, rank, about, text FROM {s}notes WHERE name = ? AND added <= ? "
+            "AND ended > ? ORDER BY rank, about, text LIMIT ?"
+        ), (name, version, version, FOREVER if most is None else most)))
+        return [Note(*row) for row in rows]
+
+
 # ── The repository ────────────────────────────────────────────────
 
 
@@ -459,6 +499,7 @@ class SqlRepository:
         work = _Work(self, snapshot, snapshot.head)
         version = max(snapshot.head.version, graph.version - 1)
         work.store(self._graph(snapshot), graph, (), version, lines)
+        work.note_all(graph)
         writer.finish(*work.statements())
 
     @contextmanager
@@ -480,6 +521,8 @@ class SqlRepository:
         if snapshot is None:
             since = self.load()
             snapshot = self._snapshot(since)
+        if snapshot.head.checks < CHECKS:
+            self._note_anew()
         while snapshot.newer is not None:
             snapshot, since, overtaken = snapshot.newer, None, overtaken + 1
 
@@ -498,6 +541,9 @@ class SqlRepository:
                 snapshot.source = self.database
             if transaction.written is None:
                 return
+            # Before it is this session's turn, since it takes a while. What
+            # it depends on counts as read, so it holds unless that changes.
+            notes = differences(graph, transaction.written[0])
             touched = []
             if writer is None:
                 writer = turn.enter_context(self.database.writing())
@@ -505,8 +551,14 @@ class SqlRepository:
                 if snapshot.is_overtaken_by(touched):
                     snapshot.newer = snapshot.moved_to(head, touched)
                     raise TransactionConflictError("Another session changed what this one read")
+            if head.checks > CHECKS:
+                raise OSError(
+                    f"{self.database.name} is in use with a newer version of Episteme, which "
+                    "checks more: update this one to make changes"
+                )
             work = _Work(self, snapshot, head)
             work.store(graph, *transaction.written, head.version)
+            work.note(*notes)
             writer.finish(*work.statements())
         transaction.graph = self._graph(work.result(touched))
 
@@ -527,6 +579,19 @@ class SqlRepository:
         """Return the latest version. It stays the latest for whoever is writing."""
         [[row]] = (reader or self.database).read((_HEAD.format(s=self.database.prefix), ()))
         return _Head.of(row)
+
+    def _note_anew(self) -> None:
+        """Make the notes again, for a version of Episteme that has other checks."""
+        with self.database.writing() as writer:
+            snapshot = _Snapshot(self, self.head(writer))
+            if snapshot.head.checks >= CHECKS:
+                return      # someone else was first
+            snapshot.source = writer
+            work = _Work(self, snapshot, snapshot.head)
+            graph = self._graph(snapshot)
+            work.store(graph, graph, (), snapshot.head.version)
+            work.note_all(graph)
+            writer.finish(*work.statements())
 
     def reserve_id(self, resource: str, prefix: str) -> str:
         """Count on from the last number given out, in a transaction of its own."""
@@ -558,6 +623,8 @@ class SqlRepository:
             attr: _Collection(snapshot, resource) for resource, attr in COLLECTIONS.items()
         })
         graph.last_sequence = snapshot.head.sequence
+        if snapshot.head.checks >= CHECKS:
+            graph.overview = _Notes(snapshot)
         return graph
 
     def _snapshot(self, graph: EpistemicGraphPort | None) -> _Snapshot | None:
@@ -621,6 +688,9 @@ class _Work:
         self._linked: list[tuple[str, str, str]] = []
         self._unlinked: list[tuple[str, str, str]] = []
         self._logged: list[str] = []
+        self._mentioned: list[tuple[str, int]] = []
+        self._noted: list[Note] = []
+        self._unnoted: list[Note] | None = []
         self._numbers: dict[tuple[str, str], int] = {}
         self._new = head
 
@@ -653,12 +723,14 @@ class _Work:
         for given in entries:
             entry = chained(made_entry(**{**given, "changes": self._changes(given)}), previous)
             previous = entry["entry_hash"]
-            self._logged.append(json.dumps(entry))
+            self._log(json.dumps(entry), entry)
         for line in lines:
-            previous = own_hash(line, parsed(line))
-            self._logged.append(line)
+            entry = parsed(line)
+            previous = own_hash(line, entry)
+            self._log(line, entry or {})
 
         self._new = _Head(
+            checks=CHECKS,
             version=version + 1,
             sequence=max(self._head.sequence, after.last_sequence + self._later),
             places=self._places,
@@ -666,6 +738,26 @@ class _Work:
             hash=previous,
             counts=self._counts,
         )
+
+    def note(self, gone: Iterable[Note], new: Iterable[Note]) -> None:
+        """Work out the rows for notes that no longer hold, and for new ones."""
+        self._unnoted, self._noted = list(gone), list(new)
+        for some, by in ((self._unnoted, -1), (self._noted, 1)):
+            for each in some:
+                self._counts[f"~{each.name}"] = self._counts.get(f"~{each.name}", 0) + by
+
+    def note_all(self, graph: EpistemicGraphPort) -> None:
+        """Work out the rows for all the notes on a graph, instead of those there are."""
+        for name in [name for name in self._counts if name.startswith("~")]:
+            del self._counts[name]
+        self.note((), notes(graph))
+        self._unnoted = None
+
+    def _log(self, line: str, entry: Mapping[str, object]) -> None:
+        position = self._head.logged + len(self._logged) + 1
+        self._logged.append(line)
+        if entry:
+            self._mentioned.extend((ref, position) for ref in mentioned(entry))
 
     def _record(self, resource: str, identifier: str, was: object, now: object) -> None:
         ref = f"{resource}/{identifier}"
@@ -740,12 +832,22 @@ class _Work:
              [(*link, version, FOREVER) for link in self._linked]),
             ("INSERT INTO {s}touched (version, ref) VALUES (?, ?)",
              [(version, ref) for ref in touched]),
+            ("UPDATE {s}notes SET ended = ? WHERE ended = ?",
+             [(version, FOREVER)] if self._unnoted is None else []),
+            ("UPDATE {s}notes SET ended = ? WHERE name = ? AND rank = ? AND about = ? AND text = ? "
+             "AND ended = ?",
+             [(version, *astuple(note), FOREVER) for note in self._unnoted or ()]),
+            ("INSERT INTO {s}notes (name, rank, about, text, added, ended) VALUES (?, ?, ?, ?, ?, ?)",
+             [(*astuple(note), version, FOREVER) for note in self._noted]),
             ("INSERT INTO {s}log (position, version, entry) VALUES (?, ?, ?)",
              [(self._head.logged + n, version, entry) for n, entry in enumerate(self._logged, 1)]),
+            ("INSERT INTO {s}mentions (ref, position) VALUES (?, ?)", self._mentioned),
             ("UPDATE {s}counters SET value = ? WHERE resource = ? AND start = ? AND value < ?",
              [(number, *key, number) for key, number in self._numbers.items()]),
-            ("UPDATE {s}head SET version = ?, sequence = ?, places = ?, logged = ?, hash = ?, counts = ?",
-             [(version, new.sequence, new.places, new.logged, new.hash, json.dumps(new.counts))]),
+            ("UPDATE {s}head SET checks = ?, version = ?, sequence = ?, places = ?, logged = ?, "
+             "hash = ?, counts = ?",
+             [(new.checks, version, new.sequence, new.places, new.logged, new.hash,
+               json.dumps(new.counts))]),
         ]
         prefix = self._repository.database.prefix
         return [(sql.format(s=prefix), rows) for sql, rows in statements if rows]
@@ -840,6 +942,8 @@ class SqlTransactionLog(HashChainedTransactionLog):
             writer.finish(
                 (f"INSERT INTO {database.prefix}log (position, version, entry) VALUES (?, ?, ?)",
                  [(position, head.version, json.dumps(entry))]),
+                (f"INSERT INTO {database.prefix}mentions (ref, position) VALUES (?, ?)",
+                 [(ref, position) for ref in mentioned(entry)]),
                 (f"UPDATE {database.prefix}head SET logged = ?, hash = ?",
                  [(position, entry["entry_hash"])]),
             )
