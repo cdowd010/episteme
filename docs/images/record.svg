@@ -1,66 +1,80 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 318" role="img" aria-labelledby="title about">
-  <title id="title">A prediction, its result, and a verdict that does not fit them</title>
-  <desc id="about">Before the experiment: the hypothesis that data augmentation helps the model generalise, and the prediction that test accuracy will be above 0.92. After it: the result, 0.914, and the verdict "confirmed", because it was close enough. A red line joins the verdict and the prediction: observed 0.914 is outside the predicted &gt; 0.92.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 404" role="img" aria-labelledby="title about">
+  <title id="title">A research project, kept as a record</title>
+  <desc id="about">The question: why are fish disappearing from the lake? Three hypotheses, each with a prediction and what was found. A new species is eating the eggs: waiting for data. The water gets too warm in summer: predicted above 20 °C in July, found 17.8 °C, refuted. Farm runoff feeds algae that use up the oxygen: predicted oxygen below 5 mg/L, found 3.1 mg/L, confirmed. That last result rests on an assumption: the sensor is accurate.</desc>
   <style>
-    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1f2328 }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 15.5px; fill: #1f2328 }
     .page { fill: #f6f8fa; stroke: #d1d9e0 }
     .card { fill: #ffffff; stroke: #d1d9e0 }
-    .kind { font-size: 12.5px; font-weight: 600; letter-spacing: 1.1px; fill: #59636e }
-    .when { font-size: 14px; fill: #59636e }
-    .text { font-size: 16px }
-    .big { font-size: 27px; font-weight: 600 }
+    .assumed { fill: none; stroke: #8c959f; stroke-width: 1.5; stroke-dasharray: 5 4 }
+    .head { font-size: 12.5px; font-weight: 600; letter-spacing: 1px; fill: #59636e }
+    .small { font-size: 13px; fill: #59636e }
+    .strong { font-weight: 600 }
+    .question { font-size: 17px; font-weight: 600 }
     .line { fill: none; stroke: #9aa4af; stroke-width: 1.5 }
     .tip { fill: #9aa4af }
-    .run { stroke: #9aa4af; stroke-width: 1.5; stroke-dasharray: 3 5 }
-    .wrong { fill: none; stroke: #cf222e; stroke-width: 2 }
-    .wrongcard { stroke: #cf222e; stroke-width: 2 }
-    .wrongtext { fill: #cf222e }
-    .label { fill: #cf222e }
-    .labeltext { font-size: 16px; font-weight: 600; fill: #ffffff }
+    .pill { font-size: 14px; font-weight: 600 }
+    .yes { fill: #dafbe1; stroke: #1a7f37 } .yestext { fill: #116329 }
+    .no { fill: #ffebe9; stroke: #cf222e } .notext { fill: #a40e26 }
+    .open { fill: #eaeef2; stroke: #8c959f } .opentext { fill: #59636e }
     @media (prefers-color-scheme: dark) {
       text { fill: #f0f6fc }
       .page { fill: #151b23; stroke: #3d444d }
       .card { fill: #0d1117; stroke: #3d444d }
-      .kind, .when { fill: #9198a1 }
-      .line, .run { stroke: #656c76 }
-      .tip { fill: #656c76 }
-      .wrong, .wrongcard { stroke: #f85149 }
-      .wrongtext { fill: #ff7b72 }
-      .label { fill: #b62324 }
+      .head, .small { fill: #9198a1 }
+      .line { stroke: #656c76 } .tip { fill: #656c76 } .assumed { stroke: #656c76 }
+      .yes { fill: #12261e; stroke: #3fb950 } .yestext { fill: #56d364 }
+      .no { fill: #2d1517; stroke: #f85149 } .notext { fill: #ff7b72 }
+      .open { fill: #212830; stroke: #656c76 } .opentext { fill: #9198a1 }
     }
   </style>
-  <rect class="page" x="0.5" y="0.5" width="959" height="317" rx="10"/>
+  <rect class="page" x="0.5" y="0.5" width="959" height="403" rx="10"/>
+  <text class="head" x="26" y="36">QUESTION</text>
+  <text class="head" x="238" y="36">HYPOTHESES</text>
+  <text class="head" x="494" y="36">TESTS</text>
+  <text class="head" x="806" y="36">WHERE IT STANDS</text>
 
-  <text class="when" x="244" y="38" text-anchor="middle">before the experiment</text>
-  <text class="when" x="716" y="38" text-anchor="middle">after the experiment</text>
-  <line class="run" x1="480" y1="22" x2="480" y2="212"/>
+  <rect class="card" x="26" y="134" width="160" height="106" rx="8"/>
+  <text class="question" x="42" y="165">Why are fish</text>
+  <text class="question" x="42" y="189">disappearing</text>
+  <text class="question" x="42" y="213">from the lake?</text>
 
-  <rect class="card" x="26" y="60" width="200" height="132" rx="8"/>
-  <text class="kind" x="44" y="88">HYPOTHESIS</text>
-  <text class="text" x="44" y="119">Data augmentation</text>
-  <text class="text" x="44" y="142">helps the model</text>
-  <text class="text" x="44" y="165">generalise</text>
+  <path class="line" d="M186 187 H200 Q212 187 212 175 V107 Q212 95 224 95 H230"/><path class="tip" d="M237 95 l-9 -5 v10 z"/>
+  <rect class="card" x="238" y="58" width="210" height="74" rx="8"/>
+  <text x="254" y="90">A new species is</text>
+  <text x="254" y="112">eating the eggs</text>
+  <path class="line" d="M448 95 H486"/><path class="tip" d="M493 95 l-9 -5 v10 z"/>
+  <rect class="card" x="494" y="58" width="266" height="74" rx="8"/>
+  <text class="small" x="510" y="89">predicted</text><text x="580" y="89">Eggs in its stomach</text>
+  <text class="small" x="510" y="113">found</text><text class="small" x="580" y="113">nobody has looked yet</text>
+  <path class="line" d="M760 95 H798"/><path class="tip" d="M805 95 l-9 -5 v10 z"/>
+  <rect class="open" x="806" y="78" width="128" height="34" rx="17"/>
+  <text class="pill opentext" x="870" y="100" text-anchor="middle">waiting</text>
 
-  <rect class="card" x="262" y="60" width="200" height="132" rx="8"/>
-  <text class="kind" x="280" y="88">PREDICTION</text>
-  <text class="text" x="280" y="119">Test accuracy</text>
-  <text class="big" x="280" y="163">&gt; 0.92</text>
+  <path class="line" d="M186 187 H230"/><path class="tip" d="M237 187 l-9 -5 v10 z"/>
+  <rect class="card" x="238" y="150" width="210" height="74" rx="8"/>
+  <text x="254" y="182">The water gets too</text>
+  <text x="254" y="204">warm in summer</text>
+  <path class="line" d="M448 187 H486"/><path class="tip" d="M493 187 l-9 -5 v10 z"/>
+  <rect class="card" x="494" y="150" width="266" height="74" rx="8"/>
+  <text class="small" x="510" y="181">predicted</text><text x="580" y="181">Above 20 °C in July</text>
+  <text class="small" x="510" y="205">found</text><text class="strong" x="580" y="205">17.8 °C</text>
+  <path class="line" d="M760 187 H798"/><path class="tip" d="M805 187 l-9 -5 v10 z"/>
+  <rect class="no" x="806" y="170" width="128" height="34" rx="17"/>
+  <text class="pill notext" x="870" y="192" text-anchor="middle">refuted</text>
 
-  <rect class="card" x="498" y="60" width="200" height="132" rx="8"/>
-  <text class="kind" x="516" y="88">RESULT</text>
-  <text class="text" x="516" y="119">Mean of 3 seeds</text>
-  <text class="big" x="516" y="163">0.914</text>
+  <path class="line" d="M186 187 H200 Q212 187 212 199 V267 Q212 279 224 279 H230"/><path class="tip" d="M237 279 l-9 -5 v10 z"/>
+  <rect class="card" x="238" y="242" width="210" height="74" rx="8"/>
+  <text x="254" y="274">Farm runoff feeds algae</text>
+  <text x="254" y="296">that use up the oxygen</text>
+  <path class="line" d="M448 279 H486"/><path class="tip" d="M493 279 l-9 -5 v10 z"/>
+  <rect class="card" x="494" y="242" width="266" height="74" rx="8"/>
+  <text class="small" x="510" y="273">predicted</text><text x="580" y="273">Oxygen below 5 mg/L</text>
+  <text class="small" x="510" y="297">found</text><text class="strong" x="580" y="297">3.1 mg/L</text>
+  <path class="line" d="M760 279 H798"/><path class="tip" d="M805 279 l-9 -5 v10 z"/>
+  <rect class="yes" x="806" y="262" width="128" height="34" rx="17"/>
+  <text class="pill yestext" x="870" y="284" text-anchor="middle">confirmed</text>
 
-  <rect class="card wrongcard" x="734" y="60" width="200" height="132" rx="8"/>
-  <text class="kind" x="752" y="88">VERDICT</text>
-  <text class="text" x="752" y="119">“Close enough”</text>
-  <text class="big wrongtext" x="752" y="163">confirmed</text>
-
-  <path class="line" d="M226 126 H254"/><path class="tip" d="M261 126 l-9 -5 v10 z"/>
-  <path class="line" d="M462 126 H490"/><path class="tip" d="M497 126 l-9 -5 v10 z"/>
-  <path class="line" d="M698 126 H726"/><path class="tip" d="M733 126 l-9 -5 v10 z"/>
-
-  <path class="wrong" d="M362 193 V254 Q362 264 372 264 H824 Q834 264 834 254 V193"/>
-  <rect class="label" x="393" y="243" width="410" height="42" rx="21"/>
-  <text class="labeltext" x="598" y="269.5" text-anchor="middle">observed 0.914 is outside the predicted &gt; 0.92</text>
+  <path class="assumed" d="M627 316 V342"/>
+  <rect class="assumed" x="494" y="342" width="266" height="40" rx="8"/>
+  <text class="small" x="510" y="367">assuming</text><text x="580" y="367">The sensor is accurate</text>
 </svg>

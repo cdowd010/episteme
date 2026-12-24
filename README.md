@@ -1,6 +1,6 @@
 # Episteme
 
-**A research record that checks your conclusions against your predictions.**
+**Infrastructure for tracking research, from the first question to the evidence behind each conclusion.**
 
 [![PyPI](https://img.shields.io/pypi/v/episteme-research.svg)](https://pypi.org/project/episteme-research/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
@@ -8,11 +8,13 @@
 
 <!-- mcp-name: io.github.cdowd010/episteme -->
 
-![Before the experiment: a hypothesis, and the prediction that test accuracy will be above 0.92. After it: the result, 0.914, and the verdict "confirmed", because it was close enough. A red line joins verdict and prediction: observed 0.914 is outside the predicted > 0.92.](https://raw.githubusercontent.com/cdowd010/episteme/main/docs/images/record.svg)
+Git keeps track of your code, and an experiment tracker of your runs. Episteme keeps track of the research itself: what you want to find out, which explanations you are considering and what they assume, what you tested, what came out, and what didn't work.
 
-You say what you expect before you run an experiment, and record what came out. If you predicted more than 0.92, got 0.914 and call that a success, Episteme points it out. You can overrule it, with a reason that stays on record. An AI agent can't.
+![A research project as Episteme keeps it. The question: why are fish disappearing from the lake? Three hypotheses, each with a prediction and what was found. A new species is eating the eggs: nobody has looked yet. The water gets too warm in summer: refuted. Farm runoff feeds algae that use up the oxygen: confirmed, assuming that the sensor is accurate.](https://raw.githubusercontent.com/cdowd010/episteme/main/docs/images/record.svg)
 
-It doesn't run your experiments. It keeps what experiment trackers and git leave out: why you ran something, what you expected, and what now rests on the result. Use it from Python, from the command line, or through any agent that speaks MCP.
+It is all linked, so you can ask what a conclusion rests on, or what falls with an assumption that turns out to be wrong. Every change is checked, and stays in the history.
+
+People and AI agents work on the same record, from Python, the command line, or MCP. It starts as a few files in your git repository, and can grow into a database with hundreds of thousands of entries that thousands of agents work on at once.
 
 ## Try it
 
@@ -21,64 +23,82 @@ pip install "episteme-research[cli]"
 episteme init
 ```
 
-That sets up a record in the current folder. Before you run anything, say what you expect:
+That sets up a record in the current folder. Write down your ideas, and what you expect to see if they are right:
 
 ```python
 import episteme as ep
 
 with ep.connect() as record:
-    record.register_hypothesis("H-1", "Data augmentation helps the model generalise")
-    record.register_prediction("P-1", "test accuracy", "> 0.92", hypothesis_ids=["H-1"])
+    record.register_hypothesis("H-1", "Farm runoff feeds algae that use up the oxygen")
+    record.register_prediction("P-1", "oxygen in the water, mg/L", "< 5", hypothesis_ids=["H-1"])
+
+    record.register_hypothesis("H-2", "A new species is eating the eggs")
+    record.register_prediction("P-2", "fish eggs in its stomach", True, hypothesis_ids=["H-2"])
 ```
 
-Run your experiment. Afterwards, add what came out and what you make of it:
+Once you have measured something, add what came out and what you make of it:
 
 ```python
 with ep.connect() as record:
-    record.register_observation("O-1", "Mean of 3 seeds", 0.914, predictions=["P-1"])
+    record.register_observation("O-1", "Mean of 12 samples in August", 3.1, predictions=["P-1"])
     record.set_prediction(
-        "P-1", status="confirmed", observed=0.914, adjudication_rationale="Close enough",
+        "P-1", status="confirmed", observed=3.1, adjudication_rationale="Below 5 at every station",
     )
 ```
 
-`episteme status` shows where you stand:
+`episteme status` tells you, or whoever picks this up next, where things stand:
 
 ```text
-my-project  WARNINGS
-1 hypothesis; 1 prediction: 1 confirmed.
+lake  HEALTHY
+2 hypotheses; 2 predictions: 1 confirmed, 1 pending.
 
 Hypotheses
-H-1    Data augmentation helps the model generalise    1 confirmed
+H-1    Farm runoff feeds algae that use up the oxygen    1 confirmed
+H-2    A new species is eating the eggs                  1 open
 
-Problems
-WARNING    confirmed prediction, but observed 0.914 is outside the predicted > 0.92    P-1
+Awaiting evidence
+P-2    fish eggs in its stomach: True    H-2
 ```
-
-Set P-1 to `refuted` instead, and the next question follows: the hypothesis behind it is still upheld, so should you revise it, or question an assumption?
 
 The package is called `episteme-research`. On PyPI, plain `episteme` is a different project.
 
-## Use it with an agent
+## What it keeps
 
-In **Claude Code**, install the plugin (it needs [uv](https://docs.astral.sh/uv/)):
+- **Ideas:** the questions behind the work, hypotheses, and the assumptions under them
+- **Tests:** predictions, planned experiments, and analyses with the code version and the parameters they used
+- **Evidence:** every observation, with its uncertainty and who recorded it
+- **Conclusions:** the verdict on each prediction, the reasons for it, and what others made of it
+- **Dead ends:** what was tried and didn't work, so that nobody has to find out twice
+- **History:** every change, with the old and the new value, when, and by whom
+
+## What you can ask it
+
+| Question | Command |
+|---|---|
+| Where does the project stand? | `episteme status` |
+| What rests on this assumption? | `episteme show A-1` |
+| Did someone try this already? | `episteme search algae` |
+| What did we expect, and was that changed later? | `episteme log P-1` |
+| Does anything rest on an idea we have dropped? | `episteme validate` |
+| Which conclusions still need a second pair of eyes? | `episteme review` |
+| Can I have it as pages to read, with a diagram? | `episteme render` |
+
+The same goes for Python and for agents, which can also follow the links, for example to everything that depends on one parameter.
+
+## With AI agents
+
+Agents forget between sessions, and don't know what other agents have found. In the record, they can look it up. In **Claude Code**, install the plugin (it needs [uv](https://docs.astral.sh/uv/)):
 
 ```bash
 claude plugin marketplace add cdowd010/episteme
 claude plugin install episteme@episteme
 ```
 
-Then ask your question in the project, as you would anyway:
+Then ask your question in the project:
 
-> Does data augmentation help our model generalise? Keep an Episteme record of it.
+> Find out why fish are disappearing from the lake, using the data in `samples/`. Keep an Episteme record as you go.
 
-The plugin teaches Claude to write down its predictions before it runs anything, to record every run, good or bad, and to leave its verdicts for you. `episteme review` shows you each one next to its evidence, and you agree or disagree.
-
-Agents are held to stricter rules than people. One that calls 0.914 a success gets this back:
-
-```text
-P-1 cannot be confirmed: observed 0.914 is outside the predicted > 0.92.
-Set it to refuted, or stressed if it is in tension rather than wrong
-```
+The plugin teaches Claude to look at the record first, to write down what it expects before it runs anything, to record every run, good or bad, and to leave its conclusions for you to review.
 
 **Any other agent** that speaks MCP can use the same record:
 
@@ -87,46 +107,37 @@ pip install "episteme-research[mcp]"
 episteme-mcp --workspace path/to/project --agent-id researcher-1
 ```
 
-[Working with AI agents](https://github.com/cdowd010/episteme/blob/main/AGENT_PATTERNS.md) covers the setup, what agents are not allowed to do, and how to have one agent review another.
+[Working with AI agents](https://github.com/cdowd010/episteme/blob/main/AGENT_PATTERNS.md) covers the setup, reviewers, rival hypotheses, and thousands of agents at once.
 
-## Questions it can answer
+## It checks as you go
 
-| Question | Command |
-|---|---|
-| Where does this project stand? | `episteme status` |
-| What did we predict, and was it changed later? | `episteme log P-1` |
-| What rests on this assumption? | `episteme show A-1` |
-| Did someone try this already? | `episteme search mixup` |
-| Which conclusions has nobody else looked at? | `episteme review` |
-| Does anything rest on an idea we have dropped? | `episteme validate` |
-| Can I have that as pages to read, with a diagram? | `episteme render` |
+A record is only useful if it can be trusted, so Episteme looks for what doesn't fit:
 
-Agents ask the same things through their own tools.
+- a conclusion that rests on a hypothesis or an assumption that no longer holds
+- a verdict that the numbers contradict, or that leaves out some of the evidence
+- a prediction that was reworded after its result came in
+- a result that was computed with a parameter that has changed since
+- the same evidence counted twice
+- a record that someone edited by hand
 
-## What it notices
+People get a warning, which they can answer or accept with a reason. Agents are held to more. One that wants to confirm the warm water after all gets this back:
 
-- A verdict that the numbers contradict, or that leaves out some of the evidence
-- A prediction that was reworded after its result came in
-- A conclusion that rests on a hypothesis or an assumption that no longer holds
-- A result that was computed with a parameter that has changed since
-- The same evidence counted twice
-- A verdict that only its author has looked at
-- A record or a log that someone edited by hand
+```text
+P-3 cannot be confirmed: observed 17.8 is outside the predicted > 20.
+Set it to refuted, or stressed if it is in tension rather than wrong
+```
 
-A person can answer a warning, or accept it with a reason that stays on record. Bad news always goes through: dropping a hypothesis is never blocked, and what rested on it is pointed out.
+## From a notebook to thousands of agents
 
-## What it can't do
+A new record is a few files that you commit along with your code. When it becomes large or busy, `episteme move sqlite` puts it into a database, and `episteme move 'postgresql://...'` onto a server that many machines can share. You work with it just as before.
 
-- **It only knows what it is told.** A run that nobody mentions leaves no trace.
-- **It doesn't judge your methods.** Whether 0.92 was a sensible bar is up to you. It holds you to the bar you set.
-- **It shows tampering, but doesn't prevent it.** Someone with access to the files can edit them. `episteme validate` then says so, unless they rewrote the whole log to match.
-- **It is young.** What is described here works and is tested, but the file format and the interfaces may still change before 1.0.
+In a test on one laptop, 2,000 simulated agents worked on a record of 300,000 entries at once, and a save typically took 7 to 21 ms. [Where the record is kept](https://github.com/cdowd010/episteme/blob/main/docs/storage.md) has the details.
 
-## As a project grows
+## What it doesn't do
 
-A record starts as a few files that you commit along with your code. If it becomes large or busy, `episteme move sqlite` puts it into a database, and `episteme move 'postgresql://...'` onto a server that agents on many machines can share. You work with it just as before.
-
-In a test on one laptop, 2,000 simulated agents worked on a record of 300,000 entries at once. A save typically took 7 to 21 ms. [Where the record is kept](https://github.com/cdowd010/episteme/blob/main/docs/storage.md) has the details.
+- **It doesn't run anything.** You use your own tools, and tell it what came out. A run that nobody mentions leaves no trace.
+- **It doesn't judge your methods.** Whether 5 mg/L is the right limit is up to you.
+- **It isn't finished.** What is described here works and is tested, but the file format and the interfaces may still change before 1.0.
 
 ## Read on
 

@@ -103,7 +103,7 @@ def test_the_readme_shows_what_really_happens(tmp_path, monkeypatch):
 
     from episteme.interfaces.cli.app import cli
 
-    workspace = tmp_path / "my-project"
+    workspace = tmp_path / "lake"
     workspace.mkdir()
     monkeypatch.chdir(workspace)
     monkeypatch.setenv("COLUMNS", "120")
@@ -111,19 +111,22 @@ def test_the_readme_shows_what_really_happens(tmp_path, monkeypatch):
     [example] = [example.values[0] for example in sections("README.md", "##")]
     exec(compile(example, "README.md", "exec"), {})
     status, refusal = shown("README.md")
-
     assert _evened(CliRunner().invoke(cli, ["status"]).stdout).startswith(status)
+
+    # The other hypothesis in the picture.
+    agent = ep.connect(agent_id="claude", agent_rules=True)
+    agent.register_hypothesis("H-3", "The water gets too warm in summer")
+    agent.register_prediction("P-3", "water temperature in July, in °C", "> 20", hypothesis_ids=["H-3"])
+    agent.register_analysis("AN-1", path="temperature.py")
+    agent.record_run(
+        "AN-1", 17.8, observation_id="O-3", description="Mean of July", predictions=["P-3"], git_sha="4f1c2ab",
+    )
     with pytest.raises(ep.client.EpistemeClientError) as refused:
-        ep.connect(agent_id="claude", agent_rules=True).set_prediction(
-            "P-1", status="confirmed", observed=0.914,
-            adjudication_rationale={"text": "Close enough", "evidence_refs": ["O-1"]},
+        agent.set_prediction(
+            "P-3", status="confirmed", observed=17.8,
+            adjudication_rationale={"text": "Warm enough", "evidence_refs": ["O-3"]},
         )
     assert refused.value.message == refusal
-    picture = (ROOT / "docs" / "images" / "record.svg").read_text(encoding="utf-8")
-    assert "observed 0.914 is outside the predicted &gt; 0.92" in picture
-
-    after = ep.connect().set_prediction("P-1", status="refuted")
-    assert any("still upheld (H-1)" in finding.message for finding in after.findings)
 
 
 def test_the_guide_shows_what_really_happens(tmp_path, monkeypatch, capsys):
