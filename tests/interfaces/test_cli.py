@@ -649,4 +649,4 @@ def test_a_password_in_the_settings_is_pointed_out(tmp_path, monkeypatch, storag
     run("init", str(tmp_path))
     result = run("move", storage, "-w", str(tmp_path))
     assert result.exit_code == 0
-    assert ("out of git" in result.stderr) == warned
+    assert ("out of git" in result.output) == warned
