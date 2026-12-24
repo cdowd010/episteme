@@ -6,7 +6,8 @@ import random
 
 import pytest
 
-from episteme.epistemic._layers import Layer
+from episteme.epistemic import _layers
+from episteme.epistemic._layers import Layer, may_differ
 from episteme.epistemic.codec import COLLECTIONS
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.links import outgoing, reverse, parse
@@ -151,3 +152,44 @@ def test_referrers_stay_right_as_changes_pile_up():
         if step % 7 == 0:
             _assert_referrers(graph)
     _assert_referrers(graph)
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_keys_that_may_differ_include_all_that_do(seed):
+    chance = random.Random(seed)
+    layers = [Layer("prediction", {f"k{i}": i for i in range(chance.choice([3, 60]))})]
+    for step in range(60):
+        layer = chance.choice(layers[-4:])
+        if chance.random() < 0.4:
+            layers.append(layer.copy())
+        key = f"k{chance.randrange(80)}"
+        if key in layer and chance.random() < 0.4:
+            del layer[key]
+        else:
+            layer[key] = -step
+        old, new = chance.choice(layers[-4:]), chance.choice(layers[-4:])
+        found = may_differ(old, new)
+        assert len(found) == len(set(found))
+        assert {key for key in {*old, *new} if old.get(key) != new.get(key)} <= set(found)
+
+
+@pytest.mark.parametrize("before", [10, 500])
+def test_a_change_costs_the_same_after_many_others(monkeypatch, before):
+    class Stored(dict):
+        """A plain collection, which is not copied however many changes there are."""
+
+    looked_at = []
+    monkeypatch.setattr(_layers, "outgoing", lambda *link: looked_at.append(link) or outgoing(*link))
+    graph = EpistemicGraph(predictions=Stored()).register_hypothesis(Hypothesis(id="H-1", statement="h"))
+    for i in range(before):
+        graph = graph.register_prediction(
+            Prediction(id=f"P-{i}", observable="o", predicted=1, hypothesis_ids={"H-1"})
+        )
+        assert len(graph.referrers("hypothesis", "H-1")) == i + 1
+    looked_at.clear()
+    after = graph.update_prediction(
+        Prediction(id="P-3", observable="o", predicted=2, hypothesis_ids={"H-1"})
+    )
+    assert len(after.referrers("hypothesis", "H-1")) == before
+    assert may_differ(graph.predictions, after.predictions) == ["P-3"]
+    assert len(looked_at) <= 4

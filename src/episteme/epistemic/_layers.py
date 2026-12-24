@@ -118,7 +118,10 @@ class Layer(MutableMapping):
         base: The collection it starts from. Never modified.
     """
 
-    __slots__ = ("_base", "_changes", "_added", "_moved", "_growth", "_linked")
+    __slots__ = (
+        "_base", "_changes", "_added", "_moved", "_growth",
+        "_linked", "_links", "_unlinked", "_state", "_from", "_recent",
+    )
 
     def __init__(self, resource: str, base: Mapping | None = None) -> None:
         self._base = _Base(resource, {} if base is None else base)
@@ -126,7 +129,17 @@ class Layer(MutableMapping):
         self._added: set = set()
         self._moved: set = set()
         self._growth = 0
-        self._linked: dict | None = None
+        # What links where among the changes, and what each of them links to.
+        # Copies share these, so they are replaced, never changed. What has
+        # been set since is worked in once somebody asks.
+        self._linked: dict[tuple[str, str], list[tuple[str, str]]] = {}
+        self._links: dict[str, list[tuple[str, str]]] = {}
+        self._unlinked: dict = {}
+        # Which layer this one was copied from, as it was then, and what has
+        # been set since.
+        self._state = object()
+        self._from: object = None
+        self._recent: dict = {}
 
     @property
     def resource(self) -> str:
@@ -220,7 +233,7 @@ class Layer(MutableMapping):
     # ── Changes ───────────────────────────────────────────────────
 
     def __setitem__(self, key, value) -> None:
-        self._linked = None
+        self._note(key)
         current = self._changes.get(key, _MISSING)
         if current is _MISSING:
             if key not in self._base.mapping:
@@ -237,10 +250,10 @@ class Layer(MutableMapping):
             self._changes[key] = value
 
     def __delitem__(self, key) -> None:
-        self._linked = None
         current = self._changes.get(key, _MISSING)
         if current is _GONE or (current is _MISSING and key not in self._base.mapping):
             raise KeyError(key)
+        self._note(key)
         if key in self._added:
             del self._changes[key]
             self._added.discard(key)
@@ -248,6 +261,11 @@ class Layer(MutableMapping):
             self._changes[key] = _GONE
             self._moved.discard(key)
         self._growth -= 1
+
+    def _note(self, key) -> None:
+        """Take note that a key is about to be set or removed."""
+        self._state = object()
+        self._recent[key] = self._unlinked[key] = None
 
     def copy(self) -> Layer:
         """Return a layer with the same contents, to be changed on its own.
@@ -259,6 +277,7 @@ class Layer(MutableMapping):
         if type(base) is dict and len(self._changes) > max(32, isqrt(len(base))):
             flat = Layer(self.resource, dict(self.items()))
             flat._base._index = self._carried_index()
+            flat._from = self._state
             return flat
         copied = Layer.__new__(Layer)
         copied._base = self._base
@@ -267,7 +286,19 @@ class Layer(MutableMapping):
         copied._moved = set(self._moved)
         copied._growth = self._growth
         copied._linked = self._linked
+        copied._links = self._links
+        copied._unlinked = dict(self._unlinked)
+        copied._state = object()
+        copied._from = self._state
+        copied._recent = {}
         return copied
+
+    def set_since(self, other: Layer) -> Iterable[str] | None:
+        """Return the keys set or removed since this was copied from another layer.
+
+        ``None`` if it was not, or if the other has changed since.
+        """
+        return self._recent if self._from is other._state else None
 
     def _carried_index(self) -> dict | None:
         """Return the base's index of links as the changes leave it, if there is one.
@@ -334,19 +365,28 @@ class Layer(MutableMapping):
         changes = self._changes
         if not changes:
             return list(self._base.referrers(target))
-        if self._linked is None:
-            linked: dict = {}
-            for identifier, entity in changes.items():
-                if entity is not _GONE:
-                    for name, kind, other in outgoing(self.resource, entity):
-                        linked.setdefault((kind, other), []).append((identifier, name))
-            self._linked = linked
+        if self._unlinked:
+            self._link()
         found = [
             (identifier, name) for identifier, name in self._base.referrers(target)
             if identifier not in changes
         ]
         found.extend(self._linked.get(target, ()))
         return found
+
+    def _link(self) -> None:
+        """Bring up to date what links where among the changes."""
+        linked, links = dict(self._linked), dict(self._links)
+        for identifier in self._unlinked:
+            for target in links.pop(identifier, ()):
+                linked[target] = [entry for entry in linked[target] if entry[0] != identifier]
+            entity = self._changes.get(identifier, _GONE)
+            if entity is _GONE:
+                continue
+            for name, kind, other in outgoing(self.resource, entity):
+                linked[kind, other] = [*linked.get((kind, other), ()), (identifier, name)]
+                links.setdefault(identifier, []).append((kind, other))
+        self._linked, self._links, self._unlinked = linked, links, {}
 
 
 class _Items(ItemsView):
@@ -370,15 +410,20 @@ __all__ = ["Layer", "StoredCollection"]
 def may_differ(old: Mapping, new: Mapping) -> list:
     """Return the keys at which two collections can differ, each once.
 
-    For layers over the same collection, as before and after a change to a
-    graph, only those changed in either; otherwise every key of both, in the
-    order they have there.
+    For a layer and a copy of it, as before and after a change to a graph,
+    only those set since; for other layers over the same collection, those
+    changed in either; otherwise every key of both, in the order they have
+    there.
 
     Args:
         old: One collection.
         new: The other.
     """
-    if isinstance(old, Layer) and isinstance(new, Layer) and old._base is new._base:
-        return list(dict.fromkeys([*old._changes, *new._changes]))
+    if isinstance(old, Layer) and isinstance(new, Layer):
+        for one, other in ((new, old), (old, new)):
+            if (recent := one.set_since(other)) is not None:
+                return list(recent)
+        if old._base is new._base:
+            return list(dict.fromkeys([*old._changes, *new._changes]))
     return list(dict.fromkeys([*old, *new]))
 
