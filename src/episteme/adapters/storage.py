@@ -1,0 +1,61 @@
+"""Opening the storage that a project's settings name.
+
+The ``storage`` setting in ``episteme.toml`` is one of:
+
+- ``"files"``, or nothing: JSON files in the project's data folder.
+- ``"sqlite"``: a SQLite file there. ``"sqlite:PATH"`` puts it elsewhere.
+- ``"postgresql://..."``: a PostgreSQL database.
+- ``"NAME:..."``: whatever a package offers under that name, as an entry point
+  in the group ``episteme.storage``. It is called with the setting and the
+  workspace folder, and returns a ``GraphRepository``.
+"""
+from __future__ import annotations
+
+from importlib.metadata import entry_points
+from pathlib import Path
+
+from .json_repository import JsonRepository
+from .transaction_log import HashChainedTransactionLog
+from ..epistemic.ports import GraphRepository
+
+FILES = "files"
+GROUP = "episteme.storage"
+
+
+def open_storage(setting: str, workspace: Path, data: Path) -> GraphRepository:
+    """Open the storage that a setting names.
+
+    Args:
+        setting: The ``storage`` setting.
+        workspace: The workspace folder, which paths are relative to.
+        data: The project's data folder.
+
+    Returns:
+        GraphRepository: Where the graph and its log are kept.
+
+    Raises:
+        ValueError: If nothing goes by that name.
+        OSError: If it cannot be opened.
+    """
+    name, _, rest = setting.partition(":")
+    if setting == FILES:
+        return JsonRepository(
+            data / "graph.json", HashChainedTransactionLog(data / "transactions.jsonl")
+        )
+    if name == "sqlite":
+        from .sqlite import SqliteRepository
+
+        path = rest.removeprefix("///")
+        return SqliteRepository(workspace / path if path else data / "episteme.db")
+    if name in ("postgresql", "postgres"):
+        from .postgres import PostgresRepository
+
+        return PostgresRepository(setting)
+    offered = {entry.name: entry for entry in entry_points(group=GROUP)}
+    if name in offered:
+        return offered[name].load()(setting, workspace)
+    known = ", ".join([FILES, "sqlite", "postgresql", *sorted(offered)])
+    raise ValueError(f"storage: nothing goes by the name {name!r} (there is {known})")
+
+
+__all__ = ["FILES", "GROUP", "open_storage"]

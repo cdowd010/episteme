@@ -1,26 +1,27 @@
 """Saving, sharing a workspace between sessions, and recovering from trouble."""
 from __future__ import annotations
 
-import json
 from multiprocessing import get_context
 
 import pytest
 
 import episteme as ep
-from episteme.adapters import HashChainedTransactionLog
+from episteme.client import Workspace
+
+from storages import STORAGES, keep_in
 
 
 def log_of(workspace):
-    return HashChainedTransactionLog(workspace / "project" / "data" / "transactions.jsonl")
+    return Workspace(workspace).log
 
 
 def log_entries(workspace):
-    path = workspace / "project" / "data" / "transactions.jsonl"
-    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    return list(log_of(workspace).entries())
 
 
-@pytest.fixture
-def workspace(tmp_path):
+@pytest.fixture(params=STORAGES)
+def workspace(tmp_path, request):
+    keep_in(request.param, tmp_path)
     with ep.connect(workspace=tmp_path, raise_on_error=True) as client:
         client.register_hypothesis("H-1", "first")
         client.register_prediction("P-1", "yield", 1, hypothesis_ids=["H-1"])
@@ -237,6 +238,7 @@ def test_snapshots_need_a_workspace():
         ep.connect(graph=ep.connect(workspace=".").gateway.graph).save_snapshot("x")
 
 
+@pytest.mark.parametrize("workspace", ["files"], indirect=True)
 def test_validate_reports_a_log_that_was_tampered_with(workspace):
     assert not [f for f in ep.connect(workspace=workspace).validate() if "jsonl" in f.source]
     path = workspace / "project" / "data" / "transactions.jsonl"

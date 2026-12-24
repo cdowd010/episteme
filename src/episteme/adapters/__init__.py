@@ -16,6 +16,7 @@ from .json_repository import JsonRepository
 from .payload_validator import SchemaPayloadValidator
 from .prose import MarkdownProseSync
 from .snapshots import JsonSnapshotStore
+from .storage import FILES, open_storage
 from .transaction_log import (
     CONFLICT_MARKER,
     BufferedTransactionLog,
@@ -28,6 +29,7 @@ __all__ = [
     "BufferedTransactionLog",
     "CsvExporter",
     "DirectorySink",
+    "FILES",
     "HashChainedTransactionLog",
     "JsonExporter",
     "JsonRepository",
@@ -36,4 +38,5 @@ __all__ = [
     "MarkdownProseSync",
     "SchemaPayloadValidator",
     "exclusive_lock",
+    "open_storage",
 ]

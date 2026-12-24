@@ -1,14 +1,15 @@
-"""The files of a project, and keeping them in step with each other.
+"""What is stored for a project, and keeping it in order.
 
-A project's data folder holds the graph as it is now (``graph.json``) and the
-log of how it came about (``transactions.jsonl``). The log is complete, so each
-says something about the other: this module notices when they disagree, and
+That is the graph as it is now and the log of how it came about: in files
+(``graph.json`` and ``transactions.jsonl`` in the project's data folder), or in
+the database that the settings name. The log is complete, so each says
+something about the other. This module settles it when they disagree, and
 combines two versions of a project after a git merge.
 """
 from __future__ import annotations
 
 from collections.abc import Iterable
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import os
@@ -18,12 +19,12 @@ from typing import Literal
 
 from ..adapters import (
     CONFLICT_MARKER,
-    HashChainedTransactionLog,
-    JsonRepository,
+    FILES,
     JsonSnapshotStore,
     exclusive_lock,
+    open_storage,
 )
-from ..config import CONFIG_FILENAME, build_context
+from ..config import CONFIG_FILENAME, build_context, filled_in, write_storage
 from ..controlplane.merge import MergeConflict, Side, merge_states
 from ..epistemic.history import (
     GENESIS,
@@ -34,12 +35,17 @@ from ..epistemic.history import (
     read_history,
     state_changes,
 )
-from ..epistemic.types import Finding
+from ..epistemic.types import Finding, Severity
 
 _CONFIG = """\
 [episteme]
 # Where the research record is kept, relative to this file.
 project_dir = "project"
+
+# How it is kept there. JSON files unless this says otherwise, which suit git. A
+# database suits large records, and many people or agents at once.
+# storage = "sqlite"
+# storage = "postgresql://user:${EPISTEME_PASSWORD}@host/database"
 
 # Your own Markdown documents with tables that 'episteme prose' keeps up to date.
 # prose = ["paper.md", "notes/*.md"]
@@ -49,6 +55,8 @@ _GITIGNORE = """\
 .cache/
 data/.lock
 data/*.tmp
+data/*.db-shm
+data/*.db-wal
 """
 
 _GITATTRIBUTES = """\
@@ -91,8 +99,8 @@ class Workspace:
         self._data = self._context.paths.data_dir
         self._graph_file = self._data / "graph.json"
         self._log_file = self._data / "transactions.jsonl"
-        self.log = HashChainedTransactionLog(self._log_file)
-        self.repo = JsonRepository(self._graph_file, self.log)
+        self.repo = open_storage(self._context.config.storage, self._context.workspace, self._data)
+        self.log = self.repo.log
         self.snapshots = JsonSnapshotStore(self._data / "snapshots")
 
     def create(self) -> list[Path]:
@@ -114,9 +122,36 @@ class Workspace:
                 created.append(path)
         return created
 
+    @property
+    def in_files(self) -> bool:
+        """Whether the record is kept in files here, rather than in a database."""
+        return self._context.config.storage == FILES
+
+    def move_to(self, setting: str) -> None:
+        """Move the record to another storage, its log included.
+
+        The settings then name the new one. What is in the old one stays there.
+
+        Args:
+            setting: The ``storage`` setting for it, as in ``episteme.toml``.
+
+        Raises:
+            HistoryError: If the record and its log do not agree.
+            ValueError: If there is no such storage, or there is a record there.
+        """
+        broken = [f for f in self.check() if f.severity == Severity.CRITICAL]
+        if broken:
+            raise HistoryError(
+                f"Put this right before moving: {broken[0].source}: {broken[0].message}"
+            )
+        target = open_storage(filled_in(setting), self._context.workspace, self._data)
+        with self.exclusive():
+            target.fill(*self.repo.contents())
+            write_storage(self._context.workspace, setting)
+
     def exclusive(self) -> AbstractContextManager[None]:
-        """Keep other sessions from saving for the duration."""
-        return exclusive_lock(self._graph_file)
+        """Keep other sessions from saving files here for the duration."""
+        return exclusive_lock(self._graph_file) if self.in_files else nullcontext()
 
     def check(self) -> list[Finding]:
         """Report whether the log was altered, or does not lead to the graph."""
@@ -142,6 +177,8 @@ class Workspace:
         Raises:
             HistoryError: If the log cannot be followed, or there is no reason.
         """
+        if not self.in_files:
+            return self._reconcile_database(keep, reason, agent_id)
         with self.exclusive():
             logged = self._logged_state()
             try:
@@ -161,7 +198,7 @@ class Workspace:
                     changes=changes, reason=reason, agent_id=agent_id,
                 )
                 return list(changes)
-            now = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%f}"
+            now = _moment()
             if stored is None:
                 os.replace(self._graph_file, self._data / f"graph-unreadable-{now}.json")
                 version = 0
@@ -189,6 +226,8 @@ class Workspace:
             HistoryError: If there is nothing to combine, or the log has been
                 altered or does not go back far enough.
         """
+        if not self.in_files:
+            raise HistoryError("A record in a database has one history: there is nothing to merge")
         with self.exclusive():
             self._remove_conflict_markers()
             broken = [f for f in self.log.verify() if ":" in f.source]
@@ -222,6 +261,26 @@ class Workspace:
 
     # ── Private helpers ───────────────────────────────────────────
 
+    def _reconcile_database(
+        self, keep: Literal["graph", "log"], reason: str, agent_id: str | None
+    ) -> list[str]:
+        with self.repo.transaction() as transaction:
+            logged, stored = self._logged_state(), transaction.graph
+            changes = state_changes(logged, graph_state(stored))
+            if not changes:
+                return []
+            if keep == "log":
+                self.snapshots.save(f"before-reconcile-{_moment()}", stored)
+                transaction.write(build_graph(logged))
+            elif reason.strip():
+                transaction.write(stored, [{
+                    "operation": "edit_outside", "identifier": "graph", "resource_type": "graph",
+                    "changes": changes, "reason": reason, "agent_id": agent_id,
+                }])
+            else:
+                raise HistoryError("Say why the changes are right")
+        return list(changes)
+
     def _logged_state(self) -> State:
         broken = self.log.verify()
         if broken:
@@ -249,6 +308,11 @@ class Workspace:
         text = self._graph_file.read_text(encoding="utf-8")
         found: Iterable[str] = re.findall(r'^\W*"version": (\d+)', text, re.M)
         return max(map(int, found), default=0)
+
+
+def _moment() -> str:
+    """Return the time, for use in a name."""
+    return f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%f}"
 
 
 __all__ = ["HistoryError", "MergeReport", "Workspace"]

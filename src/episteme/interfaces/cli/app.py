@@ -571,9 +571,9 @@ def merge(prefer: str | None, agent_id: str | None, workspace: Path, as_json: bo
 def reconcile(
     keep: str, reason: str, agent_id: str | None, workspace: Path, as_json: bool
 ) -> None:
-    """Settle a difference between the graph file and the log.
+    """Settle a difference between the graph and the log.
 
-    'validate' reports one when graph.json was changed outside Episteme.
+    'validate' reports one when what is stored was changed outside Episteme.
     """
     with _files(workspace) as stored:
         changed = stored.reconcile(keep, reason=reason, agent_id=agent_id)
@@ -584,6 +584,25 @@ def reconcile(
         click.echo(f"{done} {len(changed)} entities")
     else:
         click.echo("The graph and the log already agree")
+
+
+@cli.command()
+@click.argument("storage")
+@_common_options
+def move(storage: str, workspace: Path, as_json: bool) -> None:
+    """Move the record, with its log, to another STORAGE.
+
+    That is 'files', 'sqlite', 'sqlite:PATH', or 'postgresql://...'. For a
+    password, write ${NAME} (in single quotes) to have it read from an
+    environment variable. The settings then name the new storage. What is in the
+    old one stays there, and is no longer used.
+    """
+    with _files(workspace) as stored:
+        stored.move_to(storage)
+    if as_json:
+        _print_json({"storage": storage})
+    else:
+        click.echo(f"Moved the record to {storage}, and set that in episteme.toml")
 
 
 # ── Documents ────────────────────────────────────────────────────

@@ -17,7 +17,7 @@ make later edits to the file detectable.
 """
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 import json
 import os
@@ -35,6 +35,45 @@ from ..epistemic.types import Finding, Severity
 
 CONFLICT_MARKER = re.compile(r"(<{7}|\|{7}|={7}|>{7})( |$)")
 """A line that git adds to a file it could not merge."""
+
+
+def made_entry(
+    operation: str,
+    identifier: str,
+    resource_type: str,
+    *,
+    payload_hash: str | None = None,
+    agent_id: str | None = None,
+    transaction_id: str | None = None,
+    timestamp: str | None = None,
+    changes: Mapping[str, object] | None = None,
+    reason: str | None = None,
+) -> dict[str, object]:
+    """Put together a log entry from the arguments of ``TransactionLog.append``."""
+    entry: dict[str, object] = {
+        "transaction_id": transaction_id or str(uuid.uuid4()),
+        "operation": operation,
+        "resource_type": resource_type,
+        "identifier": identifier,
+        "timestamp": timestamp or _now(),
+        "payload_hash": payload_hash,
+        "agent_id": agent_id,
+    }
+    optional = {"changes": changes, "reason": reason}
+    entry.update({name: value for name, value in optional.items() if value is not None})
+    return entry
+
+
+def chained(entry: dict[str, object], previous: str) -> dict[str, object]:
+    """Give an entry its place in the chain, in place.
+
+    Args:
+        entry: The entry.
+        previous: Hash of the entry it follows, unless it names one itself.
+    """
+    entry.setdefault("prev_hash", previous)
+    entry["entry_hash"] = content_hash(entry)
+    return entry
 
 
 class JsonlTransactionLog:
@@ -86,17 +125,10 @@ class JsonlTransactionLog:
         Returns:
             str: The transaction ID of this log entry.
         """
-        entry = {
-            "transaction_id": transaction_id or str(uuid.uuid4()),
-            "operation": operation,
-            "resource_type": resource_type,
-            "identifier": identifier,
-            "timestamp": timestamp or _now(),
-            "payload_hash": payload_hash,
-            "agent_id": agent_id,
-        }
-        optional = {"changes": changes, "reason": reason}
-        entry.update({name: value for name, value in optional.items() if value is not None})
+        entry = made_entry(
+            operation, identifier, resource_type, payload_hash=payload_hash, agent_id=agent_id,
+            transaction_id=transaction_id, timestamp=timestamp, changes=changes, reason=reason,
+        )
         self._write(entry)
         return entry["transaction_id"]
 
@@ -106,9 +138,20 @@ class JsonlTransactionLog:
             if entry is not None:
                 yield entry
 
+    def lines(self) -> Iterator[str]:
+        """Return the entries as they are written, one line of text each."""
+        for _, line, _ in self._lines():
+            yield line.rstrip("\n")
+
+    def write_lines(self, lines: Iterable[str]) -> None:
+        """Start the log with the lines of another, as they are."""
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        with self._path.open("w", encoding="utf-8", newline="\n") as fh:
+            fh.writelines(f"{line}\n" for line in lines)
+
     def last_entry(self) -> dict[str, object] | None:
         """Return the latest entry without reading the rest of the file."""
-        return _parse(self._last_line())
+        return parsed(self._last_line())
 
     def _lines(self) -> Iterator[tuple[int, str, dict[str, object] | None]]:
         """Return each line's number and text, and its entry if it holds one."""
@@ -116,7 +159,7 @@ class JsonlTransactionLog:
             return
         with self._path.open(encoding="utf-8") as fh:
             for number, line in enumerate(fh, start=1):
-                yield number, line, _parse(line)
+                yield number, line, parsed(line)
 
     def _last_line(self) -> str:
         """Read the last line without reading the rest of the file."""
@@ -197,13 +240,13 @@ class HashChainedTransactionLog(JsonlTransactionLog):
     def head(self) -> str:
         """Hash of the latest entry, or 64 zeros for an empty log."""
         line = self._last_line()
-        return _own_hash(line, _parse(line)) if line else GENESIS
+        return own_hash(line, parsed(line)) if line else GENESIS
 
     def entries(self) -> Iterator[dict[str, object]]:
         """Return the entries, oldest first, each with its place in the chain."""
         previous = GENESIS
         for _, line, entry in self._lines():
-            own = _own_hash(line, entry)
+            own = own_hash(line, entry)
             if entry is not None:
                 yield {"prev_hash": previous, **entry, "entry_hash": own}
             previous = own
@@ -252,13 +295,13 @@ class HashChainedTransactionLog(JsonlTransactionLog):
         findings: list[Finding] = []
 
         def report(number: int, message: str) -> None:
-            findings.append(Finding(Severity.CRITICAL, f"{self._path.name}:{number}", message))
+            findings.append(Finding(Severity.CRITICAL, f"{self.name}:{number}", message))
 
         previous = GENESIS
         known, ends = {GENESIS}, {GENESIS}
         chained = False
         for number, line, entry in self._lines():
-            own = _own_hash(line, entry)
+            own = own_hash(line, entry)
             follows = {previous}
             if CONFLICT_MARKER.match(line):
                 report(number, "There is a conflict from a git merge: run 'episteme merge'")
@@ -283,7 +326,7 @@ class HashChainedTransactionLog(JsonlTransactionLog):
             previous = own
         if len(ends) > 1 and not findings:
             findings.append(Finding(
-                Severity.CRITICAL, self._path.name,
+                Severity.CRITICAL, self.name,
                 f"{len(ends)} separate histories have been brought together, by a git merge "
                 f"for example. Run 'episteme merge' to combine them",
             ))
@@ -291,9 +334,7 @@ class HashChainedTransactionLog(JsonlTransactionLog):
 
     def _write(self, entry: dict[str, object]) -> None:
         with exclusive_lock(self._path):
-            entry.setdefault("prev_hash", self.head)
-            entry["entry_hash"] = content_hash(entry)
-            super()._write(entry)
+            super()._write(chained(entry, self.head))
 
 
 class BufferedTransactionLog:
@@ -370,7 +411,7 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _parse(line: str) -> dict[str, object] | None:
+def parsed(line: str) -> dict[str, object] | None:
     """Return the entry a line holds, or ``None`` if it does not hold one."""
     try:
         entry = json.loads(line)
@@ -379,9 +420,12 @@ def _parse(line: str) -> dict[str, object] | None:
     return entry if isinstance(entry, dict) else None
 
 
-def _own_hash(line: str, entry: dict[str, object] | None) -> str:
+def own_hash(line: str, entry: dict[str, object] | None) -> str:
     """Return an entry's own hash, or a hash of its line if it has none."""
     return (entry or {}).get("entry_hash") or content_hash(line.strip())
 
 
-__all__ = ["BufferedTransactionLog", "HashChainedTransactionLog", "JsonlTransactionLog"]
+__all__ = [
+    "BufferedTransactionLog", "HashChainedTransactionLog", "JsonlTransactionLog", "chained",
+    "made_entry", "own_hash", "parsed",
+]

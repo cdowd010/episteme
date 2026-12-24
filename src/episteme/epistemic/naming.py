@@ -27,4 +27,18 @@ def next_id(taken: Iterable[str], prefix: str) -> str:
     return f"{common}{max(map(int, digits)) + 1:0{max(map(len, digits))}d}"
 
 
-__all__ = ["next_id"]
+def numbering(identifier: str) -> tuple[str, str] | None:
+    """Split an ID into what comes before its number, and the number.
+
+    Args:
+        identifier: Such as ``"H-012"``.
+
+    Returns:
+        tuple[str, str] | None: Such as ``("H-", "012")``. ``None`` if it does
+            not end in a number.
+    """
+    match = _NUMBERED.fullmatch(identifier)
+    return match.groups() if match else None
+
+
+__all__ = ["next_id", "numbering"]

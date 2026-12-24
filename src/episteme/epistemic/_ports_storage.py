@@ -85,6 +85,22 @@ class GraphRepository(Protocol):
         """
         ...
 
+    def contents(self) -> tuple[EpistemicGraphPort, Iterable[str]]:
+        """Return the graph and the lines of its log, as of the same moment."""
+        ...
+
+    def fill(self, graph: EpistemicGraphPort, lines: Iterable[str]) -> None:
+        """Take over the ``contents`` of another repository, as they are.
+
+        Args:
+            graph: The graph.
+            lines: The lines of its log.
+
+        Raises:
+            ValueError: If there is something here already.
+        """
+        ...
+
     def check(self) -> list[Finding]:
         """Report what is wrong with what is stored, apart from its content.
 

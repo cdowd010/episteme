@@ -3,11 +3,29 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
-from ..epistemic.history import State, read_history, state_changes
+from ..epistemic.history import BASELINE, State, graph_state, read_history, state_changes
+from ..epistemic.ports import EpistemicGraphPort
 from ..epistemic.types import Finding, Severity
 
 _SHOWN = 20
 """How many differences between the graph and the log to list one by one."""
+
+
+def baseline(graph: EpistemicGraphPort, first: Mapping[str, object]) -> dict[str, object]:
+    """Return an entry with the whole graph, for a log that does not lead there.
+
+    Args:
+        graph: The graph as it was before ``first``.
+        first: The entry that is to follow, which says who and when.
+
+    Returns:
+        dict[str, object]: The arguments of ``TransactionLog.append``.
+    """
+    return {
+        "operation": BASELINE, "identifier": "graph", "resource_type": "graph",
+        "agent_id": first.get("agent_id"), "timestamp": first.get("timestamp"),
+        "changes": state_changes({}, graph_state(graph)),
+    }
 
 
 def disagreements(
@@ -82,4 +100,4 @@ def _brief(value: object) -> str:
     return text if len(text) <= 60 else f"{text[:57]}..."
 
 
-__all__ = ["disagreements"]
+__all__ = ["baseline", "disagreements"]

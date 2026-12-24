@@ -13,7 +13,10 @@ interface adapters (CLI, MCP) at startup.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
+import os
 from pathlib import Path
+import re
 import tomllib
 
 from .epistemic.types import Finding, Severity
@@ -33,9 +36,12 @@ class EpistemeConfig:
             Defaults to ``"project"``.
         prose: Markdown documents with managed blocks, as paths or glob
             patterns relative to the workspace root. Defaults to none.
+        storage: Where the record is kept, as ``adapters.storage`` reads it.
+            Defaults to files in the project directory.
     """
     project_dir: Path = field(default_factory=lambda: Path("project"))
     prose: tuple[str, ...] = ()
+    storage: str = "files"
 
 
 # ── Derived paths ────────────────────────────────────────────────
@@ -120,7 +126,54 @@ def load_config(root: Path) -> EpistemeConfig:
         raise ValueError(f"{config_path}: project_dir must be text")
     if not isinstance(prose, list) or not all(isinstance(item, str) for item in prose):
         raise ValueError(f"{config_path}: prose must be a list of paths")
-    return EpistemeConfig(project_dir=Path(project_dir), prose=tuple(prose))
+    storage = episteme.get("storage", "files")
+    if not isinstance(storage, str) or not storage:
+        raise ValueError(f"{config_path}: storage must be text, such as \"sqlite\"")
+    return EpistemeConfig(
+        project_dir=Path(project_dir), prose=tuple(prose),
+        storage=filled_in(storage),
+    )
+
+
+def filled_in(setting: str) -> str:
+    """Put in the environment variables a setting names, as ``${NAME}``.
+
+    That way, a password need not be in a file that is shared.
+
+    Args:
+        setting: The setting as it is written.
+
+    Raises:
+        ValueError: If there is no such variable.
+    """
+    def value(match: re.Match) -> str:
+        if match[1] not in os.environ:
+            raise ValueError(
+                f"The storage setting needs the environment variable {match[1]}, which is not set"
+            )
+        return os.environ[match[1]]
+
+    return re.sub(r"\$\{(\w+)\}", value, setting)
+
+
+def write_storage(root: Path, setting: str) -> None:
+    """Change the ``storage`` setting in ``episteme.toml``, and nothing else in it.
+
+    Args:
+        root: The workspace root.
+        setting: The setting as it is to be written.
+    """
+    path = root / CONFIG_FILENAME
+    text = path.read_text(encoding="utf-8") if path.exists() else "[episteme]\n"
+    line = f"storage = {json.dumps(setting)}"
+    text, found = re.subn(r"(?m)^[ \t]*storage[ \t]*=.*$", lambda _: line, text, count=1)
+    if not found:
+        text, found = re.subn(
+            r"(?m)^[ \t]*\[episteme\].*$", lambda m: f"{m[0]}\n{line}", text, count=1
+        )
+    if not found:
+        text = f"{text.rstrip()}\n\n[episteme]\n{line}\n".lstrip()
+    path.write_text(text, encoding="utf-8")
 
 
 def build_context(
@@ -181,9 +234,8 @@ def prose_files(context: ProjectContext) -> list[Path]:
 def validate_workspace(context: ProjectContext) -> list[Finding]:
     """Validate the expected directory layout for a workspace.
 
-    Checks that the expected directories exist and are accessible.
-    Returns INFO findings for present directories and WARNING findings
-    for any that are missing.
+    Checks that the expected directories exist. A record that is kept
+    elsewhere needs none.
 
     Args:
         context: The runtime context to validate.
@@ -196,7 +248,7 @@ def validate_workspace(context: ProjectContext) -> list[Finding]:
     expected = [
         ("project directory", context.paths.project_dir),
         ("data directory", context.paths.data_dir),
-    ]
+    ] if context.config.storage == "files" else []
     for label, path in expected:
         if not path.exists():
             findings.append(

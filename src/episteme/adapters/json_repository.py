@@ -28,12 +28,12 @@ from pathlib import Path
 import re
 from typing import Any
 
-from ._agreement import disagreements
+from ._agreement import baseline, disagreements
 from ._locking import exclusive_lock
 from .transaction_log import HashChainedTransactionLog
 from ..epistemic.codec import COLLECTIONS, build_entity, entity_to_dict
 from ..epistemic.graph import EpistemicGraph
-from ..epistemic.history import BASELINE, graph_state, state_changes
+from ..epistemic.history import graph_state
 from ..epistemic.ports import EpistemicGraphPort
 from ..epistemic.types import Finding
 
@@ -178,6 +178,26 @@ class JsonRepository:
             if transaction.written is not None:
                 transaction.graph = self._commit(current, *transaction.written)
 
+    def contents(self) -> tuple[EpistemicGraph, list[str]]:
+        """Return the graph and the lines of its log, as of the same moment."""
+        with exclusive_lock(self._path):
+            return self.load(), list(self._log.lines()) if self._log is not None else []
+
+    def fill(self, graph: EpistemicGraphPort, lines: Iterable[str]) -> None:
+        """Take over the ``contents`` of another repository, as they are.
+
+        Raises:
+            ValueError: If there are files here already.
+        """
+        with exclusive_lock(self._path):
+            if self._path.exists() or (self._log is not None and any(self._log.lines())):
+                raise ValueError(f"There is a record in {self._path.parent} already")
+            temporary = self._prepare(graph, graph.version)
+            with self._log.all_or_nothing() if self._log is not None else nullcontext():
+                if self._log is not None:
+                    self._log.write_lines(lines)
+                os.replace(temporary, self._path)
+
     def check(self) -> list[Finding]:
         """Report whether the log was altered, or does not lead to the graph.
 
@@ -227,14 +247,12 @@ class JsonRepository:
         It does if it was started later than the graph, or is from an older
         version.
         """
-        last = self._log.last_entry() or {}
-        state = {} if "changes" in last else graph_state(before)
-        if entries and (last and "changes" not in last or state):
-            yield {
-                "operation": BASELINE, "identifier": "graph", "resource_type": "graph",
-                "agent_id": entries[0].get("agent_id"), "timestamp": entries[0].get("timestamp"),
-                "changes": state_changes({}, state),
-            }
+        last = self._log.last_entry()
+        lacking = "changes" not in last if last else any(
+            getattr(before, attr) for attr in COLLECTIONS.values()
+        )
+        if entries and lacking:
+            yield baseline(before, entries[0])
         yield from entries
 
     def _undisturbed(self) -> AbstractContextManager[None]:
