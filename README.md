@@ -100,7 +100,7 @@ querying specific graph slices, all sharing one source of truth.
 ## Quick Start
 
 ```bash
-pip install "episteme-research[cli,mcp] @ git+https://github.com/cdowd010/episteme"
+pip install "episteme-research[cli,mcp]"
 ```
 
 The package is called `episteme-research`, and in Python you `import episteme`.

@@ -23,7 +23,7 @@ def install_hint(extra: str) -> str:
     Returns:
         str: A complete ``pip install`` command.
     """
-    return f'pip install "episteme-research[{extra}] @ git+https://github.com/cdowd010/episteme"'
+    return f'pip install "episteme-research[{extra}]"'
 
 
 __all__ = ["install_hint"]

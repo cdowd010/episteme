@@ -328,7 +328,6 @@ def test_missing_extras_say_what_to_install(module, options, missing, extra):
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert done.returncode == 1
     assert extra in done.stderr and "Traceback" not in done.stderr
-    assert "git+https" in done.stderr   # it is not on PyPI yet
 
 
 # ── Setting up ────────────────────────────────────────────────────
