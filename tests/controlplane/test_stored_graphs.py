@@ -42,6 +42,9 @@ class Stored(Mapping):
     def saying(self, words):
         return iter(sorted(self._records))
 
+    def near(self, starts, most):
+        return iter(sorted(self._records))
+
     def expect(self, identifier):
         pass
 

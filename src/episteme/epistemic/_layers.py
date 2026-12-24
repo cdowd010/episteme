@@ -59,6 +59,19 @@ class StoredCollection(Protocol):
         """
         ...
 
+    def near(self, starts: Sequence[str], most: int) -> Iterator[str]:
+        """Yield the IDs, in order, of the records a new one may have much in common with.
+
+        All of them, if there are at most ``most``. Otherwise about as many of
+        those added or changed last, and some whose IDs begin with one of
+        ``starts``.
+
+        Args:
+            starts: What the IDs of related records may begin with.
+            most: How many there may be for all of them to be looked at.
+        """
+        ...
+
     def expect(self, identifier: str) -> None:
         """Take note that a record is about to be read, to fetch several at once."""
         ...
@@ -317,6 +330,18 @@ class Layer(MutableMapping):
         """
         base = self._base.mapping
         return self._with_changed(base.saying(words) if self._base.stored else sorted(base))
+
+    def near(self, starts: Sequence[str], most: int) -> Iterator[str]:
+        """Yield the IDs, in order, of the records a new one may have much in common with.
+
+        Without storage that can tell, those are all there are.
+
+        Args:
+            starts: See ``StoredCollection.near``.
+            most: See ``StoredCollection.near``.
+        """
+        base = self._base.mapping
+        return self._with_changed(base.near(starts, most) if self._base.stored else sorted(base))
 
     def _with_changed(self, found: Iterable[str]) -> Iterator[str]:
         """Yield IDs found in the base, and those of everything that has changed."""

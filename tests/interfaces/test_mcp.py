@@ -358,6 +358,88 @@ def test_confirming_your_own_evidence_is_flagged_and_a_colleague_settles_it(ran,
     assert reviewer.transition(resource="review", id="R-P-1", status="withdrawn")["status"] == "ok"
 
 
+# ── Working side by side ──────────────────────────────────────────
+
+
+@pytest.fixture
+def other(ran, tmp_path):
+    """Another agent on the record that ``ran`` works on."""
+    return Agent(tmp_path, agent_id="bot-2")
+
+
+def test_what_someone_else_wrote_is_not_replaced_unseen(ran, other):
+    assert other.set(resource="hypothesis", id="H-1", fields={"notes": "Checked by hand"})["status"] == "ok"
+    refused = ran.set(resource="hypothesis", id="H-1", fields={"notes": "Mine"})
+    assert (refused["status"], refused["changed"]) == ("conflict", False)
+    assert refused["data"] == {"now": {"H-1": {"notes": "Checked by hand"}}}
+    assert ran.get(resource="hypothesis", id="H-1")["data"]["resource"]["notes"] == "Checked by hand"
+    # Having seen it, the agent may mean it.
+    assert ran.set(resource="hypothesis", id="H-1", fields={"notes": "Mine"})["status"] == "ok"
+    assert ran.set(resource="hypothesis", id="H-1", fields={"notes": "Mine, again"})["status"] == "ok"
+
+
+def test_making_the_same_change_again_goes_through(ran, other):
+    other.set(resource="hypothesis", id="H-1", fields={"notes": "a"})
+    change = {"resource": "hypothesis", "id": "H-1", "fields": {"notes": "b"}}
+    assert [ran.set(**change)["status"] for _ in range(2)] == ["conflict", "ok"]
+
+
+def test_what_was_seen_and_changed_since_is_not_replaced(ran, other):
+    other.set(resource="hypothesis", id="H-1", fields={"notes": "a"})
+    ran.list(resource="hypothesis", only=["id", "notes"])
+    other.set(resource="hypothesis", id="H-1", fields={"notes": "b"})
+    assert ran.set(resource="hypothesis", id="H-1", fields={"notes": "c"})["status"] == "conflict"
+
+
+def test_adding_to_a_list_or_filling_in_a_field_replaces_nothing(ran, other):
+    other.set(resource="hypothesis", id="H-1", fields={"tags": ["x"]})
+    for fields in ({"tags": ["x", "y"]}, {"notes": "first"}, {"status": "deferred"}):
+        assert ran.set(resource="hypothesis", id="H-1", fields=fields)["status"] == "ok"
+    assert other.set(resource="hypothesis", id="H-1", fields={"tags": ["x"]})["status"] == "conflict"
+    # Moving something out of a status that someone else gave it is no different.
+    assert other.transition(resource="hypothesis", id="H-1", status="active")["status"] == "conflict"
+    assert other.transition(resource="hypothesis", id="H-1", status="active")["status"] == "ok"
+
+
+def test_a_batch_that_would_replace_something_unseen_does_nothing(ran, other):
+    other.set(resource="hypothesis", id="H-1", fields={"notes": "a"})
+    result = ran.apply(mutations=[
+        {"verb": "register", "resource": "dead_end", "payload": {
+            "id": "DE-1", "title": "t", "description": "d"}},
+        {"verb": "set", "resource": "hypothesis", "identifier": "H-1", "payload": {"notes": "b"}},
+    ])
+    assert result["status"] == "conflict" and "H-1" in result["data"]["now"]
+    assert ran.get(resource="dead_end", id="DE-1")["status"] == "error"
+
+
+def test_whoever_registers_something_sees_what_says_much_the_same(ran, other):
+    first = ran.register(resource="hypothesis", fields={
+        "id": "H-runoff", "statement": "Farm runoff lowers the oxygen in the lake"})
+    assert "similar" not in first["data"]
+    again = other.register(resource="hypothesis", fields={
+        "id": "H-oxygen", "statement": "The lake loses oxygen because of runoff from farms"})
+    assert again["status"] == "ok" and "similar" in again["message"]
+    assert again["data"]["similar"] == [{
+        "id": "H-runoff", "text": "Farm runoff lowers the oxygen in the lake", "status": "active"}]
+    unrelated = other.register(resource="hypothesis", fields={
+        "statement": "Warm water keeps trout from breeding"})
+    assert "similar" not in unrelated["data"]
+
+
+def test_what_a_new_entry_replaces_or_comes_with_is_not_called_similar(ran):
+    text = "Farm runoff lowers the oxygen in the lake"
+    ran.register(resource="hypothesis", fields={"id": "H-a", "statement": text})
+    related = ran.register(resource="hypothesis", fields={
+        "id": "H-b", "statement": text + " in summer", "depends_on": ["H-a"]})
+    assert "similar" not in related["data"]
+    batch = ran.apply(mutations=[
+        {"verb": "register", "resource": "assumption",
+         "payload": {"id": f"A-{n}", "statement": f"Sensor {n} in the lake is calibrated", "type": "empirical"}}
+        for n in (10, 11)
+    ])
+    assert batch["data"] == {"ids": ["A-10", "A-11"]}
+
+
 # ── Trouble ───────────────────────────────────────────────────────
 
 

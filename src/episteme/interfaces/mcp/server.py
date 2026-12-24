@@ -4,12 +4,13 @@ Agents get the verbs people have, under the same invariants and lifecycle
 rules, and under the stricter ones in ``controlplane/agent_rules.py``: an
 agent's account of its own work should not have to be taken on trust.
 
-Each call opens the graph, does its work, and saves. Nothing is held between
-calls, so several agents and people can work on one graph at a time.
+Each call opens the graph, does its work, and saves. Between calls, only what
+the agent has seen is remembered, so several agents and people can work on one
+graph at a time without undoing what the others did.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -20,7 +21,11 @@ from pydantic import Field
 from ... import __version__
 from ...client import EpistemeClient, SaveConflictError, connect
 from ...config import build_context, validate_workspace
-from ...controlplane.gateway import QUERY_SPECS, RESOURCE_SPECS, Gateway, GatewayResult
+from ...controlplane.gateway import (
+    QUERY_SPECS, RESOURCE_SPECS, Gateway, GatewayResult, Mutation,
+)
+from ...controlplane.seen import Seen
+from ...controlplane.similar import similar
 from ...epistemic.codec import get_entity_class, serialize_value
 from ...epistemic.types import HypothesisId, Severity
 from ...views.evidence import describe_evidence, evidence_summary
@@ -153,6 +158,7 @@ class _Tools:
     def __init__(self, workspace: Path, agent_id: str | None) -> None:
         self._workspace = workspace
         self._agent_id = agent_id
+        self._seen = Seen()
 
     # ── Reading ───────────────────────────────────────────────────
 
@@ -168,6 +174,7 @@ class _Tools:
         def found(gateway: Gateway) -> GatewayResult:
             result = gateway.get(resource, id)
             if result.status == "ok":
+                self._seen.note(resource, result.data["resource"])
                 result.data = {"resource": _held(result.data["resource"])}
             return result
         return self._call(found)
@@ -195,6 +202,8 @@ class _Tools:
             unknown = sorted(set(names) - set(get_entity_class(resource).__dataclass_fields__))
             if unknown:
                 return _refused(f"{resource} has no field(s) {', '.join(unknown)}")
+            for item in result.data["items"]:
+                self._seen.note(resource, item, names)
             result.data["items"] = [
                 _held({name: item[name] for name in names}) for item in result.data["items"]
             ]
@@ -313,9 +322,14 @@ class _Tools:
     ) -> dict[str, Any]:
         """Register a new entity.
 
-        For what came out of an analysis you ran, use `record_run`.
+        If the reply has `similar` entries, look whether one of them says the
+        same. If so, `remove` yours and go on with that one. For what came out
+        of an analysis you ran, use `record_run`.
         """
-        return self._write(lambda gateway: gateway.register(resource, fields, dry_run=dry_run))
+        return self._write(
+            lambda gateway: gateway.register(resource, fields, dry_run=dry_run),
+            [Mutation("register", resource, payload=fields)],
+        )
 
     def record_run(
         self,
@@ -380,7 +394,10 @@ class _Tools:
         rationale is {"text": why, "evidence_refs": [observation IDs]}. Cite
         all of the evidence, including what speaks against your decision.
         """
-        return self._write(lambda gateway: gateway.set(resource, id, fields, dry_run=dry_run))
+        return self._write(
+            lambda gateway: gateway.set(resource, id, fields, dry_run=dry_run),
+            [Mutation("set", resource, id, fields)],
+        )
 
     def review(
         self,
@@ -403,14 +420,18 @@ class _Tools:
         or what it is about changes. To answer one that concerns you, `set`
         the review's `reply`.
         """
-        return self._write(lambda gateway: gateway.review(id, agrees, reason, dry_run=dry_run))
+        return self._write(
+            lambda gateway: gateway.review(id, agrees, reason, dry_run=dry_run),
+            [Mutation("review", "review", id)],
+        )
 
     def transition(
         self, resource: Resource, id: str, status: str, dry_run: DryRun = False
     ) -> dict[str, Any]:
         """Move an entity to a new status. `describe` lists the transitions allowed."""
         return self._write(
-            lambda gateway: gateway.transition(resource, id, status, dry_run=dry_run)
+            lambda gateway: gateway.transition(resource, id, status, dry_run=dry_run),
+            [Mutation("transition", resource, id, {"status": status})],
         )
 
     def remove(self, resource: Resource, id: str, dry_run: DryRun = False) -> dict[str, Any]:
@@ -418,7 +439,10 @@ class _Tools:
 
         For something that turned out to be wrong, use `transition`.
         """
-        return self._write(lambda gateway: gateway.remove(resource, id, dry_run=dry_run))
+        return self._write(
+            lambda gateway: gateway.remove(resource, id, dry_run=dry_run),
+            [Mutation("remove", resource, id)],
+        )
 
     def apply(
         self,
@@ -435,20 +459,73 @@ class _Tools:
         group and its pairwise separations. Give an `id` to those that others
         in the list refer to.
         """
-        return self._write(lambda gateway: gateway.apply(mutations, dry_run=dry_run))
+        try:
+            asked = [Mutation(**mutation) for mutation in mutations]
+        except TypeError:
+            asked = []      # the gateway says what is wrong with them
+        return self._write(lambda gateway: gateway.apply(mutations, dry_run=dry_run), asked)
 
     # ── Private helpers ───────────────────────────────────────────
 
-    def _write(self, operation: Callable[[Gateway], GatewayResult]) -> dict[str, Any]:
-        """Run one operation that changes something, and reply with the IDs concerned."""
-        def written(gateway: Gateway) -> GatewayResult:
-            result = operation(gateway)
-            if result.status == "ok" and "items" in result.data:
-                result.data = {"ids": [item["resource"]["id"] for item in result.data["items"]]}
-            elif result.status == "ok":
-                result.data = {"id": result.data["resource"]["id"]}
+    def _write(
+        self, operation: Callable[[Gateway], GatewayResult], asked: Sequence[Mutation] = ()
+    ) -> dict[str, Any]:
+        """Run one operation that changes something, and reply with the IDs concerned.
+
+        Nothing is done if that would replace what the agent has not seen. Then
+        it is shown what that is, and may do the same again if it means it.
+
+        Args:
+            operation: What to do.
+            asked: The same as mutations, one for each entity in the result.
+        """
+        def written(client: EpistemeClient) -> GatewayResult:
+            unseen = self._seen.overlooked(client.gateway.graph, asked)
+            result = operation(client.gateway)
+            if result.status != "ok":
+                return result
+            if unseen:
+                client.refresh()
+                for (resource, identifier), present in unseen.items():
+                    self._seen.note(resource, {"id": identifier, **present}, present)
+                return GatewayResult(
+                    "conflict", False,
+                    "Nothing was saved: this would replace something you have not seen. `now` has "
+                    "what is there. If your change still makes sense, make it again",
+                    data={"now": {identifier: present for (_, identifier), present in unseen.items()}},
+                )
+            entities = (
+                [item["resource"] for item in result.data["items"]] if "items" in result.data
+                else [result.data["resource"]]
+            )
+            ids = [entity["id"] for entity in entities]
+            result.data = {"ids": ids} if "items" in result.data else {"id": ids[0]}
+            client.save()       # comparing with others must not make it a conflict
+            for mutation, entity in zip(asked, entities):
+                self._know(mutation, entity)
+            close = {
+                entity["id"]: found for mutation, entity in zip(asked, entities)
+                if mutation.verb == "register" and (found := similar(
+                    client.gateway.graph, mutation.resource, entity, besides=frozenset(ids),
+                ))
+            }
+            if close:
+                result.data["similar"] = close if "ids" in result.data else close[ids[0]]
+                result.message += (
+                    ". There is something `similar`: if it says the same, remove yours and use that"
+                )
             return result
-        return self._call(written)
+        return self._session(written)
+
+    def _know(self, mutation: Mutation, entity: dict[str, Any]) -> None:
+        """Take note of what the agent has written itself."""
+        if mutation.verb in ("register", "review"):
+            self._seen.note(mutation.resource, entity)
+        elif mutation.verb in ("set", "transition"):
+            written = set(mutation.payload)
+            if "adjudication_rationale" in written:     # it takes these from the evidence
+                written |= {"observed", "observed_uncertainty"}
+            self._seen.note(mutation.resource, entity, written)
 
     def _call(
         self, operation: Callable[[Gateway], GatewayResult], *, needs_project: bool = True

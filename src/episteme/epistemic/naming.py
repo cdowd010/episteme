@@ -33,6 +33,24 @@ _SMALL = frozenset("""
 """Words that say little about what a text is about."""
 
 
+def plain_words(text: str) -> list[str]:
+    """Return the telling words of a text, in lower case and without accents.
+
+    Args:
+        text: Such as ``"Farm runoff lowers the oxygen in the lake"``.
+
+    Returns:
+        list[str]: Such as ``["farm", "runoff", "lowers", "oxygen", "lake"]``.
+            Whole numbers are among them, as in ``"20"``.
+    """
+    plain = unicodedata.normalize("NFKD", text.replace("ß", "ss"))
+    plain = plain.encode("ascii", "ignore").decode().lower().replace("'", "")
+    return [
+        word for word in re.findall(r"[a-z][a-z0-9]*|(?<![\w.])\d+(?![\w.]*\d)", plain)
+        if not (word in _SMALL or (len(word) < 3 and word.isalpha()))
+    ]
+
+
 def name_from(text: str, *, numbers: bool = False) -> str:
     """Return the first telling words of a text, joined by dashes.
 
@@ -44,14 +62,9 @@ def name_from(text: str, *, numbers: bool = False) -> str:
         str: Such as ``"farm-runoff-lowers-oxygen"``. Empty if the text has no
             words in Latin letters that tell anything.
     """
-    plain = unicodedata.normalize("NFKD", text.replace("ß", "ss"))
-    plain = plain.encode("ascii", "ignore").decode().lower().replace("'", "")
     kept: list[str] = []
-    for word in re.findall(r"[a-z][a-z0-9]*|(?<![\w.])\d+(?![\w.]*\d)", plain):
-        if word.isdigit():
-            if not numbers:
-                continue
-        elif word in kept or word in _SMALL or (len(word) < 3 and word.isalpha()):
+    for word in plain_words(text):
+        if word in kept and not word.isdigit() or word.isdigit() and not numbers:
             continue
         if kept and len("-".join([*kept, word])) > _LENGTH:
             break
@@ -84,4 +97,4 @@ def new_id(prefix: str, text: str, taken: Callable[[str], bool]) -> str:
             return found
 
 
-__all__ = ["name_from", "new_id"]
+__all__ = ["name_from", "new_id", "plain_words"]

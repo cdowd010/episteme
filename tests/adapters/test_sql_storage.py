@@ -297,6 +297,31 @@ def test_a_write_takes_few_trips_and_never_reads_a_whole_collection(workspace, m
     assert len(trips) <= 12
 
 
+def test_a_new_entry_is_compared_with_the_latest_and_with_those_of_its_name(workspace, monkeypatch):
+    from episteme.adapters import _sql
+    from episteme.controlplane import similar as comparing
+    statement = "Farm runoff lowers the oxygen in the lake"
+    with ep.connect(workspace=workspace) as client:
+        for name in ("H-runoff-early", "H-early"):
+            client.register_hypothesis(name, statement)
+    for i in range(6):
+        ep.connect(workspace=workspace).register_hypothesis(f"H-{i}0", f"Something else, number {i}")
+    with ep.connect(workspace=workspace) as client:
+        client.register_hypothesis("H-late", statement + ", mostly")
+        client.register_hypothesis("H-gone", statement)
+        client.remove("hypothesis", "H-gone")
+
+    def found(looked_at):
+        monkeypatch.setattr(comparing, "_LOOKED_AT", looked_at)
+        graph = ep.connect(workspace=workspace).gateway.graph
+        return {each["id"] for each in comparing.similar(graph, "hypothesis", {"statement": statement}, most=9)}
+
+    assert found(500) == {"H-early", "H-runoff-early", "H-late"}
+    monkeypatch.setattr(_sql, "_LATELY", 3)
+    monkeypatch.setattr(_sql._Snapshot, "all_ids", lambda self, resource: pytest.fail(resource))
+    assert found(3) == {"H-runoff-early", "H-late"}
+
+
 def test_notes_are_made_anew_when_the_checks_have_changed(workspace, monkeypatch):
     from episteme.adapters import _sql
     before = noted(Workspace(workspace).repo.load())

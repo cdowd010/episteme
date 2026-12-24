@@ -108,6 +108,12 @@ _PAGE = 64
 _FEW = 1_000
 """Up to how many records with some words in them are looked up at once."""
 
+_LATELY = 2_000
+"""Of how many saves what they touched counts as recent."""
+
+_LAST = "\U0010ffff"
+"""What comes after every text that begins with the one before it."""
+
 _TURNS = 3
 """How often a save may be overtaken before it makes the others wait for it."""
 
@@ -282,6 +288,33 @@ class _Snapshot:
                 self.expect(f"{resource}/{identifier}")
             yield from some
 
+    def near(self, resource: str, starts: Sequence[str], most: int) -> Iterator[str]:
+        """Yield the IDs of all records if they are few, or else of the latest and some others.
+
+        The others are those whose IDs begin with one of several texts.
+        """
+        if self.head.counts.get(resource, 0) <= most:
+            yield from sorted(self.all_ids(resource))
+            return
+        version = self.head.version
+        rows = self.source.read(
+            (self.sql(
+                "SELECT ref FROM {s}touched WHERE version > ? AND ref >= ? AND ref < ? "
+                "ORDER BY version DESC LIMIT ?"
+            ), (version - _LATELY, f"{resource}/", f"{resource}0", most)),
+            *((self.sql(
+                "SELECT ref FROM {s}records WHERE ref >= ? AND ref < ? AND added <= ? "
+                "AND ended > ? ORDER BY ref LIMIT ?"
+            ), (f"{resource}/{_storable(start)}", f"{resource}/{_storable(start)}{_LAST}",
+                version, version, _PAGE)) for start in starts),
+        )
+        refs = sorted({ref for found in rows for ref, in found})
+        for ref in refs:
+            self.expect(ref)
+        yield from (
+            ref.partition("/")[2] for ref in refs if self.node(ref).entity is not None
+        )
+
     def _having(self, resource: str, column: str, pieces: Sequence[str]) -> Iterator[str]:
         """Yield the IDs of the records that have some texts in a column, in order."""
         after, version, most = f"{resource}/", self.head.version, _PAGE
@@ -448,6 +481,9 @@ class _Collection(Mapping):
 
     def saying(self, words: Sequence[str]) -> Iterator[str]:
         return self.snapshot.saying(self._resource, words)
+
+    def near(self, starts: Sequence[str], most: int) -> Iterator[str]:
+        return self.snapshot.near(self._resource, starts, most)
 
     def expect(self, identifier: str) -> None:
         self.snapshot.expect(f"{self._resource}/{identifier}")

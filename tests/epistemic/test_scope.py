@@ -216,6 +216,9 @@ class _Watched(Mapping):
     def saying(self, words):
         raise NotImplementedError
 
+    def near(self, starts, most):
+        raise NotImplementedError
+
     def expect(self, identifier):
         pass
 
