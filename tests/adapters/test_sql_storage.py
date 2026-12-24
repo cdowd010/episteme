@@ -2,17 +2,20 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import json
 import random
 import sqlite3
+import sys
 
 import pytest
 
 import episteme as ep
+from episteme.adapters.storage import open_storage
 from episteme.client import SaveConflictError, Workspace
 from episteme.epistemic.errors import TransactionConflictError
 from episteme.epistemic.history import graph_state
 
-from storages import DATABASES, keep_in
+from storages import DATABASES, keep_in, setting
 
 
 def state(graph):
@@ -252,6 +255,67 @@ def test_the_history_of_a_record_moves_with_it(workspace):
     assert (latest["who"], latest["changes"]["notes"]) == ("ana", [None, "n"])
 
 
+def test_what_rests_on_one_assumption_is_not_read_for_each_change(workspace, monkeypatch):
+    with ep.connect(workspace=workspace) as client:
+        for i in range(10, 60):
+            client.register_assumption(f"A-{i}", "a", type="empirical", depends_on=["A-1"])
+            client.register_hypothesis(f"H-{i}", "h", assumptions=["A-1"])
+            client.register_prediction(f"P-{i}", "o", 1, hypothesis_ids=[f"H-{i}"])
+    client = ep.connect(workspace=workspace)
+    snapshot = client.gateway.graph.hypotheses.base.snapshot
+    trips, read = [], type(client._repo.database).read
+    monkeypatch.setattr(
+        type(client._repo.database), "read",
+        lambda self, *queries: trips.append(queries) or read(self, *queries),
+    )
+    with client:
+        client.register_prediction("P-9", "o", 1, hypothesis_ids=["H-10"])
+        assert len(snapshot.nodes) < 15 and len(trips) < 10
+
+
+def test_many_records_with_unusual_text_are_stored_as_they_are(workspace):
+    texts = ["tab\there", "line\nbreak\r", "back\\slash \\N \\.", "\x00 \x1f", "50 % é 漢 🙂", "\ud800", "'\"{}?"]
+    with ep.connect(workspace=workspace) as client:
+        for i in range(600):
+            client.register_observation(f"É-{i}", texts[i % len(texts)], 1, date="2026-01-01")
+    graph = ep.connect(workspace=workspace).gateway.graph
+    assert [o.description for o in graph.observations.values()] == [texts[i % len(texts)] for i in range(600)]
+    assert list(graph.observations) == [f"É-{i}" for i in range(600)]
+    assert Workspace(workspace).repo.check() == []
+
+
+def test_a_session_notices_that_the_database_was_set_back_to_a_backup(workspace):
+    """What it has read is no longer there, although nothing newer has touched it."""
+    def replace(repo, log):
+        prefix, version = repo.database.prefix, repo.head().version - 1
+        with repo.database.writing() as writer:
+            writer.finish(
+                (f"DELETE FROM {prefix}records WHERE added > ?", [(version,)]),
+                (f"DELETE FROM {prefix}links WHERE added > ?", [(version,)]),
+                (f"DELETE FROM {prefix}touched WHERE version > ?", [(version,)]),
+                (f"DELETE FROM {prefix}log WHERE version > ?", [(version,)]),
+                (f"UPDATE {prefix}records SET ended = ? WHERE ended > ?", [(2 ** 63 - 1, version)]),
+                (f"UPDATE {prefix}links SET ended = ? WHERE ended > ?", [(2 ** 63 - 1, version)]),
+                (f"UPDATE {prefix}head SET version = ?, logged = logged - 1, hash = ?, counts = ?",
+                 [(version, log[-2]["entry_hash"], json.dumps(counts))]),
+            )
+
+    counts = dict(Workspace(workspace).repo.head().counts)
+    with ep.connect(workspace=workspace) as other:
+        other.register_hypothesis("H-6", "to be lost")
+    repo = Workspace(workspace).repo
+    session = ep.connect(workspace=workspace)
+    assert session.get_hypothesis("H-6").data
+    replace(repo, list(repo.log.entries()))
+    assert repo.check() == []
+    with ep.connect(workspace=workspace) as other:
+        other.set_hypothesis("H-1", notes="another change under the same number")
+
+    with pytest.raises(SaveConflictError, match="Non-existent"):
+        session.register_prediction("P-9", "o", 1, hypothesis_ids=["H-6"])
+    assert repo.check() == []
+
+
 # ── SQLite files ──────────────────────────────────────────────────
 
 
@@ -311,7 +375,7 @@ def test_a_record_can_be_moved_there_and_back(tmp_path, storage):
         client.set_hypothesis("H-1", notes="n")
     before, graph = (data / "transactions.jsonl").read_text(), state(ep.connect(workspace=tmp_path).gateway.graph)
 
-    Workspace(tmp_path).move_to(storage)
+    Workspace(tmp_path).move_to(setting(storage, tmp_path))
     there = ep.connect(workspace=tmp_path)
     assert not Workspace(tmp_path).in_files
     assert state(there.gateway.graph) == graph and Workspace(tmp_path).check() == []
@@ -350,3 +414,13 @@ def test_a_change_made_past_episteme_can_be_accepted_or_undone(folder, keep, sta
 def test_there_is_nothing_to_merge_in_a_database(folder):
     with pytest.raises(ValueError, match="nothing to merge"):
         Workspace(folder).merge()
+
+
+# ── PostgreSQL (the rest is in test_postgres.py) ──────────────────
+
+
+def test_without_the_driver_it_says_what_to_install(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "psycopg", None)
+    monkeypatch.delitem(sys.modules, "episteme.adapters.postgres", raising=False)
+    with pytest.raises(ValueError, match=r"pip install 'episteme-research\[postgres\]'"):
+        open_storage("postgresql://localhost/lab", tmp_path, tmp_path)

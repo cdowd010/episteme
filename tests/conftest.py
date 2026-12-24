@@ -131,3 +131,9 @@ def base_graph() -> EpistemicGraph:
     )
 
     return graph
+
+
+def pytest_sessionfinish():
+    from storages import drop_schemas
+
+    drop_schemas()

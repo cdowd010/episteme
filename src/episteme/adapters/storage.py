@@ -48,8 +48,13 @@ def open_storage(setting: str, workspace: Path, data: Path) -> GraphRepository:
         path = rest.removeprefix("///")
         return SqliteRepository(workspace / path if path else data / "episteme.db")
     if name in ("postgresql", "postgres"):
-        from .postgres import PostgresRepository
-
+        try:
+            from .postgres import PostgresRepository
+        except ImportError as exc:
+            raise ValueError(
+                "storage: PostgreSQL needs psycopg: pip install 'episteme-research[postgres]' "
+                f"({exc})"
+            ) from exc
         return PostgresRepository(setting)
     offered = {entry.name: entry for entry in entry_points(group=GROUP)}
     if name in offered:

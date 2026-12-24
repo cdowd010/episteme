@@ -34,6 +34,9 @@ cli = [
 mcp = [
     "mcp>=2.0",
 ]
+postgres = [
+    "psycopg[binary]>=3.2",
+]
 dev = [
     "episteme-research[cli,mcp]",
     "pytest>=8.0",
