@@ -242,6 +242,8 @@ class _Snapshot:
 
     def all_ids(self, resource: str) -> list[str]:
         """Return the IDs of a whole collection in order, having fetched it."""
+        if resource not in self.whole and not self.head.counts.get(resource):
+            self.whole[resource] = []       # nothing to ask for
         if resource not in self.whole:
             prefix, after = f"{resource}/", f"{resource}0"      # "0" comes after "/"
             version = self.head.version
