@@ -36,7 +36,7 @@ from .transaction_log import (
     HashChainedTransactionLog, chained, made_entry, mentioned, own_hash, parsed,
 )
 from ..epistemic._layers import may_differ
-from ..epistemic.codec import COLLECTIONS, build_entity, entity_to_dict
+from ..epistemic.codec import COLLECTIONS, build_entity, entity_to_dict, written
 from ..epistemic.errors import TransactionConflictError
 from ..epistemic.graph import EpistemicGraph
 from ..epistemic.history import GENESIS, graph_state
@@ -60,7 +60,7 @@ SCHEMA = (
     ){hot}""",
     """CREATE TABLE {s}records (
         ref {t} NOT NULL, added BIGINT NOT NULL, ended BIGINT NOT NULL, place BIGINT NOT NULL,
-        body {t} NOT NULL, PRIMARY KEY (ref, added)
+        body {t} NOT NULL, text {t} NOT NULL, PRIMARY KEY (ref, added)
     )""",
     """CREATE TABLE {s}links (
         target {t} NOT NULL, owner {t} NOT NULL, field {t} NOT NULL, added BIGINT NOT NULL,
@@ -88,7 +88,8 @@ SCHEMA = (
 """The tables. ``s`` is what goes before a name, ``t`` the type of text.
 
 - ``head``: one row, with the latest version, and what the next one goes on from.
-- ``records``: each entity as JSON, without the links the graph mirrors.
+- ``records``: each entity as JSON, without the links the graph mirrors, and
+  apart from that the text in it, in lower case, to search in.
 - ``links``: which entity links to which, by which field.
 - ``touched``: what each version changed. ``"~hypothesis/H-1"`` stands for
   what links to it, and ``"*"`` for more than is worth listing.
@@ -108,6 +109,9 @@ _SHORT = 64
 
 _PAGE = 64
 """How many to fetch of a list that may be longer than anyone wants to see."""
+
+_FEW = 1_000
+"""Up to how many records with some words in them are looked up at once."""
 
 _TURNS = 3
 """How often a save may be overtaken before it makes the others wait for it."""
@@ -231,6 +235,7 @@ class _Snapshot:
         self.handed_out: set[str] = set()
         self._expected: dict[str, None] = {}
         self._listed: dict[str, list[str]] = {}
+        self._saying: dict[tuple[str, ...], dict[str, list[str]] | None] = {}
 
     # ── Reading ───────────────────────────────────────────────────
 
@@ -263,10 +268,39 @@ class _Snapshot:
         return self.whole[resource]
 
     def likely(self, resource: str, pieces: Sequence[str]) -> Iterator[str]:
-        """Yield the IDs of the records that have some text in them, in order."""
+        """Yield the IDs of the records that have some pieces of JSON in them, in order."""
+        return self._having(resource, "body", pieces)
+
+    def saying(self, resource: str, words: Sequence[str]) -> Iterator[str]:
+        """Yield the IDs of the records that have some words in their text, in order.
+
+        One look finds them in all resources, unless there are many.
+        """
+        words = tuple(map(_storable, words))
+        if words not in self._saying:
+            having, texts = _containing("text", words)
+            version, by_resource = self.head.version, {}
+            [rows] = self.source.read((self.sql(
+                f"SELECT ref FROM {{s}}records WHERE added <= ? AND ended > ?{having} LIMIT ?"
+            ), (version, version, *texts, _FEW)))
+            for ref, in sorted(rows):
+                kind, _, identifier = ref.partition("/")
+                by_resource.setdefault(kind, []).append(identifier)
+            self._saying[words] = by_resource if len(rows) < _FEW else None
+        if (found := self._saying[words]) is None:
+            yield from self._having(resource, "text", words)
+            return
+        found = found.get(resource, [])
+        for start in range(0, len(found), _PAGE):
+            some = found[start:start + _PAGE]
+            for identifier in some:
+                self.expect(f"{resource}/{identifier}")
+            yield from some
+
+    def _having(self, resource: str, column: str, pieces: Sequence[str]) -> Iterator[str]:
+        """Yield the IDs of the records that have some texts in a column, in order."""
         after, version, most = f"{resource}/", self.head.version, _PAGE
-        texts = [_containing(piece) for piece in pieces]
-        having = " AND lower(body) LIKE ? ESCAPE '!'" * len(texts)
+        having, texts = _containing(column, pieces)
         while True:
             [rows] = self.source.read((self.sql(
                 "SELECT ref FROM {s}records WHERE ref > ? AND ref < ? AND added <= ? "
@@ -440,6 +474,9 @@ class _Collection(Mapping):
 
     def likely(self, pieces: Sequence[str]) -> Iterator[str]:
         return self.snapshot.likely(self._resource, pieces)
+
+    def saying(self, words: Sequence[str]) -> Iterator[str]:
+        return self.snapshot.saying(self._resource, words)
 
     def expect(self, identifier: str) -> None:
         self.snapshot.expect(f"{self._resource}/{identifier}")
@@ -708,7 +745,7 @@ class _Work:
         self._places = head.places
         self._counts = dict(head.counts)
         self._records: dict[str, _Node | None] = {}
-        self._bodies: list[tuple[str, int, str]] = []
+        self._bodies: list[tuple[str, int, str, str]] = []
         self._replaced: list[str] = []
         self._linked: list[tuple[str, str, str]] = []
         self._unlinked: list[tuple[str, str, str]] = []
@@ -802,7 +839,7 @@ class _Work:
             if was is not None:
                 self._replaced.append(ref)
             if body is not None:
-                self._bodies.append((ref, place, body))
+                self._bodies.append((ref, place, body, _text(resource, now)))
         self._records[ref] = None if now is None else _Node(place, now)
 
         old, new = (
@@ -851,7 +888,8 @@ class _Work:
              [(version, ref, FOREVER) for ref in self._replaced]),
             ("UPDATE {s}links SET ended = ? WHERE target = ? AND owner = ? AND field = ? AND ended = ?",
              [(version, *link, FOREVER) for link in self._unlinked]),
-            ("INSERT INTO {s}records (ref, place, body, added, ended) VALUES (?, ?, ?, ?, ?)",
+            ("INSERT INTO {s}records (ref, place, body, text, added, ended) "
+             "VALUES (?, ?, ?, ?, ?, ?)",
              [(*body, version, FOREVER) for body in self._bodies]),
             ("INSERT INTO {s}links (target, owner, field, added, ended) VALUES (?, ?, ?, ?, ?)",
              [(*link, version, FOREVER) for link in self._linked]),
@@ -909,9 +947,26 @@ class _Work:
         return snapshot
 
 
-def _containing(piece: str) -> str:
-    """Return the pattern for a text with a piece in it, in lower case."""
-    return "%" + re.sub("([!%_])", r"!\1", piece.lower()) + "%"
+def _containing(column: str, pieces: Sequence[str]) -> tuple[str, list[str]]:
+    """Return the condition that a column has some texts in it, and its parameters.
+
+    Leaves out what a database might find too long to look for, so there can
+    be more that meets it.
+    """
+    patterns = [
+        "%" + re.sub("([!%_])", r"!\1", piece[:200]) + "%" for piece in pieces[:20]
+    ]
+    return f" AND {column} LIKE ? ESCAPE '!'" * len(patterns), patterns
+
+
+def _storable(text: str) -> str:
+    """Replace what a text column cannot hold. (JSON writes it as codes.)"""
+    return text.replace("\0", " ").encode("utf-8", "replace").decode()
+
+
+def _text(resource: str, entity: object) -> str:
+    """Return what someone wrote in an entity, as it is stored to search in."""
+    return _storable("\n".join(written(resource, entity_to_dict(entity)).values()).lower())
 
 
 def _body(resource: str, entity: object) -> str:
@@ -968,8 +1023,9 @@ class SqlTransactionLog(HashChainedTransactionLog):
             )
             values.append(identifier)
         if agent_id is not None:
-            having += " AND lower(entry) LIKE ? ESCAPE '!'"
-            values.append(_containing(json.dumps(agent_id)))
+            by_agent, patterns = _containing("entry", [json.dumps(agent_id)])
+            having += by_agent
+            values += patterns
         while True:
             [rows] = database.read((
                 f"SELECT position, entry FROM {database.prefix}log WHERE position <= ?{having} "

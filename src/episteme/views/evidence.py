@@ -238,10 +238,11 @@ def evidence_summary(
         raise KeyError(hid)
 
     # ── Predictions ───────────────────────────────────────────────
-    predictions = [
-        graph.predictions[pid] for pid in sorted(graph.predictions_depending_on_hypothesis(hid))
-    ]
+    affected = sorted(graph.predictions_depending_on_hypothesis(hid))
+    graph.expect(("prediction", pid) for pid in affected)
+    predictions = [graph.predictions[pid] for pid in affected]
     own = [pred for pred in predictions if hid in pred.hypothesis_ids]
+    graph.expect(("observation", oid) for pred in own for oid in pred.observations)
     standing = _standing(own)
     prediction_details = [
         PredictionDetail(

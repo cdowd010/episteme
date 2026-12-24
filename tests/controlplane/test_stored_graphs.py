@@ -39,6 +39,9 @@ class Stored(Mapping):
     def likely(self, pieces):
         return iter(sorted(self._records))
 
+    def saying(self, words):
+        return iter(sorted(self._records))
+
     def expect(self, identifier):
         pass
 

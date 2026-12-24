@@ -128,8 +128,9 @@ def mark_accepted(graph: EpistemicGraphPort, findings: Iterable[Finding]) -> lis
     """
     reasons = {(a.source, a.finding): a.reason for a in graph.acceptances.values()}
     return [
-        replace(f, accepted=reasons.get((f.source, f.message)))
-        if f.severity != Severity.CRITICAL else f
+        f if f.severity == Severity.CRITICAL
+        or (reason := reasons.get((f.source, f.message))) == f.accepted
+        else replace(f, accepted=reason)
         for f in findings
     ]
 

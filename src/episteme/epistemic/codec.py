@@ -421,6 +421,35 @@ def entity_to_dict(entity: object) -> dict[str, object]:
     }
 
 
+def written(resource: str, item: Mapping[str, object]) -> dict[str, str]:
+    """Return the text that someone wrote in an entity, by field name.
+
+    References to other entities, statuses and what the graph keeps up itself
+    are left out.
+
+    Args:
+        resource: The entity's resource key.
+        item: The entity, as ``entity_to_dict`` gives it.
+    """
+    skipped = _unwritten(resource)
+    found = {}
+    for name, value in item.items():
+        if name in skipped:
+            continue
+        if isinstance(value, dict):
+            value = value.get("text")    # an adjudication rationale
+        if isinstance(value, list):
+            value = "\n".join(entry for entry in value if isinstance(entry, str))
+        if isinstance(value, str):
+            found[name] = value
+    return found
+
+
+@lru_cache(maxsize=None)
+def _unwritten(resource: str) -> frozenset[str]:
+    return frozenset({*managed_fields(resource), *reference_fields(resource), "status"})
+
+
 def _coerce_value(value: object, annotation: object) -> object:
     """Coerce a primitive value to the type declared by a dataclass annotation.
 

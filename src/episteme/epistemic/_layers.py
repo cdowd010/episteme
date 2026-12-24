@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import (
     Callable,
     ItemsView,
+    Iterable,
     Iterator,
     KeysView,
     Mapping,
@@ -43,9 +44,20 @@ class StoredCollection(Protocol):
         None that has it may be left out, but others can be among them.
 
         Args:
-            pieces: Texts that all have to occur in the record as JSON has it,
-                in upper or lower case. Links that the graph keeps up at the
-                other end (``links.BACKLINKS``) are not looked at.
+            pieces: Texts that all have to occur in the record as JSON has it.
+                Links that the graph keeps up at the other end
+                (``links.BACKLINKS``) are not looked at.
+        """
+        ...
+
+    def saying(self, words: Sequence[str]) -> Iterator[str]:
+        """Yield the IDs, in order, of the records in which someone wrote some words.
+
+        Here too, others can be among them.
+
+        Args:
+            words: What has to occur in the text of the record, in any order
+                (see ``codec.written``). In lower case.
         """
         ...
 
@@ -287,7 +299,19 @@ class Layer(MutableMapping):
             pieces: See ``StoredCollection.likely``.
         """
         base = self._base.mapping
-        found = base.likely(pieces) if self._base.stored else sorted(base)
+        return self._with_changed(base.likely(pieces) if self._base.stored else sorted(base))
+
+    def saying(self, words: Sequence[str]) -> Iterator[str]:
+        """Yield the IDs, in order, of the records that may have some words in them.
+
+        Args:
+            words: See ``StoredCollection.saying``.
+        """
+        base = self._base.mapping
+        return self._with_changed(base.saying(words) if self._base.stored else sorted(base))
+
+    def _with_changed(self, found: Iterable[str]) -> Iterator[str]:
+        """Yield IDs found in the base, and those of everything that has changed."""
         if not self._changes:
             yield from found
             return

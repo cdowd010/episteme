@@ -360,7 +360,8 @@ def test_many_records_with_unusual_text_are_stored_as_they_are(workspace):
 @pytest.mark.parametrize("text, found", [
     ("café", ["H-10", "H-11"]), ("CAFÉ", ["H-10", "H-11"]), ("caf", ["H-10", "H-11"]), ("漢字", ["H-12"]),
     ('"quoted"', ["H-13"]), ("back\\slash", ["H-13"]), ("100%", ["H-13"]), ("100_", []), ("é", ["H-10", "H-11"]),
-    ("tag-b", ["H-12"]), ("tag-a,", []), ("statement", []),
+    ("tag-b", ["H-12"]), ("tag-a,", []), ("statement", []), ("\ud800 100%", []), ("quoted " * 3_000, ["H-13"]),
+    ("chaud LE", ["H-10"]), ("x" * 100_000, []),
 ])
 def test_words_are_found_however_they_are_stored(workspace, text, found):
     with ep.connect(workspace=workspace) as client:
@@ -371,6 +372,19 @@ def test_words_are_found_however_they_are_stored(workspace, text, found):
         unsaved = client.search(text).data
     assert [item["id"] for item in ep.connect(workspace=workspace).search(text).data] == found
     assert [item["id"] for item in unsaved] == found
+
+
+@pytest.mark.parametrize("few", [3, 1_000])
+def test_a_search_fetches_only_what_it_finds(workspace, monkeypatch, few):
+    monkeypatch.setattr("episteme.adapters._sql._FEW", few)
+    with ep.connect(workspace=workspace) as client:
+        for i in range(10, 40):
+            client.register_hypothesis(f"H-{i}", f"The yield is {'high' if i % 10 else 'low'}")
+    for text, found in [("yield low", ["H-10", "H-20", "H-30"]), ("proposed", []), ("statement", []), ("A-1", [])]:
+        client = ep.connect(workspace=workspace)
+        assert [item["id"] for item in client.search(text, resource="hypothesis").data] == found
+        fetched = client.gateway.graph.hypotheses.base.snapshot.nodes
+        assert sorted(fetched) == [f"hypothesis/{identifier}" for identifier in found]
 
 
 def test_a_large_graph_can_be_stored_over_another(workspace):

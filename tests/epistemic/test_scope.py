@@ -216,6 +216,9 @@ class _Watched(Mapping):
     def likely(self, pieces):
         raise NotImplementedError
 
+    def saying(self, words):
+        raise NotImplementedError
+
     def expect(self, identifier):
         pass
 

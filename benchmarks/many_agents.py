@@ -9,7 +9,9 @@ change or asks one question, and thinks before the next. At the end it checks
 that everything that was reported as saved is there, exactly once.
 
 The agents are threads in a few processes on this computer, so their own work
-counts against it as well. Use a database that holds nothing else you need.
+counts against it as well. Python runs one thread of a process at a time, so
+searches and reports, which take longer, are left to other processes: every
+real agent has its own. Use a database that holds nothing else you need.
 """
 from __future__ import annotations
 
@@ -36,6 +38,7 @@ from episteme.epistemic.model import (
     Analysis, Assumption, Hypothesis, Objective, Observation, Parameter, Prediction,
 )
 from episteme.epistemic.types import AssumptionType, ObjectiveKind
+from episteme.views.brief import brief
 
 SHARES = {
     "parameter": 0.01, "assumption": 0.05, "analysis": 0.02, "objective": 0.003,
@@ -43,8 +46,17 @@ SHARES = {
 }
 
 
+CHANGES = ("register", "edit")
+READERS = 3
+
+
 def storage(url: str):
     return open_storage(url, Path("."), Path("."))
+
+
+def records_in(head) -> int:
+    """Count the records, leaving out the to-do lists counted along with them."""
+    return sum(number for name, number in head.counts.items() if not name.startswith("~"))
 
 
 # ── A large record ────────────────────────────────────────────────
@@ -171,6 +183,22 @@ class Agent:
         return "look something up"
 
 
+def look_around(url, seed, every, start, stop, results) -> None:
+    """Search, and now and then ask where things stand, for many agents in turn."""
+    repo, chance, waited = storage(url), random.Random(seed), []
+    time.sleep(max(0, start - time.time()))
+    while (began := time.time()) < stop:
+        client = ep.connect(repo=repo)
+        if chance.random() < 2 / 3:
+            client.search(f"hypothesis {chance.randrange(1000)}")
+            waited.append(("search", time.time() - began))
+        else:
+            brief(client.gateway.graph, client.validate(), client.history(limit=5).data)
+            waited.append(("ask where things stand", time.time() - began))
+        time.sleep(chance.expovariate(1 / every))
+    results.put((waited, Counter(), 0, 0))
+
+
 def work(url, numbers, sizes, every, start, stop, results) -> None:
     """Run some of the agents in this process, each in a thread."""
     from episteme.controlplane.gateway import Gateway
@@ -215,7 +243,7 @@ def main() -> None:
         repo.fill(graph, log_of(graph))
     before = repo.head()
     sizes = {resource: max(4, int(given.records * share)) for resource, share in SHARES.items()}
-    print(f"{sum(before.counts.values()):,} records, {given.agents:,} agents, "
+    print(f"{records_in(before):,} records, {given.agents:,} agents, "
           f"one step every {given.every:g} s each")
 
     start = time.time() + 2 + given.agents / 2000
@@ -223,7 +251,11 @@ def main() -> None:
     processes = [multiprocessing.Process(target=work, args=(
         given.url, range(n, given.agents, given.processes), sizes, given.every,
         start, start + given.seconds, results,
-    )) for n in range(given.processes)]
+    )) for n in range(given.processes)] + [multiprocessing.Process(target=look_around, args=(
+        # Three steps in a hundred, on top of the others.
+        given.url, n, READERS * max(given.every, 0.01) / given.agents / 0.03,
+        start, start + given.seconds, results,
+    )) for n in range(READERS)]
     for process in processes:
         process.start()
     waited, failed, replays, stuck = [], Counter(), 0, 0
@@ -237,7 +269,7 @@ def main() -> None:
         process.join()
 
     after = repo.head()
-    saves = [(what, seconds) for what, seconds in waited if not what.startswith("look")]
+    saves = [(what, seconds) for what, seconds in waited if what.startswith(CHANGES)]
     print(f"{len(waited) / given.seconds:,.0f} steps and {len(saves) / given.seconds:,.0f} saves "
           f"a second; {replays} had to start over, {sum(failed.values())} failed, {stuck} stuck")
     for reason, times in failed.most_common(5):
@@ -249,7 +281,7 @@ def main() -> None:
         print(f"{what:26}{len(seconds):>7}" + "".join(f"{s * 1000:>7.0f} ms" for s in marks))
 
     registered = sum(what.startswith("register") for what, _ in waited)
-    there = sum(after.counts.values()) - sum(before.counts.values())
+    there = records_in(after) - records_in(before)
     logged = after.logged - before.logged
     complete = there == registered and logged == len(saves)
     print(f"reported as registered: {registered}, stored: {there}; "
