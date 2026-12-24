@@ -5,6 +5,7 @@ Needs the optional dependency of the ``mcp`` extra.
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 
 from .. import install_hint
@@ -17,8 +18,10 @@ def main() -> None:
         description="Serve a research graph to an AI agent over MCP (stdio).",
     )
     parser.add_argument(
-        "--workspace", "-w", type=Path, default=Path("."),
-        help="folder holding the project (default: the current one)",
+        "--workspace", "-w", type=Path,
+        default=Path(os.environ.get("CLAUDE_PROJECT_DIR") or "."),
+        help="folder holding the project (default: the project folder Claude Code names "
+             "in CLAUDE_PROJECT_DIR, or else the current one)",
     )
     parser.add_argument(
         "--agent-id",

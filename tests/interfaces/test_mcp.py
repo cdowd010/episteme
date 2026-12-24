@@ -15,6 +15,7 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 
 import episteme as ep
 from episteme.adapters import JsonRepository
+from episteme.client import Workspace
 from episteme.interfaces.mcp.server import build_server
 
 READ_TOOLS = {
@@ -32,6 +33,7 @@ class Agent:
     """Calls tools on a server of its own."""
 
     def __init__(self, workspace, **options):
+        Workspace(workspace).create()
         self.server = build_server(workspace, **options)
 
     def _run(self, use):
@@ -89,11 +91,15 @@ def test_read_only_server_has_no_way_to_write(tmp_path):
 
 
 def test_reading_writes_nothing(agent, tmp_path):
+    def files():
+        return {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file() and p.name != ".lock"}
+
+    before = files()
     agent.status()
     agent.validate()
     agent.describe()
     agent.list(resource="hypothesis")
-    assert list(tmp_path.iterdir()) == []
+    assert files() == before
 
 
 @pytest.mark.parametrize("agent_id", [None, ""])
@@ -349,10 +355,15 @@ def test_confirming_your_own_evidence_is_flagged_and_a_colleague_settles_it(ran,
 
 def test_an_unreadable_graph_is_reported(agent, tmp_path):
     data = tmp_path / "project" / "data"
-    data.mkdir(parents=True)
     (data / "graph.json").write_text("{")
     result = agent.status()
     assert result["status"] == "error" and "graph.json" in result["message"]
+
+
+def test_unreadable_settings_are_reported(agent, tmp_path):
+    (tmp_path / "episteme.toml").write_text("[episteme")
+    result = agent.status()
+    assert result["status"] == "error" and "episteme.toml is not valid TOML" in result["message"]
 
 
 def test_a_conflicting_change_is_reported_as_one(ran, tmp_path, monkeypatch):
@@ -375,6 +386,7 @@ def test_a_conflicting_change_is_reported_as_one(ran, tmp_path, monkeypatch):
 
 
 def test_served_over_stdio(tmp_path):
+    Workspace(tmp_path).create()
     parameters = StdioServerParameters(
         command=sys.executable,
         args=["-m", "episteme.interfaces.mcp", "-w", str(tmp_path), "--agent-id", "bot-1"],
@@ -487,3 +499,34 @@ def test_an_agent_cannot_decide_that_a_finding_is_all_right(tmp_path, tool, argu
     assert reply["status"] == "error" and "for a person to decide" in reply["message"]
     assert agent.validate()["data"]["accepted"] == 1
     assert agent.list(resource="acceptance")["data"]["items"][0]["reason"] == "known"
+
+
+def test_a_folder_without_a_project_is_left_alone(tmp_path):
+    agent = Agent.__new__(Agent)
+    agent.server = build_server(tmp_path, agent_id="bot-1")
+    assert "statement" in agent.describe(resource="hypothesis")["data"]["fields"]
+    for reply in (agent.status(), agent.register(resource="hypothesis", fields={"statement": "h"})):
+        assert reply["status"] == "error"
+        assert reply["message"] == (
+            f"There is no Episteme project in {tmp_path.resolve()}. Ask the person you work "
+            "with whether to start one there, with: episteme init"
+        )
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_project_folder_comes_from_claude_code(tmp_path, monkeypatch):
+    import sys
+    from episteme.interfaces import mcp
+
+    served = {}
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", ["episteme-mcp", "--agent-id", "claude"])
+    monkeypatch.setattr("episteme.interfaces.mcp.server.build_server",
+                        lambda workspace, **options: served.update(workspace=workspace) or _Quiet())
+    mcp.main()
+    assert served["workspace"] == tmp_path
+
+
+class _Quiet:
+    def run(self, transport):
+        assert transport == "stdio"

@@ -380,6 +380,42 @@ def test_init_keeps_the_settings_there_are(tmp_path):
     assert (tmp_path / "record" / "data").is_dir() and not (tmp_path / "project").exists()
 
 
+@pytest.mark.parametrize("uvx, command, args", [
+    ("/usr/bin/uvx", "uvx", ["--from", "episteme-research[mcp]", "episteme-mcp", "--agent-id", "claude"]),
+    (None, "episteme-mcp", ["--agent-id", "claude"]),
+])
+def test_init_sets_up_claude_code(tmp_path, monkeypatch, uvx, command, args):
+    from episteme.interfaces.cli import app
+    monkeypatch.setattr(app.shutil, "which", lambda name: uvx if name == "uvx" else None)
+    result = run("init", str(tmp_path), "--claude")
+    assert result.exit_code == 0 and "Created .mcp.json" in result.output
+    assert "Claude Code will ask" in result.output
+    config = json.loads((tmp_path / ".mcp.json").read_text())
+    assert config == {"mcpServers": {"episteme": {"command": command, "args": args}}}
+
+
+def test_init_adds_to_the_servers_claude_code_has_and_leaves_its_own(tmp_path):
+    path = tmp_path / ".mcp.json"
+    path.write_text('{"mcpServers": {"other": {"command": "x"}}, "keep": 1}')
+    assert run("init", str(tmp_path), "--claude").exit_code == 0
+    config = json.loads(path.read_text())
+    assert set(config["mcpServers"]) == {"other", "episteme"} and config["keep"] == 1
+    config["mcpServers"]["episteme"]["args"].append("--read-only")
+    path.write_text(json.dumps(config))
+    before = path.read_text()
+    assert "already" in run("init", str(tmp_path), "--claude").output
+    assert path.read_text() == before
+
+
+@pytest.mark.parametrize("text, says", [("{", "not valid JSON"), ('{"mcpServers": []}', "not a mapping")])
+def test_init_leaves_a_claude_code_file_it_cannot_read(tmp_path, text, says):
+    path = tmp_path / ".mcp.json"
+    path.write_text(text)
+    result = run("init", str(tmp_path), "--claude")
+    assert result.exit_code == 2 and says in result.output
+    assert path.read_text() == text
+
+
 def test_a_folder_without_a_project_says_how_to_start_one(tmp_path):
     result = run("status", workspace=tmp_path)
     assert result.exit_code == 2 and "episteme init" in result.output

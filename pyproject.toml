@@ -47,6 +47,9 @@ Issues = "https://github.com/cdowd010/episteme/issues"
 [project.scripts]
 episteme = "episteme.interfaces.cli:main"
 episteme-mcp = "episteme.interfaces.mcp:main"
+# The same server under the package's name, which is what `uvx episteme-research`
+# runs, and so what MCP clients installing from the MCP registry run.
+episteme-research = "episteme.interfaces.mcp:main"
 
 [tool.hatch.version]
 path = "src/episteme/__init__.py"
@@ -59,6 +62,9 @@ packages = ["src/episteme"]
 only-include = [
     "src/episteme",
     "tests",
+    ".claude-plugin",
+    "plugins",
+    "server.json",
     "AGENT_PATTERNS.md",
     "ATTRIBUTION.md",
     "EXAMPLES.md",

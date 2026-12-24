@@ -19,6 +19,7 @@ from pydantic import Field
 
 from ... import __version__
 from ...client import EpistemeClient, SaveConflictError, connect
+from ...config import build_context, validate_workspace
 from ...controlplane.gateway import QUERY_SPECS, RESOURCE_SPECS, Gateway, GatewayResult
 from ...epistemic.codec import get_entity_class, serialize_value
 from ...epistemic.types import HypothesisId, Severity
@@ -160,7 +161,7 @@ class _Tools:
 
         Without a resource, list the resources and the available queries.
         """
-        return self._call(lambda gateway: gateway.describe(resource))
+        return self._call(lambda gateway: gateway.describe(resource), needs_project=False)
 
     def get(self, resource: Resource, id: str) -> dict[str, Any]:
         """Get one entity by ID, with all of its fields."""
@@ -444,15 +445,27 @@ class _Tools:
             return result
         return self._call(written)
 
-    def _call(self, operation: Callable[[Gateway], GatewayResult]) -> dict[str, Any]:
+    def _call(
+        self, operation: Callable[[Gateway], GatewayResult], *, needs_project: bool = True
+    ) -> dict[str, Any]:
         """Run one gateway operation."""
-        return self._session(lambda client: operation(client.gateway))
+        return self._session(lambda client: operation(client.gateway), needs_project=needs_project)
 
     def _session(
-        self, operation: Callable[[EpistemeClient], GatewayResult]
+        self, operation: Callable[[EpistemeClient], GatewayResult], *, needs_project: bool = True
     ) -> dict[str, Any]:
-        """Open the graph, run one operation, and save."""
+        """Open the graph, run one operation, and save.
+
+        Without a project in the folder, nothing is read or written: an empty
+        graph would look like a project with nothing in it, and a write would
+        start a project that nobody asked for.
+        """
         try:
+            if needs_project and validate_workspace(build_context(self._workspace)):
+                return _envelope(_refused(
+                    f"There is no Episteme project in {self._workspace}. Ask the person you "
+                    "work with whether to start one there, with: episteme init"
+                ))
             with connect(
                 workspace=self._workspace,
                 agent_id=self._agent_id,

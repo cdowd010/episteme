@@ -1,0 +1,10 @@
+{
+  "name": "episteme",
+  "displayName": "Episteme",
+  "version": "0.2.0",
+  "description": "Keep hypotheses, predictions and evidence in a record that checks itself, and have Claude work through it: say what would count as a result before running anything, record every run, and leave verdicts to be reviewed",
+  "homepage": "https://github.com/cdowd010/episteme",
+  "repository": "https://github.com/cdowd010/episteme",
+  "license": "Apache-2.0",
+  "keywords": ["research", "science", "hypotheses", "predictions", "reproducibility", "mcp"]
+}

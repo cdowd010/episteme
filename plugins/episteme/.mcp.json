@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "episteme": {
+      "command": "uvx",
+      "args": [
+        "--from", "episteme-research[mcp]",
+        "episteme-mcp", "--workspace", "${CLAUDE_PROJECT_DIR}", "--agent-id", "claude"
+      ]
+    }
+  }
+}

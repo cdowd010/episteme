@@ -15,6 +15,7 @@ from dataclasses import asdict
 from datetime import datetime
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from typing import Any
@@ -93,7 +94,9 @@ def cli() -> None:
 
 @cli.command()
 @click.argument("directory", type=click.Path(file_okay=False, path_type=Path), default=".")
-def init(directory: Path) -> None:
+@click.option("--claude", is_flag=True,
+              help="Also let Claude Code work on the project, through .mcp.json.")
+def init(directory: Path, claude: bool) -> None:
     """Set up a project in DIRECTORY, or in the current one.
 
     Creates the settings file, the folder for the record, and what git needs to
@@ -102,11 +105,44 @@ def init(directory: Path) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     with _files(directory) as stored:
         created = stored.create()
+    if claude:
+        created += _offer_to_claude(directory)
     here = directory.resolve()
     for path in created:
         click.echo(f"Created {path.relative_to(here) if path.is_relative_to(here) else path}")
     if not created:
         click.echo("Everything is set up already")
+    elif claude:
+        click.echo(
+            "Claude Code will ask to use the episteme server the next time it starts here"
+        )
+
+
+def _offer_to_claude(directory: Path) -> list[Path]:
+    """Add the MCP server to the project's .mcp.json, for Claude Code.
+
+    Through uvx where it is installed, so that the file works for everyone
+    who clones the project. A server set up there already stays as it is.
+
+    Returns:
+        list[Path]: The file, if it was written.
+    """
+    path = directory / ".mcp.json"
+    try:
+        config = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except json.JSONDecodeError as exc:
+        raise _CannotRun(f"{path} is not valid JSON, so it was left as it is: {exc}") from exc
+    servers = config.setdefault("mcpServers", {})
+    if not isinstance(servers, dict):
+        raise _CannotRun(f"'mcpServers' in {path} is not a mapping, so it was left as it is")
+    if "episteme" in servers:
+        return []
+    server = ["episteme-mcp", "--agent-id", "claude"]
+    if shutil.which("uvx"):
+        server = ["uvx", "--from", "episteme-research[mcp]", *server]
+    servers["episteme"] = {"command": server[0], "args": server[1:]}
+    path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+    return [path]
 
 
 # ── Inspection ───────────────────────────────────────────────────

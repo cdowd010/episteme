@@ -28,6 +28,7 @@ The calls have one form for every kind of entity:
 | `gateway.transition(resource, id, status)` | Move an entity to a new status |
 | `gateway.remove(resource, id)` | Take out something entered by mistake |
 | `gateway.record_run(analysis_id, result, {...})` | Record an analysis result and the observation it gave, together |
+| `gateway.review(prediction_id, agrees, note)` | Agree or disagree with someone else's verdict |
 | `gateway.apply([...])` | Several changes as one: all or nothing |
 | `gateway.query(name, ...)` | Follow the graph's links |
 
@@ -595,6 +596,75 @@ for finding in gateway.validate():
 ```
 
 Nothing CRITICAL and no warnings, only an INFO: P-001 cites no hypothesis, so nothing connects it to the reasoning. That is deliberate here, because it tests the assumption itself.
+
+### 1.4 — A Claim That Can Be Checked, and a Second Opinion
+
+**Scenario:** An agent predicts that label smoothing brings the expected calibration error of a model below 0.03, runs the training, and gets 0.041. A colleague reviews the verdict.
+
+The agent works under the rules for agents, as it does over MCP:
+
+```python
+import episteme as ep
+
+agent = ep.connect(graph=gateway.graph, agent_id="bot-1", agent_rules=True).gateway
+agent.register("hypothesis", {"id": "H-001", "statement": "Label smoothing improves calibration"})
+agent.register("prediction", {
+    "id":             "P-001",
+    "observable":     "expected calibration error",
+    "predicted":      "< 0.03",
+    "hypothesis_ids": ["H-001"],
+})
+# → ok | Registered prediction 'P-001'; read '< 0.03' as {"below": 0.03}
+agent.register("analysis", {"id": "AN-001", "path": "train.py"})
+agent.record_run("AN-001", 0.041, {
+    "id":          "OBS-001",
+    "description": "ECE over 3 seeds",
+    "uncertainty": 0.002,
+    "predictions": ["P-001"],
+}, git_sha="4f1c2ab")
+```
+
+**Calling it a success is refused.** The claim says what would count, so the gateway can tell that 0.041 does not meet it:
+
+```python
+agent.set("prediction", "P-001", {
+    "status":                 "confirmed",
+    "observed":               0.041,
+    "observed_uncertainty":   0.002,
+    "adjudication_rationale": {"text": "Close enough", "evidence_refs": ["OBS-001"]},
+})
+# → error | P-001 cannot be confirmed: observed 0.041 ± 0.002 is outside the predicted < 0.03.
+# Set it to refuted, or stressed if it is in tension rather than wrong
+```
+
+A person who does the same gets a WARNING that says the same thing, and the verdict goes through.
+
+**The honest verdict goes through, and waits for a review**, because the agent recorded all of the evidence itself:
+
+```python
+agent.set("prediction", "P-001", {
+    "status":                 "refuted",
+    "observed":               0.041,
+    "observed_uncertainty":   0.002,
+    "adjudication_rationale": {"text": "Above 0.03 on every seed", "evidence_refs": ["OBS-001"]},
+})
+# → ok | WARNING: Decided by 'bot-1', who also recorded all of the evidence:
+# awaits review by someone else
+# WARNING: refuted prediction, but everything it follows from is still upheld (H-001):
+# retract or revise a hypothesis, or question an assumption
+```
+
+The second warning stays until the refutation has consequences: H-001 revised or retracted, or a dead end recorded (see 2.2).
+
+**A colleague reviews it.** Anyone but whoever decided the verdict or recorded its evidence can, and an agent has to say why:
+
+```python
+colleague = ep.connect(graph=agent.graph, agent_id="ada").gateway
+colleague.review("P-001", True, "Recomputed from the training logs")
+# → ok | Agreed with the verdict on 'P-001'
+```
+
+The review holds a hash of the verdict and the claim. If either changes, it no longer counts, and the verdict waits again. A disagreement needs a reason, and stays on record as a finding until the verdict changes. From the command line, `episteme review` goes through what is waiting.
 
 ---
 

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.cdowd010/episteme",
+  "title": "Episteme",
+  "description": "A research record that checks itself: hypotheses, predictions, evidence and verdicts",
+  "repository": {
+    "url": "https://github.com/cdowd010/episteme",
+    "source": "github"
+  },
+  "version": "0.2.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "episteme-research",
+      "version": "0.2.0",
+      "runtimeHint": "uvx",
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "--with",
+          "value": "mcp>=2.0",
+          "description": "The MCP server's own dependency, which the core package leaves out"
+        }
+      ],
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "named",
+          "name": "--agent-id",
+          "description": "Name recorded on everything the agent writes. Give each agent its own",
+          "isRequired": true,
+          "default": "agent"
+        },
+        {
+          "type": "named",
+          "name": "--workspace",
+          "description": "Folder holding the project, set up with 'episteme init'. Defaults to the current one",
+          "format": "filepath"
+        }
+      ]
+    }
+  ]
+}

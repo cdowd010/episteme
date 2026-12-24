@@ -9,7 +9,8 @@ raw dicts or JSON files. AI agents are first-class users through the same
 Gateway and invariant system.
 
 The target is met, and so are the milestones that followed it: interfaces,
-agency and documents. What is left is under [Deferred](#deferred).
+agency, documents, and in 0.2 claims that can be checked, reviews and a brief.
+What is left is under [Deferred](#deferred).
 
 ---
 
@@ -290,6 +291,44 @@ kernel and architecture already support this; these are additive extensions.
 
 ---
 
+## Milestone 12: Toward 0.2 -- COMPLETE
+
+> requires: everything above. From a review of what would make the record matter more.
+
+### Claims That Can Be Checked
+
+- [x] `epistemic/criteria.py` -- a prediction can be a range, a number with its uncertainty, or true or false. Text such as `"< 0.03"` is read into that form, and the reply says how
+- [x] Whether an outcome meets its claim. A verdict against it is a WARNING for people and refused for agents, and so is an observed value its observations contradict
+- [x] A claim that says by itself what refutes it needs no `refutation_criteria`
+- [x] Tests: `tests/epistemic/test_criteria.py`, `tests/controlplane/test_claims.py`
+
+### Reviews
+
+- [x] `Prediction.review`, `Gateway.review`, `client.review()`, CLI `review`, MCP `review` -- someone other than the author agrees with a verdict, or disagrees and says why. The review lapses when the verdict changes
+- [x] `views/review.py` -- the verdicts that await review, with what a reviewer needs to judge each
+- [x] Findings that say the same thing are shown once, with where they are
+- [x] Tests: `tests/controlplane/test_reviews.py`, additions for the CLI and MCP
+
+### Daily Use
+
+- [x] `views/brief.py`, CLI `status`, MCP `status` -- where the project stands, in what someone arriving needs first
+- [x] Outside a `with` block each change is saved as it is made
+- [x] `record_run` with several observations, each on its own predictions
+- [x] Observation and discovery dates are today unless given. A lone ID is read as a list of one
+- [x] The summary page tells the same story as `status`, with a Mermaid diagram, and pages leave out what is empty
+- [x] Tests: `tests/views/test_brief.py`, `tests/views/test_markdown.py`, additions for the client
+
+### Adoption
+
+- [x] README for newcomers
+- [x] `episteme init --claude` -- `.mcp.json` for Claude Code
+- [x] Claude Code plugin in `plugins/episteme`, listed in `.claude-plugin/marketplace.json`, with a skill that teaches the research loop
+- [x] `server.json` for the MCP registry, published by the release workflow
+- [x] The MCP server works in the project Claude Code names, and refuses to work where there is no project
+- [x] Tests: `tests/test_distribution.py`, additions for the CLI and MCP
+
+---
+
 ## Possible Future Work: Dataset Entity
 
 > Evaluate whether Dataset is needed or if recording analysis provenance (script path, SHA, date) is sufficient.
@@ -350,6 +389,17 @@ Made in the December 2026 review, and since carried over to the architecture boo
   still accepted, and files that hold one still load.
 - **The package is called `episteme-research` on PyPI**, because `episteme` belongs to a
   different project there. The import and the commands keep the name `episteme`.
+- **A prediction's claim can be checked**, and an agent's verdict has to agree with it.
+  Text is read into a range or a number with its uncertainty, and the reply says how.
+- **A verdict decided alone waits for a review**, instead of only being flagged. Anyone
+  but whoever decided it or recorded its evidence may give one. People may review
+  several at once; agents one at a time, always with a reason.
+- **Outside a `with` block, every change is saved at once.** A forgotten `save()` used
+  to lose work without a word.
+- **The MCP server does nothing in a folder without a project.** It used to start one
+  on the first write, which a plugin enabled everywhere would have done anywhere.
+- **`status` is a brief, not a table of counts.** The counts are still there with
+  `episteme status --counts`.
 
 ---
 
@@ -358,6 +408,11 @@ Made in the December 2026 review, and since carried over to the architecture boo
 Not needed for the targets above. Each slots into a future milestone when the
 need is proven. No stubs for them exist in the codebase.
 
+- `episteme run -- command`: running an analysis and recording its result in one step.
+  It would change the rule that Episteme never runs anything
+- `episteme audit`: a report on a project's whole record, for a reviewer or a journal
+- Importing runs from MLflow and similar trackers
+- Less repetition in the per-entity helpers
 - Event sourcing: storing only the log, and deriving the graph from it
 - Query-performance indexing
 - Rich interactive CLI (completions, dashboards)

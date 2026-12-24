@@ -1,0 +1,14 @@
+{
+  "name": "episteme",
+  "description": "Episteme for Claude Code: a research record that checks itself",
+  "owner": {
+    "name": "cdowd010"
+  },
+  "plugins": [
+    {
+      "name": "episteme",
+      "source": "./plugins/episteme",
+      "description": "Keep hypotheses, predictions and evidence in a checked record, and have Claude work through it"
+    }
+  ]
+}

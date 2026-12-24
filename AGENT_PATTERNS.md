@@ -8,6 +8,15 @@ Episteme supplies the operations and the checks. Which of them to use, and when,
 
 ## Connecting an Agent
 
+In Claude Code, install the plugin, which also teaches Claude the research loop, or run `episteme init --claude` in the project to set up its `.mcp.json`:
+
+```bash
+claude plugin marketplace add cdowd010/episteme
+claude plugin install episteme@episteme
+```
+
+Any other client starts the server itself:
+
 ```bash
 pip install "episteme-research[mcp]"
 episteme-mcp --workspace path/to/project --agent-id researcher-1
@@ -29,6 +38,8 @@ episteme-mcp --workspace path/to/project --agent-id researcher-1
 | Tools for reading | Tools for writing |
 |---|---|
 | `describe`, `get`, `list`, `search`, `query`, `evidence`, `history`, `status`, `validate` | `register`, `record_run`, `review`, `set`, `transition`, `remove`, `apply` |
+
+An agent should start each session with `status`. It gives the aims, the hypotheses and how their evidence stands, the predictions that await evidence or a verdict, the verdicts that await review, the problems and the latest changes, in a few hundred tokens. In a folder without a project, every tool but `describe` says so, and nothing is written. Whether to start one there is for a person to decide, and `episteme init` does it.
 
 Each call opens the graph, does one thing, and saves. Agents and people can work on the same project at the same time: changes to different things are combined, and changes to the same thing come back as a `conflict`, with nothing saved.
 
