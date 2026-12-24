@@ -128,7 +128,7 @@ class Writer(Reader, Protocol):
     """A transaction. Undone, unless it is finished."""
 
     def finish(self, *statements: tuple[str, Sequence[Sequence[object]]]) -> None:
-        """Run each statement for each of its rows of parameters, and commit."""
+        """Run each statement in turn, for each of its rows of parameters, and commit."""
         ...
 
 

@@ -36,6 +36,7 @@ from ...controlplane.render import render_all
 from ...controlplane.validate import ProjectValidator
 from ...epistemic.codec import reference_fields, serialize_value
 from ...epistemic.criteria import describe_predicted
+from ...epistemic.overview import overview_of
 from ...epistemic.ports import EpistemicGraphPort
 from ...epistemic.types import Finding
 from ...views.brief import brief, format_brief
@@ -168,8 +169,8 @@ def health(workspace: Path, as_json: bool) -> None:
 def validate(workspace: Path, as_json: bool) -> None:
     """Run every check and list all findings."""
     with _session(workspace) as client:
-        report = summarize_findings(client.validate(include_accepted=True))
-        waiting = len(review_queue(client.gateway.graph))
+        report = summarize_findings(client.validate(include_accepted=True, thorough=True))
+        waiting = overview_of(client.gateway.graph).count("awaiting_review")
     if as_json:
         _print_json(format_health_dict(report))
     else:

@@ -13,6 +13,7 @@ from dataclasses import replace
 
 from .check import check_refs
 from ..epistemic.invariants import check_change, validate_all
+from ..epistemic.overview import FINDINGS, noted_finding, overview_of
 from ..epistemic.ports import EpistemicGraphPort, GraphValidator
 from ..epistemic.types import Finding, Severity
 
@@ -82,6 +83,8 @@ class ProjectValidator:
 def validate_project(
     graph: EpistemicGraphPort,
     extra_validators: Iterable[GraphValidator] = (),
+    *,
+    thorough: bool = True,
 ) -> list[Finding]:
     """Run all validators on an epistemic graph.
 
@@ -95,12 +98,17 @@ def validate_project(
         graph: The epistemic graph to validate.
         extra_validators: Additional validator instances to run after
             the default ones.
+        thorough: Whether to go through the graph even if storage has kept
+            the findings (see ``epistemic.overview``).
 
     Returns:
         list[Finding]: Combined findings from all validators. Those that
             someone has accepted have the reason in ``accepted``.
     """
-    findings = check_refs(graph) + DomainValidator().validate(graph)
+    if thorough or graph.overview is None:
+        findings = check_refs(graph) + DomainValidator().validate(graph)
+    else:
+        findings = [noted_finding(note) for note in overview_of(graph).first(FINDINGS)]
     for validator in extra_validators:
         findings.extend(validator.validate(graph))
     return mark_accepted(graph, findings)

@@ -15,6 +15,9 @@ DATABASES = ["sqlite", *(["postgresql"] if POSTGRES else [])]
 STORAGES = ["files", *DATABASES]
 
 _RUN = uuid.uuid4().hex
+SESSIONS = f"episteme_test_{_RUN}"
+"""What the connections of this run are called in PostgreSQL."""
+
 _schemas: set[str] = set()
 
 
@@ -24,7 +27,8 @@ def setting(storage, workspace):
         return storage
     schema = "test_" + hashlib.sha256(f"{_RUN} {workspace}".encode()).hexdigest()[:24]
     _schemas.add(schema)
-    return f"{POSTGRES}{'&' if '?' in POSTGRES else '?'}schema={schema}"
+    joined = "&" if "?" in POSTGRES else "?"
+    return f"{POSTGRES}{joined}application_name={SESSIONS}&schema={schema}"
 
 
 def keep_in(storage, workspace):

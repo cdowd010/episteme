@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from datetime import date
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from .model import (
     Acceptance,
@@ -46,6 +46,10 @@ from .types import (
     ObjectiveId,
     ObjectiveStatus,
 )
+
+
+if TYPE_CHECKING:
+    from .overview import Overview
 
 
 class EpistemicGraphPort(Protocol):
@@ -105,6 +109,9 @@ class EpistemicGraphPort(Protocol):
     observations: Mapping[ObservationId, Observation]
     experiments: Mapping[ExperimentId, Experiment]
     acceptances: Mapping[AcceptanceId, Acceptance]
+
+    overview: Overview | None
+    """The notes storage keeps on the graph as it was read from there, if it does."""
 
     # ── Links ─────────────────────────────────────────────────────
 

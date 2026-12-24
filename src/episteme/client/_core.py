@@ -400,25 +400,34 @@ class _EpistemeClientCore:
         return self._handle_batch_result(outcome)
 
     def validate(
-        self, *, extra_validators: Iterable[GraphValidator] = (), include_accepted: bool = False
+        self, *, extra_validators: Iterable[GraphValidator] = (), include_accepted: bool = False,
+        thorough: bool = False,
     ) -> list[Finding]:
         """Run full validation against the current graph.
 
         In a workspace, also checks that the transaction log has not been
         tampered with, and that the stored graph is what the log leads to.
 
+        A database keeps the findings up to date with each save, so they are
+        only read from there. That is quick for a record of any size, but
+        takes the stored record at its word.
+
         Args:
             extra_validators: Additional ``GraphValidator`` instances to run
                 alongside the built-in ones.
             include_accepted: Whether to return findings that were accepted
                 with ``accept`` as well. Their ``accepted`` says why.
+            thorough: Whether to go through a database as well, the graph and
+                the log. Always so for files.
 
         Returns:
             list[Finding]: Broken links, domain findings, storage problems,
                 and any extras.
         """
-        findings = validate_project(self._gateway.graph, extra_validators)
-        if self._repo is not None:
+        graph = self._gateway.graph
+        thorough = thorough or graph.overview is None
+        findings = validate_project(graph, extra_validators, thorough=thorough)
+        if self._repo is not None and thorough:
             findings.extend(self._repo.check())
         return findings if include_accepted else [f for f in findings if f.accepted is None]
 

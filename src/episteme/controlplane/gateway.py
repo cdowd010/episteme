@@ -33,7 +33,7 @@ from ._gateway_results import GatewayResult, Mutation
 from .agent_rules import RESULT_ALONE, objection
 from .schema import describe_queries, describe_resource
 from .search import search
-from .validate import mark_accepted
+from .validate import validate_project
 from ..epistemic.criteria import read_predicted
 from ..epistemic.codec import (
     build_entity,
@@ -471,7 +471,8 @@ class Gateway:
                 ``status="error"`` if there is no such finding, it is accepted
                 already, or it is CRITICAL.
         """
-        found = next((f for f in mark_accepted(self._graph, self.validate()) if f.code == code), None)
+        findings = validate_project(self._graph, thorough=False)
+        found = next((f for f in findings if f.code == code), None)
         if found is None:
             return self._error_result(f"There is no finding {code!r} that can be accepted")
         if found.severity == Severity.CRITICAL:

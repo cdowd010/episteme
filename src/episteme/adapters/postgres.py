@@ -221,11 +221,15 @@ class _PostgresWriter:
     def finish(self, *statements: tuple[str, Sequence[Sequence[object]]]) -> None:
         if self._connection is None:
             self.read()
-        few = [(text, row) for text, rows in statements if len(rows) < _MANY for row in rows]
-        many = [(text, rows) for text, rows in statements if len(rows) >= _MANY]
+        few: list[Query] = []
         try:
-            for text, rows in many:
-                self._write_many(text, rows)
+            for text, rows in statements:
+                if len(rows) < _MANY:
+                    few.extend((text, row) for row in rows)
+                else:       # after those that come before it
+                    _run(self._connection, few)
+                    few = []
+                    self._write_many(text, rows)
             _run(self._connection, [*few, _COMMIT, *_FLUSH])
         except psycopg.OperationalError as exc:
             if not self._connection.closed:

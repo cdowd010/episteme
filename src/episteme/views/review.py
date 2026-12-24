@@ -17,6 +17,7 @@ from ..epistemic.evidence import (
     parties,
 )
 from ..epistemic.model import Prediction, Review
+from ..epistemic.overview import overview_of
 from ..epistemic.ports import EpistemicGraphPort
 from ..epistemic.types import PredictionId
 
@@ -88,12 +89,18 @@ def review_queue(
     Returns:
         list[Verdict]: In order of prediction ID.
     """
+    if everything:
+        waiting = sorted(
+            pid for pid, prediction in graph.predictions.items()
+            if awaiting_review(graph, prediction) is not None
+            or prediction.status in ADJUDICATED and current_review(prediction) is None
+        )
+    else:
+        waiting = [note.about for note in overview_of(graph).first("awaiting_review")]
+    graph.expect(("prediction", pid) for pid in waiting)
     return [
-        lay_out(graph, prediction)
-        for _, prediction in sorted(graph.predictions.items())
-        if (awaiting_review(graph, prediction) is not None or everything and (
-            prediction.status in ADJUDICATED and current_review(prediction) is None
-        )) and (reviewer is None or reviewer not in parties(graph, prediction))
+        lay_out(graph, graph.predictions[pid]) for pid in waiting
+        if reviewer is None or reviewer not in parties(graph, graph.predictions[pid])
     ]
 
 

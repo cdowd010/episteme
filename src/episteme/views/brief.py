@@ -5,30 +5,23 @@ section holds the most telling entries, and says how many it left out.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 
+from ..epistemic.codec import COLLECTIONS
 from ..epistemic.criteria import describe_predicted, outcome
 from ..epistemic.evidence import standing_observations
+from ..epistemic.model import Hypothesis, Objective, Prediction
+from ..epistemic.overview import SETTLED, Overview, overview_of
 from ..epistemic.ports import EpistemicGraphPort
-from ..epistemic.types import (
-    DeadEndStatus,
-    Finding,
-    HypothesisStatus,
-    ObjectiveStatus,
-    PredictionStatus,
-    Severity,
-)
+from ..epistemic.types import Finding, HypothesisStatus, Severity
 from .evidence import describe_evidence, evidence_summary
 from .health import group_findings, summarize_findings
-from .review import review_queue
+from .review import lay_out
 
 SHOWN = 8
 """The most entries a section shows."""
-
-_OPEN_AIMS = {ObjectiveStatus.ACTIVE, ObjectiveStatus.REFINED}
-_SETTLED = {PredictionStatus.CONFIRMED, PredictionStatus.STRESSED, PredictionStatus.REFUTED}
 
 
 @dataclass(frozen=True)
@@ -95,19 +88,28 @@ def brief(
     Returns:
         Brief: Sections without entries are left out.
     """
-    findings = list(findings)
+    findings, overview = list(findings), overview_of(graph)
+
+    def listed(title: str, name: str, resource: str, line: Callable[..., Line]) -> Section:
+        """Make a section of the first records on one of the lists."""
+        first = [note.about for note in overview.first(name, shown)]
+        graph.expect((resource, identifier) for identifier in first)
+        collection = getattr(graph, COLLECTIONS[resource])
+        lines = [line(graph, collection[identifier]) for identifier in first]
+        return Section(title, lines, overview.count(name) - len(lines))
+
     sections = [
-        _section("Aims", _aims(graph), shown),
-        _section("Hypotheses", _hypotheses(graph), shown),
-        _section("Awaiting a verdict", _awaiting_verdict(graph), shown),
-        _section("Awaiting evidence", _awaiting_evidence(graph), shown),
-        _section("Awaiting review", _awaiting_review(graph), shown),
+        listed("Aims", "aims", "objective", _aim),
+        listed("Hypotheses", "hypotheses", "hypothesis", _hypothesis),
+        listed("Awaiting a verdict", "awaiting_verdict", "prediction", _awaiting_verdict),
+        listed("Awaiting evidence", "awaiting_evidence", "prediction", _awaiting_evidence),
+        listed("Awaiting review", "awaiting_review", "prediction", _awaiting_review),
         _section("Problems", _problems(findings), shown),
-        _section("Dead ends", _dead_ends(graph), shown),
+        listed("Dead ends", "dead_ends", "dead_end", lambda _, found: Line(found.id, found.title)),
         _section("Recent changes", _recent(recent), shown),
     ]
     return Brief(
-        headline=_headline(graph, findings),
+        headline=_headline(graph, overview, findings),
         health=summarize_findings(findings).overall,
         sections=[section for section in sections if section.lines],
     )
@@ -143,71 +145,44 @@ def _section(title: str, lines: list[Line], shown: int) -> Section:
     return Section(title, lines[:shown], max(0, len(lines) - shown))
 
 
-def _aims(graph: EpistemicGraphPort) -> list[Line]:
-    return [
-        Line(oid, objective.title, objective.kind.value)
-        for oid, objective in sorted(graph.objectives.items())
-        if objective.status in _OPEN_AIMS
-    ]
+def _aim(graph: EpistemicGraphPort, objective: Objective) -> Line:
+    return Line(objective.id, objective.title, objective.kind.value)
 
 
-def _hypotheses(graph: EpistemicGraphPort) -> list[Line]:
-    """Those still in play, the active first."""
-    order = {HypothesisStatus.ACTIVE: 0, HypothesisStatus.REVISED: 1, HypothesisStatus.DEFERRED: 2}
-    lines = []
-    for hid, hypothesis in sorted(
-        graph.hypotheses.items(), key=lambda item: (order.get(item[1].status, 3), item[0])
-    ):
-        if hypothesis.status == HypothesisStatus.RETRACTED:
-            continue
-        evidence = describe_evidence(evidence_summary(graph, hid)).rstrip(".")
-        status = "" if hypothesis.status == HypothesisStatus.ACTIVE else f"{hypothesis.status.value}. "
-        lines.append(Line(hid, hypothesis.statement, status + evidence))
-    return lines
+def _hypothesis(graph: EpistemicGraphPort, hypothesis: Hypothesis) -> Line:
+    evidence = describe_evidence(evidence_summary(graph, hypothesis.id)).rstrip(".")
+    status = "" if hypothesis.status == HypothesisStatus.ACTIVE else f"{hypothesis.status.value}. "
+    return Line(hypothesis.id, hypothesis.statement, status + evidence)
 
 
-def _awaiting_verdict(graph: EpistemicGraphPort) -> list[Line]:
-    """Pending predictions that have evidence, with what it seems to say."""
-    lines = []
-    for pid, prediction in sorted(graph.predictions.items()):
-        if prediction.status != PredictionStatus.PENDING:
-            continue
-        evidence = standing_observations(graph, prediction)
-        if not evidence:
-            continue
-        seen = ", ".join(
-            f"{obs.id} {describe_predicted(obs.value, obs.uncertainty)}" for obs in evidence
-        )
-        detail = f"observed {seen}"
-        if len(evidence) == 1:
-            latest = evidence[0]
-            reading = outcome(replace(
-                prediction, observed=latest.value, observed_uncertainty=latest.uncertainty,
-            ))
-            if reading is not None:
-                detail = reading.text
-        lines.append(Line(pid, _claim(prediction), detail))
-    return lines
+def _awaiting_verdict(graph: EpistemicGraphPort, prediction: Prediction) -> Line:
+    """Say what the evidence on a pending prediction seems to say."""
+    evidence = standing_observations(graph, prediction)
+    seen = ", ".join(
+        f"{obs.id} {describe_predicted(obs.value, obs.uncertainty)}" for obs in evidence
+    )
+    detail = f"observed {seen}"
+    if len(evidence) == 1:
+        [latest] = evidence
+        reading = outcome(replace(
+            prediction, observed=latest.value, observed_uncertainty=latest.uncertainty,
+        ))
+        if reading is not None:
+            detail = reading.text
+    return Line(prediction.id, _claim(prediction), detail)
 
 
-def _awaiting_evidence(graph: EpistemicGraphPort) -> list[Line]:
-    return [
-        Line(pid, _claim(prediction), ", ".join(sorted(prediction.hypothesis_ids)))
-        for pid, prediction in sorted(graph.predictions.items())
-        if prediction.status == PredictionStatus.PENDING
-        and not standing_observations(graph, prediction)
-    ]
+def _awaiting_evidence(graph: EpistemicGraphPort, prediction: Prediction) -> Line:
+    return Line(prediction.id, _claim(prediction), ", ".join(sorted(prediction.hypothesis_ids)))
 
 
-def _awaiting_review(graph: EpistemicGraphPort) -> list[Line]:
-    return [
-        Line(
-            verdict.id, f"{verdict.status} by {verdict.decided_by}",
-            f"{verdict.observable}: {verdict.claim}"
-            + (f", observed {verdict.observed}" if verdict.observed else ""),
-        )
-        for verdict in review_queue(graph)
-    ]
+def _awaiting_review(graph: EpistemicGraphPort, prediction: Prediction) -> Line:
+    verdict = lay_out(graph, prediction)
+    return Line(
+        verdict.id, f"{verdict.status} by {verdict.decided_by}",
+        f"{verdict.observable}: {verdict.claim}"
+        + (f", observed {verdict.observed}" if verdict.observed else ""),
+    )
 
 
 def _problems(findings: list[Finding]) -> list[Line]:
@@ -218,14 +193,6 @@ def _problems(findings: list[Finding]) -> list[Line]:
         shown = ", ".join(where[:5]) + (f" and {len(where) - 5} more" if len(where) > 5 else "")
         lines.append(Line(group.severity.name, group.message, shown))
     return lines
-
-
-def _dead_ends(graph: EpistemicGraphPort) -> list[Line]:
-    return [
-        Line(did, dead_end.title)
-        for did, dead_end in sorted(graph.dead_ends.items())
-        if dead_end.status == DeadEndStatus.ACTIVE
-    ]
 
 
 def _recent(recent: Iterable[Mapping[str, object]]) -> list[Line]:
@@ -250,21 +217,16 @@ def _local(when: object) -> str:
 # ── The headline ─────────────────────────────────────────────────
 
 
-def _headline(graph: EpistemicGraphPort, findings: list[Finding]) -> str:
-    predictions = list(graph.predictions.values())
-    counts: dict[str, int] = {}
-    for prediction in predictions:
-        if prediction.status in _SETTLED:
-            counts[prediction.status.value] = counts.get(prediction.status.value, 0) + 1
-        elif prediction.status == PredictionStatus.PENDING:
-            counts["pending"] = counts.get("pending", 0) + 1
-    hypotheses = sum(h.status != HypothesisStatus.RETRACTED for h in graph.hypotheses.values())
+def _headline(graph: EpistemicGraphPort, overview: Overview, findings: list[Finding]) -> str:
+    counts = {status.value: overview.count(status.value) for status in SETTLED}
+    counts["pending"] = overview.count("awaiting_verdict") + overview.count("awaiting_evidence")
+    stand = ", ".join(f"{number} {name}" for name, number in counts.items() if number)
     parts = [
-        _count(hypotheses, "hypothesis", "hypotheses"),
-        _count(len(predictions), "prediction", "predictions")
-        + (": " + ", ".join(f"{n} {name}" for name, n in counts.items()) if counts else ""),
+        _count(overview.count("hypotheses"), "hypothesis", "hypotheses"),
+        _count(len(graph.predictions), "prediction", "predictions")
+        + (f": {stand}" if stand else ""),
     ]
-    waiting = len(review_queue(graph))
+    waiting = overview.count("awaiting_review")
     if waiting:
         parts.append(_count(waiting, "verdict awaits review", "verdicts await review"))
     critical = sum(f.severity == Severity.CRITICAL for f in findings)

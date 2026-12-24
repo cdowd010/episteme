@@ -183,7 +183,7 @@ def overview_of(graph: EpistemicGraphPort) -> Overview:
         graph: The graph. If it has been changed since it was read from
             storage, the notes are those on the changed graph.
     """
-    stored = getattr(graph, "overview", None)
+    stored = graph.overview
     if stored is None:
         return _WorkedOut(graph)
     if not any(True for attr in COLLECTIONS.values() for _ in getattr(graph, attr).changed()):

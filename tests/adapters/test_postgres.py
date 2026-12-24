@@ -13,7 +13,7 @@ import episteme as ep
 from episteme.adapters.storage import open_storage
 from episteme.client import Workspace
 
-from storages import POSTGRES, keep_in, setting
+from storages import POSTGRES, SESSIONS, keep_in, setting
 
 
 if not POSTGRES:
@@ -42,9 +42,10 @@ def connections(workspace):
 
 
 def end_sessions(admin):
-    """What a restart of the server, or a pooler, does to connections."""
+    """What a restart of the server, or a pooler, does to connections. To this run's only."""
     admin.execute(
-        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'episteme'"
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = %s",
+        (SESSIONS,),
     )
 
 
@@ -127,7 +128,7 @@ def test_a_process_with_many_threads_makes_do_with_a_few_connections(workspace, 
     def look():
         while not done.is_set():
             most[0] = max(most[0], admin.execute(
-                "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'episteme'"
+                "SELECT count(*) FROM pg_stat_activity WHERE application_name = %s", (SESSIONS,)
             ).fetchone()[0])
 
     def register(number):

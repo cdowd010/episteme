@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from copy import copy
 import json
 import random
 import sqlite3
@@ -13,8 +14,11 @@ import episteme as ep
 from episteme.adapters.storage import open_storage
 from episteme.client import SaveConflictError, Workspace
 from episteme.epistemic.errors import TransactionConflictError
+from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.history import graph_state
+from episteme.epistemic.model import Assumption, Hypothesis
 from episteme.epistemic.overview import FINDINGS, LISTS, overview_of
+from episteme.epistemic.types import AssumptionType
 
 from storages import DATABASES, keep_in, setting
 
@@ -323,6 +327,25 @@ def test_many_records_with_unusual_text_are_stored_as_they_are(workspace):
     assert Workspace(workspace).repo.check() == []
 
 
+def test_a_large_graph_can_be_stored_over_another(workspace):
+    """In bulk, what is replaced still ends before what replaces it begins."""
+    repo = Workspace(workspace).repo
+    graph = EpistemicGraph()
+    for i in range(700):
+        graph = graph.register_assumption(Assumption(f"A-{i}", "a", AssumptionType.EMPIRICAL))
+        graph = graph.register_hypothesis(Hypothesis(f"H-{i}", "h", assumptions={f"A-{i}"}))
+    for statement in ("first", "second"):
+        for i in range(0, 700, 1 if statement == "second" else 7):
+            changed = copy(graph.hypotheses[f"H-{i}"])
+            changed.statement, changed.assumptions = statement, {f"A-{699 - i}"}
+            graph = graph.update_hypothesis(changed)
+        repo.save(graph)
+        stored = Workspace(workspace).repo.load()
+        assert noted(stored) == noted(graph)
+        assert {k: {**f, "sequence": None} for k, f in graph_state(stored).items()} \
+            == {k: {**f, "sequence": None} for k, f in graph_state(graph).items()}
+
+
 def test_a_session_notices_that_the_database_was_set_back_to_a_backup(workspace):
     """What it has read is no longer there, although nothing newer has touched it."""
     def replace(repo, log):
@@ -395,11 +418,11 @@ def test_a_change_made_past_episteme_is_reported(folder):
     connection = sqlite3.connect(folder / "project" / "data" / "episteme.db")
     connection.execute("UPDATE records SET body = replace(body, 'as it was', 'edited')")
     connection.commit()
-    assert any("outside Episteme" in f.message for f in ep.connect(workspace=folder).validate())
+    assert any("outside Episteme" in f.message for f in ep.connect(workspace=folder).validate(thorough=True))
     connection.execute("UPDATE log SET entry = replace(entry, 'as it was', 'edited')")
     connection.commit()
     connection.close()
-    assert any("altered" in f.message for f in ep.connect(workspace=folder).validate())
+    assert any("altered" in f.message for f in ep.connect(workspace=folder).validate(thorough=True))
 
 
 # ── Moving, and putting things right ──────────────────────────────
