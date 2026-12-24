@@ -1,9 +1,7 @@
 """The brief: where a project stands, in what someone arriving needs first."""
 from __future__ import annotations
 
-import time
-
-import pytest
+from datetime import datetime, timedelta
 
 import episteme as ep
 from episteme.epistemic.graph import EpistemicGraph
@@ -109,18 +107,14 @@ def test_long_sections_say_how_many_they_left_out():
     assert len(data["awaiting_evidence"]) == 5 and data["more_awaiting_evidence"] == 7
 
 
-@pytest.fixture
-def five_hours_behind(monkeypatch):
-    monkeypatch.setenv("TZ", "EST+5")
-    time.tzset()
-    yield
-    monkeypatch.undo()
-    time.tzset()
-
-
-def test_recent_changes_say_what_who_and_when_in_local_time(five_hours_behind):
-    recent = [{"when": "2026-12-23T10:15:42+00:00", "who": "ana", "operation": "update_prediction",
-               "id": "P-1"}, {"operation": "restore_snapshot"}]
+def test_recent_changes_say_what_who_and_when_in_local_time():
+    when = "2026-12-23T10:15:42+05:00"
+    recent = [{"when": when, "who": "ana", "operation": "update_prediction", "id": "P-1"},
+              {"operation": "restore_snapshot"}]
     first, second = sections(brief(EpistemicGraph(), recent=recent))["Recent changes"].lines
-    assert (first.id, first.text, first.detail) == ("P-1", "update prediction", "2026-12-23 05:15 ana")
+    local = datetime.fromisoformat(when).astimezone()
+    assert (first.id, first.text, first.detail) == (
+        "P-1", "update prediction", f"{local:%Y-%m-%d %H:%M} ana")
+    if local.utcoffset() != timedelta(hours=5):
+        assert not first.detail.startswith("2026-12-23 10:15")
     assert (second.id, second.text, second.detail) == ("", "restore snapshot", "")
