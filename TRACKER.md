@@ -366,7 +366,7 @@ kernel and architecture already support this; these are additive extensions.
 - [x] `list`, `search` and `history` look up what they show. Over MCP, long lists are cut and say so
 - [x] A PostgreSQL adapter, as `episteme-research[postgres]`, with connections held only while in use
 - [x] Tests: the same random sessions on files, SQLite and PostgreSQL have the same outcomes, notes and answers. CI runs everything on PostgreSQL 15 and 18
-- [x] `benchmarks/many_agents.py` -- a load test: thousands of simulated agents on 300,000 entries, with the numbers in the README. It checks that everything reported as saved is there exactly once
+- [x] `benchmarks/many_agents.py` -- a load test: thousands of simulated agents on 300,000 entries, with the numbers in `docs/storage.md`. It checks that everything reported as saved is there exactly once
 - [ ] Try it through a pooler (PgBouncer). It is written to work with one, since nothing depends on getting the same connection again
 
 ---

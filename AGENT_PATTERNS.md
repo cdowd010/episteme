@@ -69,7 +69,7 @@ What remains possible is not to mention a run at all. Episteme cannot see that. 
 
 ### Many agents at once
 
-A few agents can share a project that is kept in files. For hundreds or thousands, keep the record in a database: `episteme move sqlite` if they all run on one computer, `episteme move 'postgresql://...'` if they do not. The [README](https://github.com/cdowd010/episteme/blob/main/README.md#where-the-record-is-kept) says how far each goes. Nothing changes for the agents. What to know when you deploy them:
+A few agents can share a project that is kept in files. For hundreds or thousands, keep the record in a database: `episteme move sqlite` if they all run on one computer, `episteme move 'postgresql://...'` if they do not. [Where the record is kept](docs/storage.md) says how far each goes. Nothing changes for the agents. What to know when you deploy them:
 
 - **One server for each agent, each with its own `--agent-id`.** The servers share nothing but the database, so they can run anywhere that reaches it.
 - **Leave out `id` when registering.** The database hands out the next one, and never the same one twice.

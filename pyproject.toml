@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "episteme-research"
 dynamic = ["version"]
-description = "Track the reasoning behind research: hypotheses, assumptions, predictions and evidence, in a graph that is checked for consistency"
+description = "Tracks what you predicted, what you ran and what you concluded, and tells you when they don't add up"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
@@ -68,6 +68,7 @@ only-include = [
     ".claude-plugin",
     "plugins",
     "server.json",
+    "docs",
     "AGENT_PATTERNS.md",
     "ATTRIBUTION.md",
     "EXAMPLES.md",

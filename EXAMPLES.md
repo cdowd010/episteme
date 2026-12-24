@@ -2,7 +2,7 @@
 
 This document shows how research is recorded in the epistemic graph through the gateway: what each payload looks like, in which order things are registered, and what the graph does in response. The typed Python helpers (`client.register_hypothesis(...)`) and the MCP tools lead to the same gateway calls.
 
-Read this alongside [README.md](README.md). The README explains *what* each piece is; these examples show *how they assemble*.
+Read this alongside the [guide](docs/guide.md). The guide explains *what* each piece is; these examples show *how they assemble*.
 
 Every Python block here is executed by the test suite (`tests/test_docs.py`), and each `# → ok`, `# → error` and `# → BLOCKED` is checked against what the gateway really returns.
 

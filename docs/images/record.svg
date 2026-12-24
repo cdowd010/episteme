@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 318" role="img" aria-labelledby="title about">
+  <title id="title">A prediction, its result, and a verdict that does not fit them</title>
+  <desc id="about">Before the experiment: the hypothesis that data augmentation helps the model generalise, and the prediction that test accuracy will be above 0.92. After it: the result, 0.914, and the verdict "confirmed", because it was close enough. A red line joins the verdict and the prediction: observed 0.914 is outside the predicted &gt; 0.92.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1f2328 }
+    .page { fill: #f6f8fa; stroke: #d1d9e0 }
+    .card { fill: #ffffff; stroke: #d1d9e0 }
+    .kind { font-size: 12.5px; font-weight: 600; letter-spacing: 1.1px; fill: #59636e }
+    .when { font-size: 14px; fill: #59636e }
+    .text { font-size: 16px }
+    .big { font-size: 27px; font-weight: 600 }
+    .line { fill: none; stroke: #9aa4af; stroke-width: 1.5 }
+    .tip { fill: #9aa4af }
+    .run { stroke: #9aa4af; stroke-width: 1.5; stroke-dasharray: 3 5 }
+    .wrong { fill: none; stroke: #cf222e; stroke-width: 2 }
+    .wrongcard { stroke: #cf222e; stroke-width: 2 }
+    .wrongtext { fill: #cf222e }
+    .label { fill: #cf222e }
+    .labeltext { font-size: 16px; font-weight: 600; fill: #ffffff }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #f0f6fc }
+      .page { fill: #151b23; stroke: #3d444d }
+      .card { fill: #0d1117; stroke: #3d444d }
+      .kind, .when { fill: #9198a1 }
+      .line, .run { stroke: #656c76 }
+      .tip { fill: #656c76 }
+      .wrong, .wrongcard { stroke: #f85149 }
+      .wrongtext { fill: #ff7b72 }
+      .label { fill: #b62324 }
+    }
+  </style>
+  <rect class="page" x="0.5" y="0.5" width="959" height="317" rx="10"/>
+
+  <text class="when" x="244" y="38" text-anchor="middle">before the experiment</text>
+  <text class="when" x="716" y="38" text-anchor="middle">after the experiment</text>
+  <line class="run" x1="480" y1="22" x2="480" y2="212"/>
+
+  <rect class="card" x="26" y="60" width="200" height="132" rx="8"/>
+  <text class="kind" x="44" y="88">HYPOTHESIS</text>
+  <text class="text" x="44" y="119">Data augmentation</text>
+  <text class="text" x="44" y="142">helps the model</text>
+  <text class="text" x="44" y="165">generalise</text>
+
+  <rect class="card" x="262" y="60" width="200" height="132" rx="8"/>
+  <text class="kind" x="280" y="88">PREDICTION</text>
+  <text class="text" x="280" y="119">Test accuracy</text>
+  <text class="big" x="280" y="163">&gt; 0.92</text>
+
+  <rect class="card" x="498" y="60" width="200" height="132" rx="8"/>
+  <text class="kind" x="516" y="88">RESULT</text>
+  <text class="text" x="516" y="119">Mean of 3 seeds</text>
+  <text class="big" x="516" y="163">0.914</text>
+
+  <rect class="card wrongcard" x="734" y="60" width="200" height="132" rx="8"/>
+  <text class="kind" x="752" y="88">VERDICT</text>
+  <text class="text" x="752" y="119">“Close enough”</text>
+  <text class="big wrongtext" x="752" y="163">confirmed</text>
+
+  <path class="line" d="M226 126 H254"/><path class="tip" d="M261 126 l-9 -5 v10 z"/>
+  <path class="line" d="M462 126 H490"/><path class="tip" d="M497 126 l-9 -5 v10 z"/>
+  <path class="line" d="M698 126 H726"/><path class="tip" d="M733 126 l-9 -5 v10 z"/>
+
+  <path class="wrong" d="M362 193 V254 Q362 264 372 264 H824 Q834 264 834 254 V193"/>
+  <rect class="label" x="393" y="243" width="410" height="42" rx="21"/>
+  <text class="labeltext" x="598" y="269.5" text-anchor="middle">observed 0.914 is outside the predicted &gt; 0.92</text>
+</svg>

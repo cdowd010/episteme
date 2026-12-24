@@ -86,10 +86,51 @@ def test_examples(code, tmp_path, monkeypatch, capsys):
     assert run(code, {"gateway": ep.connect().gateway}) or "connect(" in code
 
 
-@pytest.mark.parametrize("code", sections("README.md", "#{2,3}"))
-def test_readme(code, tmp_path, monkeypatch, capsys):
+def shown(name):
+    """Return the output that a document shows, with the spacing evened out."""
+    text = (ROOT / name).read_text(encoding="utf-8")
+    return [_evened(block) for block in re.findall(r"^```text\n(.*?)^```", text, re.S | re.M)]
+
+
+def _evened(text):
+    return " ".join(text.split())
+
+
+def test_the_readme_shows_what_really_happens(tmp_path, monkeypatch):
+    pytest.importorskip("click")
+    pytest.importorskip("rich")
+    from click.testing import CliRunner
+
+    from episteme.interfaces.cli.app import cli
+
+    workspace = tmp_path / "my-project"
+    workspace.mkdir()
+    monkeypatch.chdir(workspace)
+    monkeypatch.setenv("COLUMNS", "120")
+    assert CliRunner().invoke(cli, ["init"]).exit_code == 0
+    [example] = [example.values[0] for example in sections("README.md", "##")]
+    exec(compile(example, "README.md", "exec"), {})
+    refusal, status = shown("README.md")
+
+    assert _evened(CliRunner().invoke(cli, ["status"]).stdout).startswith(status)
+    with pytest.raises(ep.client.EpistemeClientError) as refused:
+        ep.connect(agent_id="claude", agent_rules=True).set_prediction(
+            "P-1", status="confirmed", observed=0.914,
+            adjudication_rationale={"text": "Close enough", "evidence_refs": ["O-1"]},
+        )
+    assert refused.value.message == refusal
+    picture = (ROOT / "docs" / "images" / "record.svg").read_text(encoding="utf-8")
+    assert "observed 0.914 is outside the predicted &gt; 0.92" in picture
+
+    after = ep.connect().set_prediction("P-1", status="refuted")
+    assert any("still upheld (H-1)" in finding.message for finding in after.findings)
+
+
+def test_the_guide_shows_what_really_happens(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    exec(compile(code, "README.md", "exec"), {})
+    [example] = [example.values[0] for example in sections("docs/guide.md", "##")]
+    exec(compile(example, "guide.md", "exec"), {})
+    assert [_evened(capsys.readouterr().out)] == shown("docs/guide.md")
 
 
 @pytest.mark.parametrize("code", sections("AGENT_PATTERNS.md", "##"))
@@ -99,7 +140,12 @@ def test_agent_patterns(code, tmp_path, monkeypatch):
     exec(compile(code, "AGENT_PATTERNS.md", "exec"), {})
 
 
-@pytest.mark.parametrize("name", ["README.md", "EXAMPLES.md", "AGENT_PATTERNS.md", "TRACKER.md"])
+DOCUMENTS = [
+    "README.md", "EXAMPLES.md", "AGENT_PATTERNS.md", "TRACKER.md", "docs/guide.md", "docs/storage.md",
+]
+
+
+@pytest.mark.parametrize("name", DOCUMENTS)
 def test_code_fences_are_closed(name):
     """An unclosed fence swallows the text after it."""
     opened = None
@@ -108,3 +154,30 @@ def test_code_fences_are_closed(name):
             assert opened is None or line.strip() == "```", f"{name}:{opened} is never closed"
             opened = number if opened is None else None
     assert opened is None, f"{name}:{opened} is never closed"
+
+
+def _anchors(path):
+    """Return what GitHub calls the headings of a document."""
+    headings = re.findall(r"^#+ (.*)$", path.read_text(encoding="utf-8"), re.M)
+    return {re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-") for heading in headings}
+
+
+@pytest.mark.parametrize("name", DOCUMENTS)
+def test_links_lead_somewhere(name):
+    """Links to files here, also those spelled out in full, as PyPI needs them."""
+    here = ROOT / name
+    missing = []
+    for link in re.findall(r"\]\(([^)\s]+)\)", here.read_text(encoding="utf-8")):
+        path, _, anchor = link.partition("#")
+        full = re.match(r"https://(?:github\.com|raw\.githubusercontent\.com)/cdowd010/episteme/(?:blob/)?main/(.*)", path)
+        if full:
+            target = ROOT / full[1]
+        elif "://" in path:
+            continue
+        else:
+            assert name != "README.md" or not path, f"PyPI cannot follow {link}"
+            target = here.parent / path if path else here
+        # The package has no benchmarks in it.
+        if not target.exists() and "benchmarks" not in path or anchor and anchor not in _anchors(target):
+            missing.append(link)
+    assert not missing
