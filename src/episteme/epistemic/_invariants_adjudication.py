@@ -9,7 +9,8 @@ that a decision is wrong, only what does not add up without an explanation.
 """
 from __future__ import annotations
 
-from .evidence import ADJUDICATED, as_number, changed_terms, cited_ids, deviation
+from .criteria import FAR, NEAR, observed_conflict, outcome
+from .evidence import ADJUDICATED, changed_terms, cited_ids, standing_observations
 from .model import Observation, Prediction
 from .ports import EpistemicGraphPort
 from .types import (
@@ -22,22 +23,14 @@ from .types import (
     Severity,
 )
 
-FAR = 3.0
-"""Distance, in combined uncertainties, beyond which numbers disagree."""
-
-NEAR = 2.0
-"""Distance, in combined uncertainties, within which numbers agree."""
-
-_ROUNDING = 0.01
-"""Relative difference allowed between an observation and a quoted value."""
-
 
 def validate_verdict_against_numbers(graph: EpistemicGraphPort) -> list[Finding]:
-    """Flag verdicts that the predicted and observed values speak against.
+    """Flag verdicts that what was observed speaks against.
 
-    Numbers are only compared when at least one of them has an uncertainty.
+    A range is compared with the observed value, and so are true and false.
+    Numbers are compared only when at least one of them has an uncertainty.
     There may be good reasons to decide otherwise, such as an asymmetric
-    error or a one-sided prediction, which is why this does not block.
+    error, which is why this does not block.
 
     Severity: WARNING.
 
@@ -45,32 +38,21 @@ def validate_verdict_against_numbers(graph: EpistemicGraphPort) -> list[Finding]
         graph: The epistemic graph to validate.
 
     Returns:
-        list[Finding]: One WARNING per confirmed prediction more than ``FAR``
-            uncertainties away from what was observed, per refuted one less
-            than ``NEAR`` away, and per yes-or-no prediction whose verdict is
-            the opposite of its outcome.
+        list[Finding]: One WARNING per confirmed prediction whose outcome
+            does not meet what it predicted, and per refuted one whose
+            outcome does (see ``criteria.outcome``).
     """
     findings: list[Finding] = []
     for pid, pred in graph.predictions.items():
         confirmed = pred.status == PredictionStatus.CONFIRMED
         if not confirmed and pred.status != PredictionStatus.REFUTED:
             continue
-        distance = deviation(pred)
-        if isinstance(pred.predicted, bool) and isinstance(pred.observed, bool):
-            contradicted = confirmed != (pred.predicted == pred.observed)
-            why = "are " + ("the same" if pred.predicted == pred.observed else "opposites")
-        elif distance is not None:
-            contradicted = distance > FAR if confirmed else distance < NEAR
-            why = f"are {distance:.1f} combined uncertainties apart"
-        else:
-            continue
-        if contradicted:
+        result = outcome(pred)
+        if result is not None and result.met is not None and result.met != confirmed:
             findings.append(Finding(
                 Severity.WARNING,
                 f"predictions/{pid}",
-                f"{pred.status.value} prediction, but predicted "
-                f"{_with_uncertainty(pred.predicted, pred.predicted_uncertainty)} and observed "
-                f"{_with_uncertainty(pred.observed, pred.observed_uncertainty)} {why}",
+                f"{pred.status.value} prediction, but {result.text}",
             ))
     return findings
 
@@ -78,41 +60,20 @@ def validate_verdict_against_numbers(graph: EpistemicGraphPort) -> list[Finding]
 def validate_observed_against_observations(graph: EpistemicGraphPort) -> list[Finding]:
     """Flag an ``observed`` value that the linked observations do not support.
 
-    ``observed`` is the value distilled from the observations, so it should
-    lie between the lowest and the highest of them, give or take their
-    uncertainties and rounding.
-
     Severity: WARNING.
 
     Args:
         graph: The epistemic graph to validate.
 
     Returns:
-        list[Finding]: One WARNING per prediction with such a value.
+        list[Finding]: One WARNING per prediction with such a value (see
+            ``criteria.observed_conflict``).
     """
-    findings: list[Finding] = []
-    for pid, pred in graph.predictions.items():
-        observed = as_number(pred.observed)
-        if observed is None:
-            continue
-        measured = [
-            (value, as_number(obs.uncertainty) or 0.0)
-            for obs in _standing_observations(graph, pred)
-            if (value := as_number(obs.value)) is not None
-        ]
-        if not measured:
-            continue
-        rounding = _ROUNDING * max(abs(value) for value, _ in measured)
-        low = min(value - uncertainty for value, uncertainty in measured) - rounding
-        high = max(value + uncertainty for value, uncertainty in measured) + rounding
-        if not low <= observed <= high:
-            values = ", ".join(f"{value}" for value in sorted(value for value, _ in measured))
-            findings.append(Finding(
-                Severity.WARNING,
-                f"predictions/{pid}",
-                f"observed is {pred.observed}, but the linked observations say {values}",
-            ))
-    return findings
+    return [
+        Finding(Severity.WARNING, f"predictions/{pid}", conflict)
+        for pid, pred in graph.predictions.items()
+        if (conflict := observed_conflict(graph, pred)) is not None
+    ]
 
 
 def validate_refutation_consequences(graph: EpistemicGraphPort) -> list[Finding]:
@@ -245,7 +206,7 @@ def validate_prediction_novelty(graph: EpistemicGraphPort) -> list[Finding]:
         if pred.evidence_kind != EvidenceKind.NOVEL_PREDICTION:
             continue
         earlier = sorted(
-            obs.id for obs in _standing_observations(graph, pred) if _preceded(obs, pred)
+            obs.id for obs in standing_observations(graph, pred) if _preceded(obs, pred)
         )
         if earlier:
             findings.append(Finding(
@@ -278,7 +239,7 @@ def validate_uncited_observations(graph: EpistemicGraphPort) -> list[Finding]:
             continue
         cited = cited_ids(rationale)
         ignored = sorted(
-            obs.id for obs in _standing_observations(graph, pred) if obs.id not in cited
+            obs.id for obs in standing_observations(graph, pred) if obs.id not in cited
         )
         if ignored:
             findings.append(Finding(
@@ -342,15 +303,6 @@ def validate_result_provenance(graph: EpistemicGraphPort) -> list[Finding]:
 # ── Private helpers ───────────────────────────────────────────────
 
 
-def _standing_observations(graph: EpistemicGraphPort, pred: Prediction) -> list[Observation]:
-    """Return the observations that bear on a prediction and are not retracted."""
-    return [
-        graph.observations[oid] for oid in sorted(pred.observations)
-        if oid in graph.observations
-        and graph.observations[oid].status != ObservationStatus.RETRACTED
-    ]
-
-
 def _holds(graph: EpistemicGraphPort, aid: str) -> bool:
     """Whether an assumption is still upheld."""
     assumption = graph.assumptions.get(aid)
@@ -367,10 +319,6 @@ def _preceded(obs: Observation, pred: Prediction) -> bool:
         pred.sequence is not None and obs.sequence is not None
         and obs.sequence < pred.sequence
     )
-
-
-def _with_uncertainty(value: object, uncertainty: object) -> str:
-    return f"{value}" if uncertainty is None else f"{value} ± {uncertainty}"
 
 
 def _brief(value: object) -> str:

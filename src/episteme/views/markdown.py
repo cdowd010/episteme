@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 import json
 
 from ..epistemic.codec import serialize_value
+from ..epistemic.criteria import describe_predicted
 from ..epistemic.model import Hypothesis
 from ..epistemic.ports import Artifact, EpistemicGraphPort, GraphValidator
 from ..epistemic.types import HypothesisId
@@ -84,7 +85,7 @@ _COLUMNS: dict[str, dict[str, Callable]] = {
     "predictions": {
         "ID": lambda p: _text(p.id),
         "Observable": lambda p: _text(p.observable),
-        "Predicted": lambda p: _measured(p.predicted, p.predicted_uncertainty),
+        "Predicted": lambda p: _text(describe_predicted(p.predicted, p.predicted_uncertainty)),
         "Observed": lambda p: (
             _text(p.observed_bound) if p.observed is None
             else _measured(p.observed, p.observed_uncertainty)

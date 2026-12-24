@@ -18,7 +18,9 @@ from typing import TYPE_CHECKING
 from .codec import content_hash, serialize_value
 from .errors import BrokenReferenceError
 from .model import AdjudicationRationale, Analysis, Observation, Parameter, Prediction
-from .types import ConfidenceTier, EvidenceKind, ParameterId, PredictionStatus
+from .types import (
+    ConfidenceTier, EvidenceKind, ObservationStatus, ParameterId, PredictionStatus,
+)
 
 if TYPE_CHECKING:
     from .ports import EpistemicGraphPort
@@ -245,6 +247,25 @@ def deviation(prediction: Prediction) -> float | None:
     return abs(predicted - observed) / uncertainty
 
 
+def standing_observations(
+    graph: EpistemicGraphPort, prediction: Prediction
+) -> list[Observation]:
+    """Return the observations that bear on a prediction and are not retracted.
+
+    Args:
+        graph: The graph holding the observations.
+        prediction: The prediction.
+
+    Returns:
+        list[Observation]: Sorted by ID.
+    """
+    return [
+        graph.observations[oid] for oid in sorted(prediction.observations)
+        if oid in graph.observations
+        and graph.observations[oid].status != ObservationStatus.RETRACTED
+    ]
+
+
 def as_number(value: object) -> float | None:
     """Return a value as a number, or ``None`` if it is not a finite one.
 
@@ -363,4 +384,5 @@ __all__ = [
     "pin_evidence",
     "prediction_terms",
     "stale_parameters",
+    "standing_observations",
 ]

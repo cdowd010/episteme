@@ -35,6 +35,7 @@ from .naming import next_id
 from .schema import describe_queries, describe_resource
 from .search import search
 from .validate import mark_accepted
+from ..epistemic.criteria import read_predicted
 from ..epistemic.codec import (
     build_entity,
     content_hash,
@@ -84,6 +85,8 @@ class _Step:
         message: Success message.
         invalidates: Whether it moved an entity into one of its resource's
             ``invalidating_statuses``.
+        note: Something the caller should know about how the input was
+            read, or ``None``.
     """
 
     mutation: Mutation
@@ -95,6 +98,7 @@ class _Step:
     entity: Mapping[str, object]
     message: str
     invalidates: bool = False
+    note: str | None = None
 
 
 @dataclass(frozen=True)
@@ -726,9 +730,8 @@ class Gateway:
             step = self._step(self._graph, mutation)
         except _Rejected as exc:
             return self._error_result(exc.message, findings=exc.findings)
-        return self._commit(
-            [step], dry_run, message=step.message, data={"resource": step.entity}
-        )
+        message = step.message + (f"; {step.note}" if step.note else "")
+        return self._commit([step], dry_run, message=message, data={"resource": step.entity})
 
     def _apply_all(self, mutations: list[Mutation], dry_run: bool) -> GatewayResult:
         """Run several mutations through the shared commit path, as one."""
@@ -750,9 +753,9 @@ class Gateway:
             {"resource_type": step.mutation.resource, "resource": step.entity}
             for step in steps
         ]
-        return self._commit(
-            steps, dry_run, message=f"Applied {len(steps)} mutation(s)", data={"items": items}
-        )
+        notes = [f"{step.identifier}: {step.note}" for step in steps if step.note]
+        message = "; ".join([f"Applied {len(steps)} mutation(s)", *notes])
+        return self._commit(steps, dry_run, message=message, data={"items": items})
 
     def _step(self, graph: EpistemicGraphPort, mutation: Mutation) -> _Step:
         """Work out the effect of one mutation on a graph.
@@ -791,6 +794,10 @@ class Gateway:
             taken = getattr(graph, spec.collection_attr)
             named = {**mutation.payload, "id": next_id(taken, spec.id_prefix)}
             mutation = replace(mutation, payload=named)
+        note = None
+        if resource == "prediction":
+            read, note = _read_prediction(mutation.payload, {})
+            mutation = replace(mutation, payload=read)
         self._require_valid_payload(resource, mutation.payload)
         entity = self._build(resource, mutation.payload)
         self._stamp_author(entity, spec, mutation.payload, registering=True)
@@ -802,6 +809,7 @@ class Gateway:
             operation=f"register_{resource}",
             identifier=entity.id,
             message=f"Registered {resource} {entity.id!r}",
+            note=note,
         )
 
     def _step_set(
@@ -815,9 +823,13 @@ class Gateway:
                 f"Cannot change the id of {resource} {identifier!r}: "
                 f"other entities refer to it. Register a new one instead"
             )
+        current = entity_to_dict(entity)
+        note = None
+        if resource == "prediction":
+            changes, note = _read_prediction(changes, current)
+            mutation = replace(mutation, payload=changes)
         self._require_valid_payload(resource, changes, partial=True)
 
-        current = entity_to_dict(entity)
         for field_name, date_field in spec.change_stamps.items():
             if (
                 date_field not in changes
@@ -833,6 +845,7 @@ class Gateway:
             identifier=identifier,
             message=f"Updated {resource} {identifier!r}",
             before={name: current[name] for name in changes},
+            note=note,
         )
 
     def _step_transition(
@@ -920,6 +933,7 @@ class Gateway:
         identifier: str,
         message: str,
         before: Mapping[str, object] | None = None,
+        note: str | None = None,
     ) -> _Step:
         """Assemble a step whose entity is still in the graph afterwards."""
         entity = entity_to_dict(self._require_entity(graph, mutation.resource, identifier))
@@ -936,6 +950,7 @@ class Gateway:
             entity=entity,
             message=message,
             invalidates=status in invalidating and before.get("status", status) != status,
+            note=note,
         )
 
     def _commit(
@@ -1235,6 +1250,40 @@ def _told(
             "transaction_id": entry["transaction_id"],
         })
     return items
+
+
+def _read_prediction(
+    payload: Mapping[str, object], current: Mapping[str, object]
+) -> tuple[dict[str, object], str | None]:
+    """Put what a prediction claims into the form in which it is stored.
+
+    Text such as ``"< 0.03"`` becomes a range, and ``"0.15 ± 0.01"`` a number
+    with its uncertainty (see ``criteria.read_predicted``).
+
+    Returns:
+        tuple: The payload as it is to be applied, and a note on how the
+            claim was read, if there is anything to say.
+
+    Raises:
+        _Rejected: If the claim is malformed, such as an empty range.
+    """
+    if "predicted" not in payload and "predicted_uncertainty" not in payload:
+        return dict(payload), None
+    value = payload["predicted"] if "predicted" in payload else current.get("predicted")
+    uncertainty = (
+        payload["predicted_uncertainty"] if "predicted_uncertainty" in payload
+        else current.get("predicted_uncertainty")
+    )
+    try:
+        reading = read_predicted(value, uncertainty)
+    except ValueError as exc:
+        raise _Rejected(str(exc)) from exc
+    read = dict(payload)
+    if "predicted" in payload or reading.predicted != value:
+        read["predicted"] = reading.predicted
+    if "predicted_uncertainty" in payload or reading.uncertainty != uncertainty:
+        read["predicted_uncertainty"] = reading.uncertainty
+    return read, reading.note if "predicted" in payload else None
 
 
 def _without_acceptances(

@@ -33,6 +33,7 @@ from ...controlplane.prose import sync_prose, verify_prose_sync
 from ...controlplane.render import render_all
 from ...controlplane.validate import ProjectValidator
 from ...epistemic.codec import reference_fields, serialize_value
+from ...epistemic.criteria import describe_predicted
 from ...epistemic.ports import EpistemicGraphPort
 from ...epistemic.types import Finding
 from ...views.evidence import describe_evidence, evidence_summary
@@ -621,6 +622,10 @@ def _print_entity(console: Console, graph: EpistemicGraphPort, item: Mapping[str
         if name in _LEFT_OUT or value in (None, [], {}):
             continue
         label = name.replace("_", " ")
+        if name == "predicted":
+            value = describe_predicted(value, fields.get("predicted_uncertainty"))
+        elif name == "predicted_uncertainty":
+            continue
         if name == "adjudication_rationale":
             cited = [ref.partition("@")[0] for ref in value["evidence_refs"]]
             value = f"{value['text']} (by {value['authored_by'] or 'nobody named'}, " \
@@ -640,8 +645,9 @@ def _print_entity(console: Console, graph: EpistemicGraphPort, item: Mapping[str
         for prediction in item["evidence"].predictions:
             console.print(Text(
                 f"  {prediction.id}  {prediction.status.value}: {prediction.observable}, "
-                f"predicted {_shown(serialize_value(prediction.predicted))}, "
+                f"predicted {prediction.claim}, "
                 f"observed {_shown(serialize_value(prediction.observed))}"
+                + ("" if prediction.outcome is None else f" ({prediction.outcome.text})")
             ))
     if item["findings"]:
         console.print(Text("Findings", "bold"))

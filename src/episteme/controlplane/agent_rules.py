@@ -14,6 +14,7 @@ from collections.abc import Mapping
 
 from ._gateway_catalog import RESOURCE_SPECS
 from ._gateway_results import Mutation
+from ..epistemic.criteria import observed_conflict, outcome
 from ..epistemic.evidence import (
     ADJUDICATED,
     changed_terms,
@@ -113,10 +114,12 @@ def _judge_prediction(
 def _judge_adjudication(
     graph: EpistemicGraphPort, old: Prediction | None, new: Prediction
 ) -> str | None:
-    """Object to a verdict without a reason, or without evidence behind it."""
+    """Object to a verdict without a reason or evidence, or against the outcome."""
     decided = old is None or old.status != new.status
     reasoned = old is None or old.adjudication_rationale != new.adjudication_rationale
-    if not decided and not reasoned:
+    remeasured = old is not None and (
+        old.observed, old.observed_uncertainty) != (new.observed, new.observed_uncertainty)
+    if not decided and not reasoned and not remeasured:
         return None
     rationale = new.adjudication_rationale
     if rationale is None or not rationale.text.strip() or (
@@ -139,7 +142,25 @@ def _judge_adjudication(
             f"No observation bears on {new.id} yet. Record one, with 'predictions' "
             f"naming it, before deciding"
         )
-    return None
+    conflict = observed_conflict(graph, new)
+    if conflict:
+        return f"'observed' has to agree with the observations on {new.id}: {conflict}"
+    return _against_outcome(new)
+
+
+def _against_outcome(prediction: Prediction) -> str | None:
+    """Object to a verdict that the prediction's own terms speak against."""
+    confirmed = prediction.status == PredictionStatus.CONFIRMED
+    if not confirmed and prediction.status != PredictionStatus.REFUTED:
+        return None
+    result = outcome(prediction)
+    if result is None or result.met is None or result.met == confirmed:
+        return None
+    instead = "refuted, or stressed if it is in tension rather than wrong" if confirmed else "confirmed"
+    return (
+        f"{prediction.id} cannot be {prediction.status.value}: {result.text}. "
+        f"Set it to {instead}"
+    )
 
 
 def _judge_observation(

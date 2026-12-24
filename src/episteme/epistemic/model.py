@@ -236,7 +236,13 @@ class Prediction:
     Attributes:
         id: Unique identifier (e.g. ``"P-001"``).
         observable: What is being measured or observed.
-        predicted: The predicted value or outcome (type varies).
+        predicted: What is predicted, in a form a verdict can be checked
+            against: a number (with ``predicted_uncertainty``), true or false,
+            or a range such as ``{"below": 0.03}``, ``{"at_least": 0.8}`` or
+            ``{"between": [0.1, 0.2]}`` (``below``/``above`` leave the bound
+            out, ``at_most``/``at_least`` take it in). Text such as
+            ``"< 0.03"`` or ``"0.15 ± 0.01"`` is read into these forms. Other
+            text is kept, but no verdict can be checked against it.
         status: Lifecycle state. ``PENDING``, ``CONFIRMED``, ``STRESSED``,
             ``REFUTED``, ``NOT_YET_TESTABLE``, or ``SUPERSEDED``.
             Defaults to ``PENDING``.

@@ -18,6 +18,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
+from ..epistemic.criteria import Outcome, describe_predicted, outcome
 from ..epistemic.evidence import stale_parameters
 from ..epistemic.model import Prediction
 from ..epistemic.ports import EpistemicGraphPort
@@ -73,6 +74,9 @@ class PredictionDetail:
         observed: The observed value (if any).
         independence_group: The line of evidence it belongs to, if stated.
         observations: Observations bearing on this prediction.
+        claim: What it predicts, as people write it, e.g. ``"< 0.03"``.
+        outcome: Whether what was observed meets the claim, where the two
+            can be compared.
     """
 
     id: PredictionId
@@ -84,6 +88,8 @@ class PredictionDetail:
     observed: object
     independence_group: IndependenceGroupId | None = None
     observations: list[ObservationDetail] = field(default_factory=list)
+    claim: str = ""
+    outcome: Outcome | None = None
 
 
 @dataclass
@@ -252,6 +258,8 @@ def evidence_summary(
                 for oid in sorted(pred.observations)
                 if (obs := graph.observations.get(oid)) is not None
             ],
+            claim=describe_predicted(pred.predicted, pred.predicted_uncertainty),
+            outcome=outcome(pred),
         )
         for pred in own
     ]
