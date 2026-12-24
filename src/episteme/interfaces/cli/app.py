@@ -37,6 +37,7 @@ from ...epistemic.codec import reference_fields, serialize_value
 from ...epistemic.criteria import describe_predicted
 from ...epistemic.ports import EpistemicGraphPort
 from ...epistemic.types import Finding
+from ...views.brief import brief, format_brief
 from ...views.evidence import describe_evidence, evidence_summary
 from ...views.health import (
     HealthReport,
@@ -147,20 +148,28 @@ def validate(workspace: Path, as_json: bool) -> None:
 
 
 @cli.command()
+@click.option("--counts", is_flag=True, help="How many of each kind of entity there are instead.")
 @_common_options
-def status(workspace: Path, as_json: bool) -> None:
-    """Summarize what the graph holds and where evidence is missing."""
+def status(counts: bool, workspace: Path, as_json: bool) -> None:
+    """Say where the project stands, and what is waiting to be done."""
     with _session(workspace) as client:
-        summary = format_status_dict(get_status(
-            client.gateway.graph,
-            project_name=workspace.resolve().name,
-            location=str(workspace.resolve()),
-            health_summary=summarize_findings(client.validate(include_accepted=True)).overall,
-        ))
+        if counts:
+            summary = format_status_dict(get_status(
+                client.gateway.graph,
+                project_name=workspace.resolve().name,
+                location=str(workspace.resolve()),
+                health_summary=summarize_findings(client.validate(include_accepted=True)).overall,
+            ))
+        else:
+            summary = format_brief(brief(
+                client.gateway.graph, client.validate(), client.history(limit=5).data,
+            ))
     if as_json:
         _print_json(summary)
-    else:
+    elif counts:
         _print_status(_console(), summary)
+    else:
+        _print_brief(_console(), workspace.resolve().name, summary)
 
 
 _KINDS = {
@@ -872,6 +881,37 @@ def _print_verdict(console: Console, report: HealthReport) -> None:
         console.print(Text(
             f"{report.accepted_count} more accepted: see 'episteme list acceptances'", "dim"
         ))
+
+
+def _print_brief(console: Console, name: str, summary: dict) -> None:
+    health = summary["health"]
+    console.print(Text.assemble((name, "bold"), "  ", (health, _STYLES[health])))
+    console.print(Text(summary["headline"]))
+    for title in _BRIEF_SECTIONS:
+        key = title.lower().replace(" ", "_")
+        if key not in summary:
+            continue
+        console.print()
+        console.print(Text(title, "bold"))
+        table = Table(box=None, show_header=False, pad_edge=False, padding=(0, 2, 0, 2))
+        table.add_column(no_wrap=True)
+        table.add_column(overflow="fold", ratio=3)
+        table.add_column(overflow="fold", ratio=2, style="dim")
+        for line in summary[key]:
+            style = _STYLES.get(line["id"], "")
+            table.add_row(Text(line["id"], style), Text(line["text"]), Text(line.get("detail", "")))
+        console.print(table)
+        if summary.get(f"more_{key}"):
+            console.print(Text(f"  and {summary[f'more_{key}']} more", "dim"))
+    if "awaiting_review" in summary:
+        console.print()
+        console.print(Text("'episteme review' goes through the verdicts that await review", "dim"))
+
+
+_BRIEF_SECTIONS = (
+    "Aims", "Hypotheses", "Awaiting a verdict", "Awaiting evidence", "Awaiting review",
+    "Problems", "Dead ends", "Recent changes",
+)
 
 
 def _print_status(console: Console, summary: dict) -> None:

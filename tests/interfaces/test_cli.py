@@ -85,12 +85,30 @@ def test_status_reports_but_does_not_judge(critical):
     assert "CRITICAL" in result.output
 
 
-def test_status_shows_counts_and_gaps(workspace):
-    text = run("status", workspace=workspace).output
+def test_status_counts_and_gaps(workspace):
+    text = run("status", "--counts", workspace=workspace).output
     assert "Quantitative hypotheses without a prediction: H-1" in text
     assert "Empirical assumptions without a falsifiable consequence: A-1" in text
-    metrics = json.loads(run("status", "--json", workspace=workspace).stdout)["metrics"]
+    metrics = json.loads(run("status", "--counts", "--json", workspace=workspace).stdout)["metrics"]
     assert (metrics["hypothesis_count"], metrics["assumption_count"]) == (1, 1)
+
+
+def test_status_says_where_the_project_stands(verdicts):
+    with ep.connect(workspace=verdicts, agent_id="ana", raise_on_error=True) as ana:
+        ana.register_prediction("P-3", "ECE on CIFAR-100", "0.04 ± 0.01", hypothesis_ids=["H-1"])
+        ana.register_dead_end("DE-1", "Mixup", "Made it worse")
+    text = run("status", workspace=verdicts).output
+    for expected in (
+        "WARNINGS", "1 hypothesis; 3 predictions: 2 confirmed, 1 pending; 2 verdicts await review.",
+        "Hypotheses", "H-1", "2 confirmed", "Awaiting evidence", "ECE on CIFAR-100: 0.04 ± 0.01",
+        "Awaiting review", "confirmed by ana", "Dead ends", "Mixup", "Recent changes",
+        "register dead end", "'episteme review' goes through",
+    ):
+        assert expected in text
+    assert "Aims" not in text and "Awaiting a verdict" not in text
+    data = json.loads(run("status", "--json", workspace=verdicts).stdout)
+    assert [line["id"] for line in data["awaiting_review"]] == ["P-1", "P-2"]
+    assert data["health"] == "WARNINGS" and "aims" not in data
 
 
 def test_text_in_brackets_is_printed_as_it_is(workspace):

@@ -193,6 +193,33 @@ def managed_fields(resource: str) -> dict[str, str]:
     }
 
 
+def wrap_lone_items(cls: type, payload: Mapping[str, object]) -> dict[str, object]:
+    """Put a lone string given for a list into a list of its own.
+
+    ``{"hypothesis_ids": "H-1"}`` means ``{"hypothesis_ids": ["H-1"]}``. The
+    fields of a nested record, such as a rationale's ``evidence_refs``, are
+    treated alike.
+
+    Args:
+        cls: The entity or record class the payload is for.
+        payload: Its fields, as given.
+
+    Returns:
+        dict[str, object]: The payload, with each such string in a list.
+    """
+    hints = get_type_hints(cls)
+    wrapped = dict(payload)
+    for name, value in payload.items():
+        annotation = hints.get(name)
+        if get_origin(annotation) in (Union, types.UnionType):
+            [annotation, *_] = [a for a in get_args(annotation) if a is not type(None)]
+        if isinstance(value, str) and get_origin(annotation) in (list, set, frozenset):
+            wrapped[name] = [value]
+        elif isinstance(value, Mapping) and is_dataclass(annotation):
+            wrapped[name] = wrap_lone_items(annotation, value)
+    return wrapped
+
+
 def normalize_payload(payload: Mapping[str, object]) -> dict[str, object]:
     """Convert mixed Python values to primitive transport values.
 

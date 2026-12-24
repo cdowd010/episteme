@@ -296,13 +296,11 @@ class TestGetStatus:
             project_name="Test Project",
             location="Lab A",
             health_summary="HEALTHY",
-            governance_session=3,
             extra={"note": "test"},
         )
         assert status.project_name == "Test Project"
         assert status.location == "Lab A"
         assert status.health_summary == "HEALTHY"
-        assert status.governance_session == 3
         assert status.extra == {"note": "test"}
 
     def test_extra_defaults_to_empty_dict(self, base_graph):

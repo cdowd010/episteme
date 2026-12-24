@@ -26,7 +26,7 @@ from ...views.evidence import describe_evidence, evidence_summary
 from ...views.health import (
     format_grouped, format_health_dict, summarize_findings,
 )
-from ...views.status import format_status_dict, get_status
+from ...views.brief import brief, format_brief
 
 _INSTRUCTIONS = """\
 Episteme keeps a research project's reasoning as a graph: hypotheses rest on \
@@ -34,8 +34,9 @@ assumptions, predictions follow from hypotheses, and observations bear on \
 predictions. It checks every change and says what is missing or inconsistent. \
 It does not run analyses.
 
-- Call `status` and `validate` to see where a project stands, and `search` to \
-find what is there already.
+- Start each session with `status`: the aims, the hypotheses and their \
+evidence, what awaits evidence, a verdict or a review, the problems, and what \
+changed lately. Call `search` to find what is there already.
 - Call `describe` with a resource before writing one, to learn its fields. \
 Leave out `id` to have the next free one assigned.
 - Replies leave out what is empty: a field that is not there has no value, and \
@@ -49,9 +50,14 @@ changed the same thing: read it again). Only "ok" was saved.
 further on.
 - Use `transition` for what turned out to be wrong, which keeps the history. \
 `remove` is only for entries made by mistake.
+- Write a prediction's `predicted` so that it can be checked: a range such as \
+"< 0.03" or "between 0.1 and 0.2", "0.15 ± 0.01", or true or false. Episteme \
+then says whether an outcome meets it, and refuses a verdict that it \
+contradicts.
 - Evidence fixes things. Once an observation bears on a prediction, neither its \
-value nor what the prediction claimed can be changed. Write down \
-`refutation_criteria` and uncertainties before that.\
+value nor what the prediction claimed can be changed.
+- A verdict you give on evidence that only you recorded awaits review by \
+someone else. Never review your own.\
 """
 
 _WRITING_INSTRUCTIONS = """
@@ -67,8 +73,8 @@ replacement with `supersedes`, or leave it as it is and raise it with a person.\
 _READ_ONLY_INSTRUCTIONS = """
 
 This server is read-only: your part is to review. Look for stale analyses, \
-predictions adjudicated by whoever recorded the evidence, and conclusions that \
-rest on untested assumptions. Report what you find to whoever can act on it.\
+verdicts that await review, and conclusions that rest on untested assumptions. \
+Report what you find to whoever can act on it.\
 """
 
 _READS = ToolAnnotations(read_only_hint=True, open_world_hint=False)
@@ -239,18 +245,16 @@ class _Tools:
         return self._call(summarized)
 
     def status(self) -> dict[str, Any]:
-        """Summarize the project: counts, prediction outcomes, and gaps in the evidence."""
+        """Say where the project stands. Call it first in every session.
+
+        The aims, hypotheses with their evidence, predictions awaiting
+        evidence or a verdict, verdicts awaiting review, problems, dead ends,
+        and recent changes. Each list shows the first few, and `more_...` says
+        how many more there are.
+        """
         def summarized(client: EpistemeClient) -> GatewayResult:
-            summary = get_status(
-                client.gateway.graph,
-                project_name=self._workspace.name,
-                location=str(self._workspace),
-                health_summary=summarize_findings(client.validate()).overall,
-            )
-            return GatewayResult(
-                "ok", False, f"Project is {summary.health_summary}",
-                data=format_status_dict(summary),
-            )
+            summary = brief(client.gateway.graph, client.validate(), client.history(limit=5).data)
+            return GatewayResult("ok", False, summary.headline, data=format_brief(summary))
         return self._session(summarized)
 
     def validate(
@@ -315,7 +319,9 @@ class _Tools:
         self,
         analysis_id: Annotated[str, Field(description="ID of the registered analysis you ran")],
         result: Annotated[Any, Field(description="What it returned, whether expected or not")],
-        description: Annotated[str, Field(description="What was observed, in words")],
+        description: Annotated[str | None, Field(
+            description="What was observed, in words. Leave out when giving `observations`"
+        )] = None,
         predictions: Annotated[list[str], Field(
             description="IDs of the predictions it bears on, for or against"
         )] = [],  # noqa: B006
@@ -326,6 +332,11 @@ class _Tools:
             description="Further observation fields, such as `uncertainty`, `methodology`, "
                         "`experiment`. `value` defaults to the result."
         )] = {},  # noqa: B006
+        observations: Annotated[list[dict[str, Any]], Field(
+            description="When the run measured several things: one entry each, with "
+                        "`description`, `value`, `predictions` and any other fields. "
+                        "In place of description, predictions, observation_id and observation."
+        )] = [],  # noqa: B006
         git_sha: Annotated[str | None, Field(description="Commit of the analysis code")] = None,
         result_date: Annotated[str | None, Field(
             description="When it ran (YYYY-MM-DD). Defaults to today."
@@ -334,13 +345,22 @@ class _Tools:
     ) -> dict[str, Any]:
         """Record that you ran an analysis, and what you observed. Do this for every run.
 
-        Stores the result on the analysis and registers a preliminary
-        observation, both or neither.
+        Stores the result on the analysis and registers preliminary
+        observations, all or none.
         """
-        fields = {
-            "id": observation_id, "description": description, "predictions": predictions,
-            **observation,
-        }
+        if observations:
+            if description or predictions or observation_id or observation:
+                return _envelope(_refused(
+                    "Give observations, or description and predictions for one, not both"
+                ))
+            fields: Any = observations
+        elif not description:
+            return _envelope(_refused("Say what was observed: give a description, or observations"))
+        else:
+            fields = {
+                "id": observation_id, "description": description, "predictions": predictions,
+                **observation,
+            }
         return self._write(
             lambda gateway: gateway.record_run(
                 analysis_id, result, fields,

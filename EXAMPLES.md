@@ -31,7 +31,7 @@ The calls have one form for every kind of entity:
 | `gateway.apply([...])` | Several changes as one: all or nothing |
 | `gateway.query(name, ...)` | Follow the graph's links |
 
-Each returns a `GatewayResult` with a `status`, a `message`, `findings` and `data`. Changes stay in memory until `client.save()`, which a `with ep.connect() as client:` block does for you.
+Each returns a `GatewayResult` with a `status`, a `message`, `findings` and `data`. Outside a `with` block each change is saved as it is made. In a `with ep.connect() as client:` block the changes are saved together when it ends, or not at all if something fails.
 
 **What the gateway does with every change:**
 1. The payload is checked: unknown fields, wrong values, missing fields, and broken references return `status="error"`.

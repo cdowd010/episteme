@@ -17,8 +17,9 @@ ResultData = TypeVar("ResultData")
 def listed(values: object) -> object:
     """Turn any iterable of IDs or labels into a list, for the payload.
 
-    A lone string is passed through for the gateway to reject. Splitting
-    ``"A-001"`` into characters would only produce a baffling error.
+    A lone string is passed through, and the gateway reads it as a list of
+    one. Splitting ``"A-001"`` into characters would only produce a baffling
+    error.
     """
     return values if values is None or isinstance(values, str) else list(values)
 

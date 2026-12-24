@@ -189,8 +189,9 @@ with ep.connect() as client:
         print(f"{f.severity.name}: [{f.source}] {f.message}")
 ```
 
-The graph is saved when the `with` block ends without an exception. Each call
-returns a result with the entity in `data`, and in `findings` what the change
+The changes in a `with` block are saved together when it ends, and not at all
+if it ends with an exception. Outside one, each change is saved as it is made,
+so nothing is lost to a forgotten `save()`. Each call returns a result with the entity in `data`, and in `findings` what the change
 newly gave rise to. A call that fails or is refused raises `EpistemeClientError`
 and says why. With `ep.connect(raise_on_error=False)` it returns a result with
 that `status` and `message` instead, which suits some notebooks.

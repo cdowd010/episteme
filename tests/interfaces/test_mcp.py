@@ -125,7 +125,9 @@ def test_reads(ran):
     assert ran.query(name="refutation_impact", params={"pid": "P-1"})["data"]["result"][
         "hypothesis_ids"] == ["H-1"]
     assert ran.evidence(hypothesis_id="H-1")["data"]["own"]["open"] == ["P-1"]
-    assert ran.status()["data"]["metrics"]["predictions"]["total"] == 1
+    status = ran.status()
+    assert status["message"] == "1 hypothesis; 1 prediction: 1 pending."
+    assert [line["id"] for line in status["data"]["awaiting_evidence"]] == ["P-1"]
 
 
 def test_list_can_be_kept_short(ran):
@@ -226,6 +228,30 @@ def test_a_run_is_recorded_together_with_its_observation(ran, tmp_path):
     assert observation.recorded_by == "bot-1"
     assert observation.predictions == {"P-1"}
     assert client.get_analysis("AN-1").data.last_result == 0.2
+
+
+def test_a_run_that_measured_several_things_records_each(ran, tmp_path):
+    ran.register(resource="prediction", fields={"id": "P-2", "observable": "acc", "predicted": "> 0.9"})
+    result = ran.record_run(analysis_id="AN-1", result={"loss": 0.2, "acc": 0.93}, observations=[
+        {"description": "loss", "value": 0.2, "uncertainty": 0.05, "predictions": "P-1"},
+        {"description": "accuracy", "value": 0.93, "predictions": ["P-2"]},
+    ])
+    assert result["status"] == "ok", result
+    assert result["data"] == {"ids": ["AN-1", "OBS-001", "OBS-002"]}
+    client = ep.connect(workspace=tmp_path)
+    assert client.get_prediction("P-1").data.observations == {"OBS-001"}
+    assert client.get_prediction("P-2").data.observations == {"OBS-002"}
+
+
+@pytest.mark.parametrize("arguments, says", [
+    ({}, "give a description, or observations"),
+    ({"description": "d", "observations": [{"description": "x", "value": 1}]}, "not both"),
+    ({"observations": [{"description": "x"}, {"description": "y", "value": 1}]}, "its own value"),
+])
+def test_a_run_says_what_it_needs(ran, arguments, says):
+    result = ran.record_run(analysis_id="AN-1", result=0.2, **arguments)
+    assert result["status"] == "error" and says in result["message"]
+    assert "last_result" not in ran.get(resource="analysis", id="AN-1")["data"]["resource"]
 
 
 def test_a_run_without_a_valid_observation_is_not_recorded(ran):

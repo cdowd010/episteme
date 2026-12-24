@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from datetime import date
 
 from ._gateway_catalog import QUERY_SPECS, RESOURCE_SPECS, ResourceSpec
@@ -45,6 +45,7 @@ from ..epistemic.codec import (
     normalize_payload,
     serialize_value,
     status_enum_type,
+    wrap_lone_items,
 )
 from ..epistemic.evidence import ADJUDICATED, parties, verdict_hash
 from ..epistemic.history import Changes, changes_between, visible_changes
@@ -351,37 +352,50 @@ class Gateway:
         self,
         analysis_id: str,
         result: object,
-        observation: Mapping[str, object],
+        observation: Mapping[str, object] | Iterable[Mapping[str, object]],
         *,
         git_sha: str | None = None,
         result_date: date | str | None = None,
         dry_run: bool = False,
     ) -> GatewayResult:
-        """Record an analysis result together with the observation it yields.
+        """Record an analysis result together with the observations it yields.
 
-        Both are recorded or neither is, so a run cannot be logged while its
+        All are recorded or none is, so a run cannot be logged while its
         outcome is quietly left out.
 
         Args:
             analysis_id: ID of the registered analysis that was run.
             result: The output value.
-            observation: Fields of the observation to register.
-                ``description`` is required. ``value`` defaults to
-                ``result``, ``date`` to the result date, ``source`` to a
-                reference to the analysis, and ``id`` to the next free one.
+            observation: Fields of the observation to register, or a list of
+                them when the run measured several things, each bearing on
+                its own predictions. ``description`` is required. ``value``
+                defaults to ``result`` when there is one observation,
+                ``date`` to the result date, ``source`` to a reference to the
+                analysis, and ``id`` to the next free one.
             git_sha: Git SHA of the analysis code that produced it.
             result_date: When it was produced. Defaults to today.
             dry_run: If ``True``, validate without mutating the graph.
 
         Returns:
             GatewayResult: As for ``apply``, with the analysis then the
-                observation in ``data["items"]``.
+                observations in ``data["items"]``.
         """
+        observations = [observation] if isinstance(observation, Mapping) else list(observation)
+        if not observations:
+            return self._error_result("A run yields at least one observation: what came out of it")
+        if len(observations) > 1 and any("value" not in item for item in observations):
+            return self._error_result(
+                "Give each observation its own value: with several, the result cannot stand "
+                "for all of them"
+            )
         recorded = self._result_mutation(analysis_id, result, git_sha, result_date)
         source = f"analysis:{analysis_id}" + (f"@{git_sha}" if git_sha else "")
         defaults = {"value": result, "date": recorded.payload["result_date"], "source": source}
         return self._apply_all(
-            [recorded, Mutation("register", "observation", payload={**defaults, **observation})],
+            [recorded, *(
+                Mutation("register", "observation", payload={**defaults, **item})
+                for item in observations
+            )],
             dry_run,
         )
 
@@ -814,6 +828,9 @@ class Gateway:
             raise _Rejected(f"Unknown verb: {mutation.verb!r} (use one of {', '.join(handlers)})")
         try:
             self.resolve_resource(mutation.resource)
+            if mutation.verb in ("register", "set") and isinstance(mutation.payload, Mapping):
+                lone = wrap_lone_items(get_entity_class(mutation.resource), mutation.payload)
+                mutation = replace(mutation, payload=lone)
             step = handler(graph, mutation, self._resource_spec(mutation.resource))
         except KeyError as exc:
             raise _Rejected(str(exc.args[0])) from exc
@@ -833,6 +850,12 @@ class Gateway:
             taken = getattr(graph, spec.collection_attr)
             named = {**mutation.payload, "id": next_id(taken, spec.id_prefix)}
             mutation = replace(mutation, payload=named)
+        today = {
+            f.name: date.today().isoformat() for f in fields(get_entity_class(resource))
+            if f.metadata.get("defaults_to") == "today" and mutation.payload.get(f.name) is None
+        }
+        if today:
+            mutation = replace(mutation, payload={**mutation.payload, **today})
         note = None
         if resource == "prediction":
             read, note = _read_prediction(mutation.payload, {})

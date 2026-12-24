@@ -89,7 +89,7 @@ class _EpistemeClientRegistryHelpers:
         self,
         id: str | None,
         title: str,
-        date: date | str,
+        date: date | str | None,
         summary: str,
         impact: str,
         status: DiscoveryStatus | str = DiscoveryStatus.NEW,
@@ -102,7 +102,7 @@ class _EpistemeClientRegistryHelpers:
         tags: Iterable[str] | None = None,
         dry_run: bool = False,
     ) -> ClientResult[Discovery]:
-        """Register a significant finding."""
+        """Register a significant finding. A ``date`` of ``None`` means today."""
         return self.register(
             "discovery",
             dry_run=dry_run,

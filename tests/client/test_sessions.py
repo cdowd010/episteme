@@ -107,11 +107,11 @@ def test_changes_to_different_things_combine(workspace):
 ])
 def test_incompatible_changes_are_refused_and_nothing_is_lost(workspace, theirs, ours, reason):
     one, two = ep.connect(workspace=workspace), ep.connect(workspace=workspace)
-    assert theirs(one).status == ours(two).status == "ok"
-    one.save()
-    held = two.gateway.graph
     with pytest.raises(ep.SaveConflictError, match=f"(?s){reason}"):
-        two.save()
+        with two:
+            assert ours(two).status == "ok"
+            assert theirs(one).status == "ok"     # saved straight away
+            held = two.gateway.graph
     assert ep.connect(workspace=workspace).gateway.graph == one.gateway.graph
     assert two.gateway.graph is held          # still there to look at
 
@@ -119,6 +119,47 @@ def test_incompatible_changes_are_refused_and_nothing_is_lost(workspace, theirs,
     assert two.gateway.graph == one.gateway.graph
     two.save()                                # nothing left over to save or log
     assert len(log_entries(workspace)) == 3
+
+
+@pytest.mark.parametrize("raise_on_error", [True, False])
+def test_a_change_that_cannot_be_combined_is_not_saved_and_the_session_catches_up(
+    workspace, raise_on_error
+):
+    one = ep.connect(workspace=workspace)
+    two = ep.connect(workspace=workspace, raise_on_error=raise_on_error)
+    one.set_hypothesis("H-1", notes="x")
+    if raise_on_error:
+        with pytest.raises(ep.SaveConflictError, match="changed notes.*Nothing was saved"):
+            two.set_hypothesis("H-1", notes="y")
+    else:
+        result = two.set_hypothesis("H-1", notes="y")
+        assert result.status == "conflict" and "Nothing was saved" in result.message
+    assert two.gateway.graph == one.gateway.graph
+    assert two.set_hypothesis("H-1", notes="z").status == "ok"
+    assert ep.connect(workspace=workspace).get_hypothesis("H-1").data.notes == "z"
+    assert len(log_entries(workspace)) == 4
+
+
+def test_each_change_outside_a_block_is_saved_as_it_is_made(workspace):
+    client = ep.connect(workspace=workspace, agent_id="ana")
+    client.register_hypothesis("H-2", "saved at once")
+    assert ep.connect(workspace=workspace).get_hypothesis("H-2").data.statement == "saved at once"
+    assert log_entries(workspace)[-1]["identifier"] == "H-2"
+    client.set_hypothesis("H-2", notes="n", dry_run=True)
+    client.list_hypotheses()
+    assert len(log_entries(workspace)) == 3
+
+
+def test_a_failed_block_leaves_nothing_for_a_later_change_to_save(workspace):
+    client = ep.connect(workspace=workspace)
+    with pytest.raises(RuntimeError):
+        with client:
+            client.set_hypothesis("H-1", notes="half done")
+            raise RuntimeError("script crashed")
+    client.register_hypothesis("H-2", "after")
+    stored = ep.connect(workspace=workspace)
+    assert stored.get_hypothesis("H-1").data.notes is None
+    assert stored.get_hypothesis("H-2").data.statement == "after"
 
 
 def test_own_successive_edits_are_not_a_conflict(workspace):
@@ -182,10 +223,13 @@ def test_loading_a_snapshot_never_discards_someone_elses_save(workspace):
     one, two = ep.connect(workspace=workspace), ep.connect(workspace=workspace)
     two.save_snapshot("start")
     one.register_hypothesis("H-2", "x")
-    one.save()
-    two.load_snapshot("start")
     with pytest.raises(ep.SaveConflictError, match="discard newer changes"):
-        two.save()
+        two.load_snapshot("start")
+    quiet = ep.connect(workspace=workspace, raise_on_error=False)
+    quiet.save_snapshot("start", overwrite=True)
+    one.register_hypothesis("H-3", "x")
+    with pytest.raises(ep.SaveConflictError, match="discard newer changes"):
+        quiet.load_snapshot("start")
 
 
 def test_snapshots_need_a_workspace():

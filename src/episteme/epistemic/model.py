@@ -48,13 +48,16 @@ BACKLINK = {"managed_by": "the graph, from the entities that link here"}
 """Field metadata marking a reverse link that only the graph may write."""
 
 SEQUENCE = {"managed_by": "the graph, when the entity is registered"}
+"""Field metadata marking the place of an entity in the order of registration."""
 
 REVIEWED = {
     "managed_by": "reviews: `episteme review`, or the review tool",
     "in_history": True,
 }
 """Metadata of a field that only a review writes, and that the history shows."""
-"""Field metadata marking the place of an entity in the order of registration."""
+
+TODAY = {"defaults_to": "today"}
+"""Metadata of a date that is today's unless one is given."""
 
 
 @dataclass
@@ -596,7 +599,7 @@ class Discovery:
     Attributes:
         id: Unique identifier (e.g. ``"D-001"``).
         title: Human-readable name for the discovery.
-        date: When the discovery was made or recorded.
+        date: When the discovery was made or recorded. Today, unless given.
         summary: Prose description of what was found.
         impact: Description of the discovery's significance.
         status: Progress state. ``NEW``, ``INTEGRATED``, or ``ARCHIVED``.
@@ -612,7 +615,7 @@ class Discovery:
     """
     id: DiscoveryId
     title: str
-    date: date
+    date: date = field(metadata=TODAY)
     summary: str
     impact: str
     status: DiscoveryStatus = DiscoveryStatus.NEW
@@ -796,7 +799,7 @@ class Observation:
         description: What was observed, in human-readable prose.
         value: The observed/measured value (numeric, string, or
             structured).
-        date: When the observation was made or recorded.
+        date: When the observation was made or recorded. Today, unless given.
         status: Lifecycle state ``PRELIMINARY``, ``VALIDATED``,
             ``DISPUTED``, or ``RETRACTED``.
         uncertainty: Statistical (random) measurement uncertainty, i.e.
@@ -834,7 +837,7 @@ class Observation:
     id: ObservationId
     description: str
     value: Any
-    date: date
+    date: date = field(metadata=TODAY)
     status: ObservationStatus = ObservationStatus.PRELIMINARY
     uncertainty: Any = None
     systematic_uncertainty: Any = None

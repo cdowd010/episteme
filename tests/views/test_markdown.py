@@ -48,8 +48,54 @@ def test_entities_are_sorted_by_id(client):
 
 def test_an_empty_graph_gives_pages_that_say_so():
     empty = pages(EpistemicGraph())
-    assert "None." in empty.pop("summary.md")
-    assert all("None recorded." in text for text in empty.values())
+    assert empty.pop("summary.md").endswith("# Summary\n\n0 hypotheses; 0 predictions.\n")
+    assert all(text.endswith("\n\nNothing recorded yet.\n") for text in empty.values())
+
+
+def test_pages_leave_out_what_has_nothing_in_it(client):
+    client.register_observation("O-1", "seen", 1)
+    evidence = pages(client.gateway.graph)["evidence.md"]
+    assert "## Observations" in evidence and "## Experiments" not in evidence
+    assert "None recorded" not in evidence
+
+
+def test_the_summary_tells_where_the_project_stands(client):
+    client.register_objective("OBJ-1", "Calibrated models", "goal", success_criteria="ECE < 0.03")
+    client.register_hypothesis("H-1", 'A "quoted" <claim> # here', objectives=["OBJ-1"])
+    client.register_hypothesis("H-2", "Derived", depends_on=["H-1"])
+    client.register_prediction("P-1", "ECE", "< 0.03", hypothesis_ids=["H-1"])
+    client.register_prediction("P-2", "accuracy", "> 0.9", hypothesis_ids=["H-1", "H-2"])
+    client.register_observation("O-1", "ECE", 0.02, predictions=["P-1"])
+    client.set_prediction("P-1", status="confirmed", observed=0.02, adjudication_rationale={
+        "text": "below", "evidence_refs": ["O-1"],
+    })
+    summary = pages(client.gateway.graph)["summary.md"]
+    headings = [line for line in summary.splitlines() if line.startswith("## ")]
+    assert headings == [
+        "## Aims", "## Hypotheses", "## Awaiting evidence", "## Recorded", "## Open findings",
+    ]
+    assert "2 hypotheses; 2 predictions: 1 confirmed, 1 pending." in summary
+    assert "- **H-1** A \"quoted\" &lt;claim> # here (1 confirmed, 1 open)" in summary
+    diagram = summary.partition("```mermaid\n")[2].partition("```")[0]
+    assert diagram.splitlines()[:6] == [
+        "flowchart LR",
+        '  n0["H-1: A #quot;quoted#quot; #lt;claim#gt; #35; here"]:::open',
+        '  n1["H-2: Derived"]:::open',
+        '  n2["P-1: ECE: #lt; 0.03<br/>confirmed"]:::confirmed',
+        '  n3["P-2: accuracy: #gt; 0.9<br/>pending"]:::open',
+        "  n0 -.-> n1",
+    ]
+    assert {"  n0 --> n2", "  n0 --> n3", "  n1 --> n3"} <= set(diagram.splitlines())
+    assert "<!--" not in diagram
+
+
+def test_a_diagram_too_large_to_read_is_left_out(client):
+    client.register_hypothesis("H-1", "h")
+    for number in range(40):
+        client.register_prediction(f"P-{number:02}", "x", 1, hypothesis_ids=["H-1"])
+    summary = pages(client.gateway.graph)["summary.md"]
+    assert "mermaid" not in summary
+    assert "There are 41 hypotheses and predictions: too many to draw here." in summary
 
 
 @pytest.mark.parametrize("text", [

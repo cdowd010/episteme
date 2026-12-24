@@ -18,6 +18,13 @@ def work(folder, who="ada"):
     return ep.connect(workspace=folder, agent_id=who, raise_on_error=True)
 
 
+def held(folder, who="ada"):
+    """A session whose changes wait for save(), as they do in a with block."""
+    client = work(folder, who)
+    client.__enter__()
+    return client
+
+
 @pytest.fixture
 def folder(tmp_path):
     with work(tmp_path) as client:
@@ -184,11 +191,12 @@ def test_changes_from_outside_can_be_undone(folder):
     assert client.get_hypothesis("H-1").data.statement == "first wording"
     [backup] = client.list_snapshots()
     client.load_snapshot(backup)
-    assert client.get_hypothesis("H-1").data.statement == "doctored"
-    other.set_assumption("A-1", notes="n")
-    other.save()    # notices that the file has been replaced since
+    assert work(folder).get_hypothesis("H-1").data.statement == "doctored"
+    other.set_assumption("A-1", notes="n")    # notices that the file has been replaced since
     assert problems(folder) == []
-    assert work(folder).get_hypothesis("H-1").data.statement == "first wording"
+    stored = work(folder)
+    assert stored.get_hypothesis("H-1").data.statement == "doctored"
+    assert stored.get_assumption("A-1").data.notes == "n"
 
 
 def test_an_unreadable_graph_can_be_rebuilt(folder):
@@ -222,7 +230,7 @@ def test_a_folder_that_cannot_be_written_to_can_be_checked(folder):
 
 
 def test_no_session_comes_between_saving_the_graph_and_the_log(folder, monkeypatch):
-    mine, theirs = work(folder), work(folder, "bob")
+    mine, theirs = held(folder), held(folder, "bob")
     mine.register_hypothesis("H-2", "mine")
     theirs.register_hypothesis("H-3", "theirs")
     save, other = JsonRepository.save_if_version, []
@@ -348,9 +356,8 @@ def test_nothing_is_saved_while_the_log_has_a_conflict(folder, git):
         lambda c: c.register_hypothesis("H-3", "theirs"), attributes="graph.json merge=union\n")
     assert "<<<<<<<" in data(folder, "transactions.jsonl").read_text()
     stored = data(folder, "graph.json").read_bytes()
-    open_session.register_hypothesis("H-9", "h")
     with pytest.raises(ValueError, match="episteme merge"):
-        open_session.save()
+        open_session.register_hypothesis("H-9", "h")
     assert data(folder, "graph.json").read_bytes() == stored
     Workspace(folder).merge()
     open_session.save()

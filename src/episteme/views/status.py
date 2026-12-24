@@ -28,8 +28,6 @@ class ProjectStatus:
         metrics: Full ``GraphMetrics`` snapshot.
         health_summary: One of ``"HEALTHY"``, ``"WARNINGS"``, or
             ``"CRITICAL"``.
-        governance_session: Current governance session number if
-            governance mode is enabled, otherwise ``None``.
         extra: Arbitrary additional metadata for extensibility.
     """
 
@@ -37,7 +35,6 @@ class ProjectStatus:
     location: str
     metrics: GraphMetrics
     health_summary: str
-    governance_session: int | None
     extra: dict[str, object] = field(default_factory=dict)
 
 
@@ -50,7 +47,6 @@ def get_status(
     project_name: str = "",
     location: str = "",
     health_summary: str = "",
-    governance_session: int | None = None,
     extra: Mapping[str, object] | None = None,
 ) -> ProjectStatus:
     """Build a full project status snapshot.
@@ -63,7 +59,6 @@ def get_status(
         project_name: Optional display name supplied by the caller.
         location: Optional deployment-specific location label.
         health_summary: Optional pre-computed health summary label.
-        governance_session: Optional governance session number.
         extra: Optional additional metadata.
 
     Returns:
@@ -75,7 +70,6 @@ def get_status(
         location=location,
         metrics=metrics,
         health_summary=health_summary,
-        governance_session=governance_session,
         extra=dict(extra) if extra is not None else {},
     )
 
@@ -100,7 +94,6 @@ def format_status_dict(status: ProjectStatus) -> dict:
         "project_name": status.project_name,
         "location": status.location,
         "health_summary": status.health_summary,
-        "governance_session": status.governance_session,
         "metrics": {
             "hypothesis_count": m.hypothesis_count,
             "assumption_count": m.assumption_count,

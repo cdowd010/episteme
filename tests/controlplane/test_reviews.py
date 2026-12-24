@@ -186,14 +186,12 @@ def test_the_history_shows_who_reviewed(decided):
     assert latest["changes"]["review"][1]["note"] == "Too few seeds"
 
 
-def test_reviews_made_at_the_same_time_as_a_new_verdict_conflict(decided):
+def test_a_review_of_a_verdict_that_changed_meanwhile_is_a_conflict(decided):
     ben, ana = connect(decided, "ben"), connect(decided, "ana")
     ana.set_prediction("P-1", status="stressed", stress_criteria="close to the line",
                        adjudication_rationale={"text": "close", "evidence_refs": ["O-1"]})
-    ana.save()
-    assert ben.review("P-1", agree=True).status == "ok"
-    with pytest.raises(ep.SaveConflictError):
-        ben.save()
+    result = ben.review("P-1", agree=True)
+    assert result.status == "conflict" and "status" in result.message
     assert connect(decided).get_prediction("P-1").data.review is None
 
 

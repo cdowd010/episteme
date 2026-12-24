@@ -312,7 +312,7 @@ class _EpistemeClientHypothesisHelpers:
         id: str | None,
         description: str,
         value: object,
-        date: date | str,
+        date: date | str | None = None,
         *,
         status: ObservationStatus | str = ObservationStatus.PRELIMINARY,
         uncertainty: object | None = None,
@@ -328,7 +328,7 @@ class _EpistemeClientHypothesisHelpers:
         recorded_by: str | None = None,
         dry_run: bool = False,
     ) -> ClientResult[Observation]:
-        """Register an empirical observation or measurement."""
+        """Register an empirical observation or measurement, made today unless dated."""
         return self.register(
             "observation",
             dry_run=dry_run,

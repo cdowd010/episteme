@@ -89,6 +89,8 @@ def _describe_fields(cls: type, references: dict[str, str]) -> dict[str, dict[st
             info["refers_to"] = references[f.name]
         if "managed_by" in f.metadata:
             info["managed_by"] = f.metadata["managed_by"]
+        elif "defaults_to" in f.metadata:
+            info["default"] = f.metadata["defaults_to"]
         elif f.default is MISSING and f.default_factory is MISSING:
             info["required"] = True
         elif f.default not in (MISSING, None):

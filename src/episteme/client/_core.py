@@ -41,6 +41,9 @@ class _EpistemeClientCore:
     operation fails or is blocked. With ``raise_on_error=False`` they return a
     result whatever the outcome.
 
+    Outside a ``with`` block, each change is saved as soon as it is made. In
+    one, the changes are saved together when it ends, or not at all.
+
     Args:
         gateway: The gateway holding the graph.
         repo: Where to save. Without one, the graph lives only in memory.
@@ -72,6 +75,7 @@ class _EpistemeClientCore:
         self._exclusive = exclusive
         self._raise_on_error = raise_on_error
         self._stored = gateway.graph
+        self._blocks = 0
 
     @property
     def gateway(self) -> Gateway:
@@ -84,7 +88,8 @@ class _EpistemeClientCore:
         """Persist this session's changes through the repository.
 
         A no-op when there are none, or no repository. Called automatically
-        when a ``with`` block ends without an exception.
+        when a ``with`` block ends without an exception, and after each change
+        made outside one.
 
         If another session has saved since this one loaded, the two sets of
         changes are combined, provided that they do not touch the same
@@ -138,13 +143,39 @@ class _EpistemeClientCore:
             self._transaction_log.discard()
 
     def __enter__(self):
+        self._blocks += 1
         return self
 
     def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
-        # A block that failed halfway is not saved: half a set of changes is
-        # worse than none, and the script can simply be run again.
+        self._blocks -= 1
         if exc_type is None:
             self.save()
+        elif self._repo is not None and not self._blocks:
+            # Half a set of changes is worse than none, and the script can
+            # simply be run again. Dropping them keeps a later change outside
+            # the block from saving them along with it.
+            self._gateway.adopt(self._stored)
+            if self._transaction_log is not None:
+                self._transaction_log.discard()
+
+    def _save_now(self, result: GatewayResult) -> GatewayResult:
+        """Outside a ``with`` block, save a change as soon as it is made."""
+        log = self._transaction_log
+        if self._blocks or self._repo is None or not (
+            self._gateway.unsaved or (log and log.pending)
+        ):
+            return result
+        try:
+            self.save()
+        except SaveConflictError as exc:
+            self.refresh()
+            message = f"{exc.message}. Nothing was saved: this session now holds what is stored"
+            if self._raise_on_error:
+                raise SaveConflictError(message, exc.findings) from None
+            return GatewayResult(
+                status="conflict", changed=False, message=message, findings=exc.findings,
+            )
+        return result
 
     # ── Snapshots ─────────────────────────────────────────────────
 
@@ -165,7 +196,8 @@ class _EpistemeClientCore:
         """Replace the current graph with a named snapshot.
 
         The graph being replaced is itself kept as a snapshot first, so this
-        can be undone. As with any other change, it is stored on ``save()``.
+        can be undone. As with any other change, in a ``with`` block it is
+        stored when the block ends.
 
         Args:
             label: Name of the snapshot to load.
@@ -181,6 +213,9 @@ class _EpistemeClientCore:
         backup = f"before-{label}-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%f}"
         store.save(backup, self._gateway.graph)
         self._gateway.restore(graph, label)
+        saved = self._save_now(GatewayResult(status="ok", changed=True, message=""))
+        if saved.status != "ok":
+            raise SaveConflictError(saved.message, saved.findings)
         return backup
 
     def list_snapshots(self) -> list[str]:
@@ -345,20 +380,30 @@ class _EpistemeClientCore:
         result: object,
         *,
         observation_id: str | None = None,
-        description: str,
+        description: str | None = None,
+        observations: Iterable[Mapping[str, object]] | None = None,
         git_sha: str | None = None,
         result_date: date | str | None = None,
         dry_run: bool = False,
         **observation: object,
     ) -> ClientResult[list[Any]]:
-        """Record an analysis result and the observation it yields, together.
+        """Record an analysis result and the observations it yields, together.
 
-        Either both are recorded or neither is. ``observation`` takes any
-        further observation fields, such as ``predictions`` or
-        ``uncertainty``. Its ``value`` defaults to ``result``. ``data`` is
-        the analysis followed by the observation.
+        Either all are recorded or none is. For one observation, give its
+        ``description``, and any further fields, such as ``predictions`` or
+        ``uncertainty``, as keywords. Its ``value`` defaults to ``result``.
+        When the run measured several things, give ``observations`` instead:
+        one mapping of fields each, with its own ``value``. ``data`` is the
+        analysis followed by the observations.
         """
-        fields = {"id": observation_id, "description": description, **observation}
+        if observations is not None:
+            if description is not None or observation_id is not None or observation:
+                raise TypeError("Give observations, or the fields of one observation, not both")
+            fields: object = [dict(item) for item in observations]
+        elif description is None:
+            raise TypeError("Say what was observed: give a description, or observations")
+        else:
+            fields = {"id": observation_id, "description": description, **observation}
         outcome = self._invoke_gateway(
             self._gateway.record_run, analysis_id, result, fields,
             git_sha=git_sha, result_date=result_date, dry_run=dry_run,
@@ -437,6 +482,8 @@ class _EpistemeClientCore:
                 changed=False,
                 message=f"Unexpected error: {exc}",
             )
+        if result.status == "ok":
+            result = self._save_now(result)
         if self._raise_on_error and result.status != "ok":
             self._raise(result)
         return result

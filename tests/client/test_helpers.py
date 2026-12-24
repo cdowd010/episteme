@@ -54,10 +54,18 @@ def test_fields_reach_the_entity(client):
     assert (observation.uncertainty, observation.experiment, observation.recorded_by) == (0.01, "EXP-1", "lab")
 
 
-def test_a_lone_string_is_not_split_into_characters():
-    client = ep.connect(graph=EpistemicGraph(), raise_on_error=False)
-    result = client.register_hypothesis("H-1", "x", assumptions="A-1")
-    assert result.message == "Invalid payload: assumptions: expected a list, got 'A-1'"
+def test_a_lone_id_is_read_as_a_list_of_one():
+    client = ep.connect(graph=EpistemicGraph(), raise_on_error=True)
+    client.register_assumption("A-1", "holds")
+    assert client.register_hypothesis("H-1", "x", assumptions="A-1").data.assumptions == {"A-1"}
+    client.register_prediction("P-1", "y", 1, hypothesis_ids="H-1")
+    client.register_observation("O-1", "y", 1, predictions="P-1")
+    decided = client.set_prediction("P-1", status="confirmed", observed=1, adjudication_rationale={
+        "text": "as predicted", "evidence_refs": "O-1",
+    })
+    [ref] = decided.data.adjudication_rationale.evidence_refs
+    assert ref.startswith("O-1@sha256:")
+    assert client.set_hypothesis("H-1", tags="core").data.tags == {"core"}
 
 
 def test_status_defaults(client):
@@ -76,6 +84,31 @@ def test_record_run_returns_typed_entities(client):
     assert not client.validate()
     client.set_parameter("PAR-1", value=2)
     assert any("stale" in f.message for f in client.validate())
+
+
+def test_a_run_can_record_several_observations(client):
+    client.register_analysis("AN-1")
+    client.register_prediction("P-1", "loss", "< 0.3")
+    analysis, loss, accuracy = client.record_run("AN-1", [0.2, 0.93], git_sha="abc", observations=[
+        {"id": "OBS-1", "description": "loss", "value": 0.2, "predictions": ["P-1"]},
+        {"description": "accuracy", "value": 0.93},
+    ]).data
+    assert analysis.last_result == [0.2, 0.93]
+    assert (loss.id, loss.value, loss.predictions, accuracy.value) == ("OBS-1", 0.2, {"P-1"}, 0.93)
+    assert loss.date == accuracy.date == analysis.last_result_date
+    assert loss.source == accuracy.source == "analysis:AN-1@abc"
+    with pytest.raises(TypeError, match="not both"):
+        client.record_run("AN-1", 1, description="d", observations=[{"description": "x"}])
+    with pytest.raises(TypeError, match="give a description"):
+        client.record_run("AN-1", 1)
+
+
+def test_dates_are_today_unless_given(client):
+    assert client.register_observation("OBS-1", "d", 1).data.date == date.today()
+    assert client.register_discovery("D-1", "t", None, "s", "i").data.date == date.today()
+    assert client.register_observation("OBS-2", "d", 1, "2026-05-01").data.date == date(2026, 5, 1)
+    described = client.gateway.describe("observation").data["fields"]["date"]
+    assert described["default"] == "today" and "required" not in described
 
 
 def test_record_analysis_result(client):

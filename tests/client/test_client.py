@@ -111,11 +111,19 @@ class TestLifecycle:
     def test_save_calls_repo(self):
         repo = MagicMock()
         repo.load.return_value = EpistemicGraph(version=3)
+        with connect(repo=repo) as client:
+            client.register_parameter("PAR-001", "threshold", 1)
+            saved = client.gateway.graph
+            repo.save_if_version.assert_not_called()
+        repo.save_if_version.assert_called_once_with(saved, 3)
+
+    def test_a_change_outside_a_block_is_saved_at_once(self):
+        repo = MagicMock()
+        repo.load.return_value = EpistemicGraph(version=3)
         client = connect(repo=repo)
         client.register_parameter("PAR-001", "threshold", 1)
-        saved = client.gateway.graph
-        client.save()
-        repo.save_if_version.assert_called_once_with(saved, 3)
+        [(graph, version)] = [call.args for call in repo.save_if_version.call_args_list]
+        assert "PAR-001" in graph.parameters and version == 3
 
     def test_save_without_changes_does_not_write(self):
         repo = MagicMock()
