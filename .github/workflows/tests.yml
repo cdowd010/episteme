@@ -35,6 +35,30 @@ jobs:
       - run: pip install -e ".[dev]" ${{ matrix.pins }}
       - run: pytest
 
+  postgresql:
+    name: PostgreSQL ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["15", "18"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.version }}
+        env:
+          POSTGRES_PASSWORD: throwaway
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install -e ".[dev,postgres]"
+      - run: pytest
+        env:
+          EPISTEME_TEST_POSTGRES: postgresql://postgres:throwaway@localhost:5432/postgres
+
   package:
     name: Package
     runs-on: ubuntu-latest
