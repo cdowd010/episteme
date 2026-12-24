@@ -67,6 +67,18 @@ An agent that works through Python instead of MCP is held to the same rules with
 
 What remains possible is not to mention a run at all. Episteme cannot see that. It can show an analysis that has no result, which is a good question for a reviewer to ask.
 
+### Many agents at once
+
+A few agents can share a project that is kept in files. For hundreds or thousands, keep the record in a database: `episteme move sqlite` if they all run on one computer, `episteme move 'postgresql://...'` if they do not. The [README](https://github.com/cdowd010/episteme/blob/main/README.md#where-the-record-is-kept) says how far each goes. Nothing changes for the agents. What to know when you deploy them:
+
+- **One server for each agent, each with its own `--agent-id`.** The servers share nothing but the database, so they can run anywhere that reaches it.
+- **Leave out `id` when registering.** The database hands out the next one, and never the same one twice.
+- **Most collisions sort themselves out.** If someone else saved in the meantime, the change is checked again on top of theirs and then saved. Only a change to the very thing that someone else has just changed comes back as a `conflict`. The agent should read it again, and decide whether it still wants the change.
+- **Let agents `search` before they register.** With so many at work, someone may have had the same idea. Dead ends turn up there too.
+- **Allow enough connections.** A server holds one only while it reads or saves, and for half a second after. With PostgreSQL, set `max_connections` to about a tenth of the number of agents if each does something every ten seconds, and never below 100. If they run out, calls wait up to a minute for a free one.
+
+Episteme does not start agents, or tell them what to work on. That is up to you, or to whatever runs them.
+
 ---
 
 ## Pattern 1: An Independent Reviewer
@@ -222,6 +234,6 @@ A policy might read: *supersede when the prediction was badly specified; retract
 
 One thing is beyond the reach of these checks: someone who rewrites both the log, from the altered entry on, and the graph to match. Keeping the latest entry's hash somewhere else closes that gap. Committing the project's data folder to git does it in passing.
 
-An agent with access to the files could go around the gateway and edit them. That is noticed, but not prevented. To prevent it, run the agent where it reaches only the MCP server.
+An agent with access to the files, or to the database's password, could go around the gateway and edit the record. That is noticed, but not prevented. To prevent it, run the agent where it reaches only the MCP server. With a database, `validate` over MCP reads the findings that were saved along with the record; `episteme validate` is what goes through the record and its log, so run that from time to time.
 
 An agent cannot settle such a difference, or merge branches, over MCP: `episteme reconcile` and `episteme merge` are commands for a person.

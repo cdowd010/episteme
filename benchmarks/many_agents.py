@@ -11,7 +11,8 @@ that everything that was reported as saved is there, exactly once.
 The agents are threads in a few processes on this computer, so their own work
 counts against it as well. Python runs one thread of a process at a time, so
 searches and reports, which take longer, are left to other processes: every
-real agent has its own. Use a database that holds nothing else you need.
+real agent has its own. With many agents, ``--processes 30`` keeps them from
+holding each other up. Use a database that holds nothing else you need.
 """
 from __future__ import annotations
 

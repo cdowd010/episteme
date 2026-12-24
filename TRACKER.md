@@ -9,10 +9,10 @@ raw dicts or JSON files. AI agents are first-class users through the same
 Gateway and invariant system.
 
 The target is met, and so are the milestones that followed it: interfaces,
-agency, documents, and in 0.2 claims that can be checked, reviews and a brief.
-0.3 is under way: a record of hundreds of thousands of entries in a database,
-with thousands of agents writing to it at once. What is left after that is
-under [Deferred](#deferred).
+agency, documents, in 0.2 claims that can be checked, reviews and a brief, and
+in 0.3 a record of hundreds of thousands of entries in a database, with
+thousands of agents writing to it at once. What is left after that is under
+[Deferred](#deferred).
 
 ---
 
@@ -223,7 +223,7 @@ kernel and architecture already support this; these are additive extensions.
 
 ### Concurrent Write Coordination
 
-- [x] `GraphRepository.save_if_version(graph, expected_version)` -- CAS-style save using existing `EpistemicGraph.version` field
+- [x] `GraphRepository.save_if_version(graph, expected_version)` -- CAS-style save using existing `EpistemicGraph.version` field (replaced by `transaction` in Milestone 13)
 - [x] Gateway-level merge on version conflict: unsaved changes are replayed on the newer graph, and refused if both sides changed the same thing
 
 ### Agent Interaction Patterns
@@ -331,7 +331,7 @@ kernel and architecture already support this; these are additive extensions.
 
 ---
 
-## Milestone 13: Toward 0.3 -- IN PROGRESS
+## Milestone 13: Very Large Records and Many Agents (0.3) -- COMPLETE
 
 > requires: everything above. A record of hundreds of thousands of entries in a
 > database, through the existing ports, with thousands of agents writing at once.
@@ -349,11 +349,25 @@ kernel and architecture already support this; these are additive extensions.
 ### Storage Named in Settings
 
 - [x] A save is a transaction on the store: it starts from what is stored by then, replays the session's changes, checks what they reach, and stores the graph and the log entries together or not at all (`GraphRepository.transaction`, replacing `save_if_version`)
-- [ ] Save only what changed, so that writes to different parts of the record never wait for each other
-- [ ] `storage = "..."` in `episteme.toml`, for `connect()`, the CLI and the MCP server. Adapters plug in by name
-- [ ] A SQLite adapter, built in
-- [ ] A PostgreSQL adapter, as `episteme-research[postgres]`. Backlinks are derived, and IDs are handed out without collisions
-- [ ] A load test: thousands of simulated agents on 300,000 entries in PostgreSQL, with the numbers in the README
+- [x] `storage = "..."` in `episteme.toml`, for `connect()`, the CLI and the MCP server, with `${NAME}` read from the environment. Adapters plug in by name, as entry points in the group `episteme.storage` (`adapters/storage.py`)
+- [x] `episteme move STORAGE` -- takes the record along with its log, and changes the setting
+- [x] JSON files keep working as before, and stay the default
+
+### Databases (`adapters/_sql.py`, `sqlite.py`, `postgres.py`)
+
+- [x] Records are kept by version. A session reads the record as of the version it started from, without holding a transaction or a connection open
+- [x] Records are fetched when something asks for them. What is about to be read is announced (`graph.expect`), so that a step fetches everything it needs in one trip
+- [x] `touched` lists what each version changed. A save looks up whether anything it has read is among what others changed since. If not, it stores its rows; if so, the session's changes are replayed on the newer record. After three times it waits its turn first, so that nobody starves
+- [x] Saves take turns, for the time it takes to look that up and to store the rows. PostgreSQL's serializable transactions were ruled out: they lock whole tables once a transaction has read a few dozen rows
+- [x] A save is reported once it is on disk. Many saves share one write to the disk
+- [x] IDs are handed out by a counter in the database, never twice. Links back are derived
+- [x] A check names the fields it reads (`:status`), and looks again only when one of them has changed
+- [x] `epistemic/overview.py` -- the findings and the lists of what is waiting are kept as notes, brought up to date by each save. `status` and `client.validate()` read them; `validate(thorough=True)` and `episteme validate` go through the record and the log. `CHECKS` goes up when a check changes, and a test says when that is due
+- [x] `list`, `search` and `history` look up what they show. Over MCP, long lists are cut and say so
+- [x] A PostgreSQL adapter, as `episteme-research[postgres]`, with connections held only while in use
+- [x] Tests: the same random sessions on files, SQLite and PostgreSQL have the same outcomes, notes and answers. CI runs everything on PostgreSQL 15 and 18
+- [x] `benchmarks/many_agents.py` -- a load test: thousands of simulated agents on 300,000 entries, with the numbers in the README. It checks that everything reported as saved is there exactly once
+- [ ] Try it through a pooler (PgBouncer). It is written to work with one, since nothing depends on getting the same connection again
 
 ---
 
