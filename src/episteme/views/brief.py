@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+import re
 
 from ..epistemic.codec import COLLECTIONS
 from ..epistemic.criteria import describe_predicted, outcome
@@ -254,10 +255,17 @@ def _awaiting_review(graph: EpistemicGraphPort, prediction: Prediction) -> Line:
     )
 
 
+_LISTED_APART = re.compile(r"awaits review by someone else$|^[^:]* objects( \(\S+\))?: ")
+"""What findings say that have a section of their own: open reviews and objections."""
+
+
 def _problems(findings: list[Finding]) -> list[Line]:
     """CRITICAL and WARNING findings, those that say the same thing together."""
     lines = []
-    for group in group_findings(f for f in findings if f.severity != Severity.INFO):
+    for group in group_findings(
+        f for f in findings
+        if f.severity != Severity.INFO and not _LISTED_APART.search(f.message)
+    ):
         where = [f.source.partition("/")[2] or f.source for f in group.findings]
         shown = ", ".join(where[:5]) + (f" and {len(where) - 5} more" if len(where) > 5 else "")
         lines.append(Line(group.severity.name, group.message, shown))

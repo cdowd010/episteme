@@ -147,6 +147,7 @@ def test_a_refutation_that_numbers_cannot_show_is_told_in_words():
 def test_open_objections_say_who_objects_to_what_and_who_has_to_answer():
     client = session()
     refuted(client, "P-1", "H-1")
+    refuted(client, "P-2", "H-1")
     ben = ep.connect(graph=client.gateway.graph, agent_id="ben", raise_on_error=True)
     ben.review("P-1", agree=False, note="The seeds were not independent")
     ben.review("H-1", agree=False, note="Nobody has defined calibration")
@@ -161,6 +162,11 @@ def test_open_objections_say_who_objects_to_what_and_who_has_to_answer():
         ("R-P-1", "ben objects to P-1: The seeds were not independent", "ana has not replied"),
     ]
     assert "2 open objections" in summary.headline
+    findings = [f for f in ben.validate() if f.severity == Severity.WARNING]
+    assert any(" objects " in f.message for f in findings)
+    assert any("awaits review" in f.message for f in findings)
+    shown = sections(brief(ben.gateway.graph, findings))["Problems"].lines
+    assert shown and not any("objects" in line.text or "awaits" in line.text for line in shown)
     ben.withdraw_review("R-H-1")
     assert "1 open objection." in brief(ben.gateway.graph).headline
 

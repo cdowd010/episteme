@@ -5,7 +5,8 @@
 fills an empty database with a record of about 300,000 entries, unless it has
 one already, and then lets 2,000 simulated agents work on it for half a
 minute. Each does what an agent on the MCP server does: it connects, makes one
-change or asks one question, and thinks before the next. At the end it checks
+change or asks one question, and thinks before the next. Whatever it registers
+is compared with what is there already, as the server does. At the end it checks
 that everything that was reported as saved is there, exactly once.
 
 The agents are threads in a few processes on this computer, so their own work
@@ -33,6 +34,8 @@ sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 import episteme as ep
 from episteme.adapters.storage import open_storage
 from episteme.adapters.transaction_log import chained, made_entry
+from episteme.controlplane.similar import similar
+from episteme.epistemic.codec import entity_to_dict
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.history import GENESIS, graph_state
 from episteme.epistemic.model import (
@@ -47,8 +50,14 @@ SHARES = {
 }
 
 
+WORDS = (
+    "yield catalyst pressure solvent anneal lattice spacing threshold cooling rate humidity "
+    "surface tension grain boundary drift noise sensor substrate coating thickness"
+).split()
+
 CHANGES = ("register", "edit")
 READERS = 3
+ATTEMPTS = 10
 
 
 def storage(url: str):
@@ -158,23 +167,46 @@ class Agent:
         self.made = 0
 
     def step(self) -> str:
-        """Do one thing, and return what it was."""
+        """Do one thing, and return what it was.
+
+        As on the MCP server, it is done again if someone else was given the
+        same ID at the same moment.
+        """
+        chance = self.chance.getstate()
+        for _ in range(ATTEMPTS - 1):
+            try:
+                return self.attempt()
+            except ep.SaveConflictError as exc:
+                if not exc.name_taken:
+                    raise
+                self.chance.setstate(chance)
+        return self.attempt()
+
+    def attempt(self) -> str:
         client = ep.connect(repo=self.repo, agent_id=self.name)
         move, self.made = self.chance.random(), self.made + 1
+        about = " ".join(self.chance.sample(WORDS, 3))
         if move < 0.40:
             client.register_observation(
-                None, f"run {self.made}", 1.0, predictions=[self.prediction], date="2026-02-01"
+                None, f"{about}, run {self.made}", 1.0, predictions=[self.prediction],
+                date="2026-02-01",
             )
             return "register an observation"
         if move < 0.60:
-            self.prediction = client.register_prediction(
-                None, "yield", 1.0, hypothesis_ids=[self.hypothesis], predicted_uncertainty=0.1
-            ).data.id
+            made = client.register_prediction(
+                None, about, 1.0, hypothesis_ids=[self.hypothesis], predicted_uncertainty=0.1,
+                evidence_kind="novel_prediction",
+            ).data
+            self.prediction = made.id
+            similar(client.gateway.graph, "prediction", entity_to_dict(made))
             return "register a prediction"
         if move < 0.70:
-            self.hypothesis = client.register_hypothesis(
-                None, "a refinement", assumptions=[f"A-{self.shared}"], depends_on=[self.hypothesis]
-            ).data.id
+            made = client.register_hypothesis(
+                None, f"a refinement of {about}", assumptions=[f"A-{self.shared}"],
+                depends_on=[self.hypothesis],
+            ).data
+            self.hypothesis = made.id
+            similar(client.gateway.graph, "hypothesis", entity_to_dict(made))
             return "register a hypothesis"
         if move < 0.80:
             client.set_hypothesis(self.hypothesis, notes=f"{self.name}, step {self.made}")
@@ -196,7 +228,7 @@ def look_around(url, seed, every, start, stop, results) -> None:
         else:
             brief(client.gateway.graph, client.validate(), client.history(limit=5).data)
             waited.append(("ask where things stand", time.time() - began))
-        time.sleep(chance.expovariate(1 / every))
+        time.sleep(max(0, min(chance.expovariate(1 / every), stop - time.time())))
     results.put((waited, Counter(), 0, 0))
 
 

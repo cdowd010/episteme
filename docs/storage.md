@@ -21,16 +21,18 @@ In a database, a save writes only what changed, and checks only what the change 
 
 Measured with simulated agents on a record of 300,000 entries. Each did something every ten seconds or so: four in five times a change, otherwise a lookup, a search or a status report. An M3 Pro laptop ran both the agents and the database.
 
-| Time taken, half of them within (99 in 100 within) | PostgreSQL, 2,000 agents | SQLite, 1,000 agents |
+| Time taken, half of them within (99 in 100 within) | PostgreSQL, 2,000 agents, version 0.3 | SQLite, 1,000 agents, version 0.4 |
 |---|---|---|
-| Record an observation | 7 ms (27 ms) | 3 ms (9 ms) |
-| Register a prediction | 19 ms (54 ms) | 12 ms (31 ms) |
-| Register a hypothesis | 21 ms (53 ms) | 13 ms (34 ms) |
-| Look up an entity | 1 ms (8 ms) | 1 ms (2 ms) |
-| Search everything | 32 ms (223 ms) | 56 ms (171 ms) |
-| Ask for the status | 212 ms (269 ms) | 198 ms (236 ms) |
+| Record an observation | 7 ms (27 ms) | 2 ms (23 ms) |
+| Register a prediction | 19 ms (54 ms) | 41 ms (101 ms) |
+| Register a hypothesis | 21 ms (53 ms) | 27 ms (71 ms) |
+| Look up an entity | 1 ms (8 ms) | 1 ms (19 ms) |
+| Search everything | 32 ms (223 ms) | 51 ms (178 ms) |
+| Ask for the status | 212 ms (269 ms) | 197 ms (257 ms) |
 
-That was about 180 saves a second in PostgreSQL. With 5,000 agents and 280 saves a second, half of the saves still took under 30 ms, and 95 in 100 under a quarter of a second. That is close to what one laptop can do when it runs the agents as well. Every run ended with a check that all that was reported as saved was there, exactly once. To measure your own server, run [`benchmarks/many_agents.py`](../benchmarks/many_agents.py).
+Since version 0.4, a new prediction or hypothesis is also compared with what is there already, so that the agent hears of entries that are much alike. In SQLite, that is a little over half of the time shown for them. PostgreSQL has not been measured again since.
+
+There were about 180 saves a second in PostgreSQL. With 5,000 agents and 280 saves a second, half of the saves still took under 30 ms, and 95 in 100 under a quarter of a second. That is close to what one laptop can do when it runs the agents as well. Every run ended with a check that all that was reported as saved was there, exactly once. To measure your own server, run [`benchmarks/many_agents.py`](../benchmarks/many_agents.py).
 
 ## Other databases
 

@@ -11,7 +11,8 @@ Gateway and invariant system.
 The target is met, and so are the milestones that followed it: interfaces,
 agency, documents, in 0.2 claims that can be checked, reviews and a brief, and
 in 0.3 a record of hundreds of thousands of entries in a database, with
-thousands of agents writing to it at once. What is left after that is under
+thousands of agents writing to it at once, and in 0.4 verdicts and objections
+that hold up among them. What is left after that is under
 [Deferred](#deferred).
 
 ---
@@ -371,6 +372,37 @@ kernel and architecture already support this; these are additive extensions.
 
 ---
 
+## Milestone 14: Conclusions That Hold Up Among Many (0.4) -- COMPLETE
+
+> requires: everything above. From two trials of 0.3: six agents examining a
+> paper, and four small research projects through MCP.
+
+### Verdicts
+
+- [x] `inconclusive`, for evidence that cannot tell; `stressed` only for tension that was described beforehand
+- [x] A verdict takes what was observed, with its uncertainty, from the observation it cites; other numbers are refused for agents and pointed out to people
+- [x] More ways to write a range are read (`criteria.py`), and what looks like one and cannot be read is refused for agents
+- [x] Agents say whether a prediction was made before the outcome was known (`evidence_kind`)
+- [x] A tested hypothesis keeps its wording, and what it rested on (`Prediction.grounds`)
+
+### Agents Among Each Other
+
+- [x] `Review` as an entity (`epistemic/reviews.py`): every review is kept, hypotheses and assumptions can be objected to, objections can be answered and stay open until settled
+- [x] `controlplane/seen.py` -- an agent does not replace what it has not been shown
+- [x] `controlplane/similar.py` -- whoever registers something is shown what says much the same, also in a record of 300,000 entries
+- [x] `epistemic/naming.py` -- IDs from an entry's own words
+
+### Finding One's Way
+
+- [x] `status`: discoveries, what was dropped and why, open objections, what is inconclusive; sources and time zones; every hypothesis and prediction is counted
+- [x] An honest retraction no longer leaves warnings that nobody can settle
+- [x] `refutation_impact` looks both ways; `describe` says what each resource and query is for; `history` is short unless asked for in full
+- [x] One `pairwise_separation` for many groups; replies show the first ten kinds of finding
+- [x] `init --claude` writes a command that starts from anywhere
+- [x] Tests: `tests/interfaces/test_an_agents_verdicts.py`, `tests/controlplane/test_reviews.py`, `test_similar.py`, `test_naming.py`, additions throughout
+
+---
+
 ## Possible Future Work: Dataset Entity
 
 > Evaluate whether Dataset is needed or if recording analysis provenance (script path, SHA, date) is sufficient.
@@ -450,6 +482,26 @@ Made in the December 2026 review, and since carried over to the architecture boo
 - **Each STRESSED prediction is a finding of its own**, instead of one finding that
   lists them all, so that each can be accepted on its own.
 
+- **IDs say what they stand for**, and are made from the text when left out. They were
+  numbered, which needed a counter that everyone shared, told a reader nothing, and gave
+  two branches of a record the same number for different things. A bare UUID would have
+  been as unique, but nobody can read, remember or cite one without copying it. A name
+  that is taken gets four random characters.
+- **A verdict takes its numbers from the evidence it cites.** An agent that gives others
+  is refused.
+- **`inconclusive` is a verdict**, for evidence that cannot tell. Version 0.3 cannot read
+  a record that uses it, or one with reviews of their own.
+- **Reviews are entries of their own.** One used to take the place of the last, objections
+  included. An objection is closed by whoever raised it, or by a person, never by whoever
+  it is about.
+- **An agent does not replace what it has not seen.** The MCP server remembers what it has
+  shown an agent, and answers `conflict` otherwise.
+- **`status` starts with what was found**, and says what was dropped and why. The outcome
+  of a project is as often in what it gave up.
+- **Entries are compared by the words they share**, weighted by how rare these are. It
+  needs no model and no service, and finds what says the same in much the same words, not
+  what says it in others.
+
 ---
 
 ## Deferred
@@ -461,6 +513,8 @@ need is proven. No stubs for them exist in the codebase.
   It would change the rule that Episteme never runs anything
 - `episteme audit`: a report on a project's whole record, for a reviewer or a journal
 - Importing runs from MLflow and similar trackers
+- Entries that say the same, linked and counted once, instead of removing one of them
+- A place for agents to say what they are working on, and what is new for them
 - Less repetition in the per-entity helpers
 - Event sourcing: storing only the log, and deriving the graph from it
 - Rich interactive CLI (completions, dashboards)
