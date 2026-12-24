@@ -367,16 +367,15 @@ def test_unreadable_settings_are_reported(agent, tmp_path):
 
 
 def test_a_conflicting_change_is_reported_as_one(ran, tmp_path, monkeypatch):
-    from episteme.adapters import JsonRepository
-    save = JsonRepository.save_if_version
+    transaction = JsonRepository.transaction
 
-    def overtaken(self, graph, expected):
-        monkeypatch.setattr(JsonRepository, "save_if_version", save)
+    def overtaken(self, since=None):
+        monkeypatch.setattr(JsonRepository, "transaction", transaction)
         with ep.connect(workspace=tmp_path) as other:
             other.set_hypothesis("H-1", notes="theirs")
-        return save(self, graph, expected)
+        return transaction(self, since)
 
-    monkeypatch.setattr(JsonRepository, "save_if_version", overtaken)
+    monkeypatch.setattr(JsonRepository, "transaction", overtaken)
     result = ran.set(resource="hypothesis", id="H-1", fields={"notes": "mine"})
     assert result["status"] == "conflict" and not result["changed"]
     assert ep.connect(workspace=tmp_path).get_hypothesis("H-1").data.notes == "theirs"
@@ -458,19 +457,19 @@ def test_findings_can_be_narrowed_down(agent):
 def test_agents_registering_at_the_same_time_get_different_ids(tmp_path):
     """Between reading the graph and saving, another agent takes the number."""
     one, other = Agent(tmp_path, agent_id="one"), Agent(tmp_path, agent_id="other")
-    save, taken = JsonRepository.save_if_version, []
+    transaction, taken = JsonRepository.transaction, []
 
     def interrupted(*args):
         if len(taken) < 3:
             taken.append(1)
             with pytest.MonkeyPatch.context() as undisturbed:
-                undisturbed.setattr(JsonRepository, "save_if_version", save)
+                undisturbed.setattr(JsonRepository, "transaction", transaction)
                 with ep.connect(workspace=tmp_path) as client:
                     client.register_hypothesis(None, "first")
-        return save(*args)
+        return transaction(*args)
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(JsonRepository, "save_if_version", interrupted)
+        patch.setattr(JsonRepository, "transaction", interrupted)
         reply = one.register(resource="hypothesis", fields={"statement": "second"})
     assert reply["status"] == "ok"
     named = other.get(resource="hypothesis", id=reply["data"]["id"])["data"]["resource"]

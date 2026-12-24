@@ -16,12 +16,11 @@ Coverage:
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
 
 from episteme.adapters.json_repository import JsonRepository
-from episteme.epistemic.errors import VersionConflictError
+from episteme.adapters.transaction_log import HashChainedTransactionLog
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.model import (
     Assumption,
@@ -245,31 +244,98 @@ def test_base_graph_full_round_trip(tmp_path, base_graph):
         assert loaded.assumptions[aid].used_in_hypotheses == assm.used_in_hypotheses
 
 
-# ── supports_native_validation ────────────────────────────────────
+# ── Transactions ──────────────────────────────────────────────────
 
 
-def test_supports_native_validation_is_false(tmp_path):
-    repo = JsonRepository(tmp_path / "g.json")
-    assert repo.supports_native_validation is False
+ENTRY = {"operation": "register", "identifier": "H-1", "resource_type": "hypothesis",
+         "changes": {}, "agent_id": "alice"}
 
 
-# ── Versioned saves ───────────────────────────────────────────────
+@pytest.fixture
+def repo(tmp_path):
+    return JsonRepository(tmp_path / "graph.json", HashChainedTransactionLog(tmp_path / "log.jsonl"))
 
 
-def test_save_if_version_increments_and_returns_the_stored_graph(tmp_path):
-    repo = JsonRepository(tmp_path / "graph.json")
-    stored = repo.save_if_version(EpistemicGraph(), 0)
+def store(repo, graph, *entries, since=None):
+    with repo.transaction(since) as transaction:
+        transaction.write(graph, entries)
+    return transaction.graph
+
+
+def test_a_transaction_stores_the_graph_under_the_next_version(repo):
+    stored = store(repo, _minimal_graph(), ENTRY)
     assert stored.version == 1
     assert repo.load() == stored
+    assert [e["identifier"] for e in repo.log.entries()] == ["H-1"]
 
 
-def test_save_if_version_refuses_a_stale_version(tmp_path):
-    repo = JsonRepository(tmp_path / "graph.json")
-    first = repo.save_if_version(EpistemicGraph(), 0)
-    with pytest.raises(VersionConflictError) as caught:
-        repo.save_if_version(EpistemicGraph(), 0)
-    assert (caught.value.expected, caught.value.actual) == (0, 1)
-    assert repo.load() == first
+def test_a_transaction_starts_from_what_the_session_has_if_nobody_else_saved(repo):
+    mine = store(repo, EpistemicGraph())
+    with repo.transaction(mine) as transaction:
+        assert transaction.graph is mine
+    theirs = store(repo, _minimal_graph(), since=mine)
+    with repo.transaction(mine) as transaction:
+        assert transaction.graph == theirs
+
+
+def test_a_transaction_that_writes_nothing_leaves_everything_alone(repo, tmp_path):
+    with repo.transaction():
+        pass
+    assert not (tmp_path / "graph.json").exists() and not list(repo.log.entries())
+
+
+def test_an_exception_in_a_transaction_undoes_it(repo):
+    first = store(repo, EpistemicGraph(), ENTRY)
+    with pytest.raises(RuntimeError):
+        with repo.transaction(first) as transaction:
+            transaction.write(_minimal_graph(), [ENTRY])
+            raise RuntimeError
+    assert repo.load() == first and len(list(repo.log.entries())) == 1
+
+
+@pytest.mark.parametrize("fails", ["the log", "the graph"])
+@pytest.mark.parametrize("started", [True, False])
+def test_the_graph_and_the_log_are_written_together_or_not_at_all(
+    repo, tmp_path, monkeypatch, fails, started
+):
+    if started:
+        store(repo, EpistemicGraph(), ENTRY)
+    files = [tmp_path / "graph.json", tmp_path / "log.jsonl"]
+    before = [path.exists() and path.read_bytes() for path in files]
+
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    if fails == "the graph":
+        monkeypatch.setattr("episteme.adapters.json_repository.os.replace", fail)
+    else:
+        append, calls = repo.log.append, []
+        monkeypatch.setattr(
+            repo.log, "append",
+            lambda **entry: fail() if calls else calls.append(append(**entry)),
+        )
+    with pytest.raises(OSError, match="disk full"):
+        store(repo, _minimal_graph(), ENTRY, ENTRY)
+    assert [path.exists() and path.read_bytes() for path in files] == before
+
+
+def test_a_log_started_later_than_the_graph_first_says_what_was_there(repo):
+    repo.save(_minimal_graph())
+    store(repo, repo.load(), ENTRY)
+    baseline, entry = repo.log.entries()
+    assert baseline["operation"] == "baseline" and baseline["changes"]
+    assert entry["identifier"] == "H-1"
+    store(repo, repo.load(), ENTRY)
+    assert len(list(repo.log.entries())) == 3
+
+
+@pytest.mark.parametrize("text", ['{"version": 7}', '{\n  "hypotheses": [],\n  "version": 7\n}'])
+def test_the_stored_version_is_found_wherever_it_is(tmp_path, text):
+    path = tmp_path / "graph.json"
+    path.write_text(text)
+    mine = EpistemicGraph(version=7)
+    with JsonRepository(path).transaction(mine) as transaction:
+        assert transaction.graph is mine
 
 
 # ── Unreadable files fail loudly ──────────────────────────────────

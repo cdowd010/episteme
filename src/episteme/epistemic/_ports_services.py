@@ -180,4 +180,4 @@ class PayloadValidator(Protocol):
         ...
 
 
-__all__ = ["PayloadValidator", "ProseSync", "TransactionLog", "GraphValidator"]
+__all__ = ["ChangeValidator", "GraphValidator", "PayloadValidator", "ProseSync", "TransactionLog"]

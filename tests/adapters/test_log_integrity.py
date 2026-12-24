@@ -98,16 +98,15 @@ def test_an_entry_cut_short_by_a_crash_does_not_spoil_the_next(log):
     assert log.last_entry()["identifier"] == "X"
 
 
-def test_buffered_entries_are_written_on_flush_under_the_promised_id(tmp_path):
-    path = tmp_path / "log.jsonl"
-    buffered = BufferedTransactionLog(JsonlTransactionLog(path))
-    promised = buffered.append("op", "X", "r")
-    assert not path.exists()
-    buffered.flush()
-    buffered.flush()
-    [entry] = map(json.loads, path.read_text().splitlines())
-    assert entry["transaction_id"] == promised
-    buffered.append("op", "Y", "r")
+def test_entries_are_held_back_under_the_promised_id(tmp_path):
+    log = JsonlTransactionLog(tmp_path / "log.jsonl")
+    log.append("op", "X", "r")
+    buffered = BufferedTransactionLog(log)
+    promised = buffered.append("op", "Y", "r", changes={"a": 1})
+    assert [e["identifier"] for e in buffered.entries()] == ["X", "Y"]
+    assert [e["identifier"] for e in log.entries()] == ["X"]
+    buffered.amend({promised: {"a": 2}})
+    [entry] = buffered.held
+    assert (entry["transaction_id"], entry["changes"]) == (promised, {"a": 2})
     buffered.discard()
-    buffered.flush()
-    assert len(path.read_text().splitlines()) == 1
+    assert buffered.held == []

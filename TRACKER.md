@@ -40,7 +40,7 @@ These are execution constraints. Work that violates them should be rejected.
 - [x] `model.py` -- 13 entity dataclasses: Hypothesis, Assumption, Prediction, Observation, Experiment, Analysis, Parameter, Objective, Discovery, DeadEnd, IndependenceGroup, PairwiseSeparation, Acceptance
 - [x] `graph.py` -- EpistemicGraph aggregate root, copy-on-write, all mutations, queries, transitions, bidirectional backlink maintenance
 - [x] `invariants.py`, `_invariants_adjudication.py` -- 44 pure validator functions + validate_all + validate_prediction_transition
-- [x] `errors.py` -- EpistemicError, DuplicateIdError, BrokenReferenceError, CycleError, InvariantViolation, VersionConflictError
+- [x] `errors.py` -- EpistemicError, DuplicateIdError, BrokenReferenceError, CycleError, InvariantViolation, TransactionConflictError
 - [x] `codec.py` -- introspection-based serialization, strict about unknown fields and wrong values
 - [x] `evidence.py` -- content hashes of cited evidence, parameter values a result was computed with
 - [x] `ports.py` -- Protocol re-exports
@@ -348,7 +348,8 @@ kernel and architecture already support this; these are additive extensions.
 
 ### Storage Named in Settings
 
-- [ ] Save only what changed, with a version per entry, so that writes to different entries never conflict
+- [x] A save is a transaction on the store: it starts from what is stored by then, replays the session's changes, checks what they reach, and stores the graph and the log entries together or not at all (`GraphRepository.transaction`, replacing `save_if_version`)
+- [ ] Save only what changed, so that writes to different parts of the record never wait for each other
 - [ ] `storage = "..."` in `episteme.toml`, for `connect()`, the CLI and the MCP server. Adapters plug in by name
 - [ ] A SQLite adapter, built in
 - [ ] A PostgreSQL adapter, as `episteme-research[postgres]`. Backlinks are derived, and IDs are handed out without collisions

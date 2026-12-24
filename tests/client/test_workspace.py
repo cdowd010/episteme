@@ -9,7 +9,7 @@ import threading
 import pytest
 
 import episteme as ep
-from episteme.adapters import JsonlTransactionLog, JsonRepository
+from episteme.adapters import HashChainedTransactionLog, JsonlTransactionLog, JsonRepository
 from episteme.client import HistoryError, Workspace
 from episteme.epistemic.history import graph_state
 
@@ -233,17 +233,17 @@ def test_no_session_comes_between_saving_the_graph_and_the_log(folder, monkeypat
     mine, theirs = held(folder), held(folder, "bob")
     mine.register_hypothesis("H-2", "mine")
     theirs.register_hypothesis("H-3", "theirs")
-    save, other = JsonRepository.save_if_version, []
+    append, other = HashChainedTransactionLog.append, []
 
-    def interrupted(*args):
-        stored = save(*args)
+    def interrupted(*args, **entry):
+        logged = append(*args, **entry)
         if not other:
             other.append(threading.Thread(target=theirs.save))
             other[0].start()
             other[0].join(0.3)
-        return stored
+        return logged
 
-    monkeypatch.setattr(JsonRepository, "save_if_version", interrupted)
+    monkeypatch.setattr(HashChainedTransactionLog, "append", interrupted)
     mine.save()
     other[0].join()
     assert [e["identifier"] for e in Workspace(folder).log.entries()][-2:] == ["H-2", "H-3"]

@@ -1,4 +1,4 @@
-"""Epistemic aggregate and repository protocols."""
+"""The protocol of the epistemic graph."""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -63,8 +63,8 @@ class EpistemicGraphPort(Protocol):
 
     Attributes:
         version: Monotonically increasing version counter. Zero for
-            in-memory webs; incremented by the repository on each save.
-            Used for optimistic concurrency control.
+            in-memory webs; moved on by the repository with each save, so
+            that a session can tell whether another has saved since.
         hypotheses: Registry of all hypotheses, keyed by ``HypothesisId``.
         assumptions: Registry of all assumptions, keyed by
             ``AssumptionId``.
@@ -1075,90 +1075,4 @@ class EpistemicGraphPort(Protocol):
         ...
 
 
-class GraphRepository(Protocol):
-    """Persistence abstraction for loading and saving the epistemic graph.
-
-    Implementors provide storage-specific serialization/deserialization
-    logic. The ``Gateway`` and ``EpistemeClient`` depend on this protocol
-    rather than any specific storage format.
-
-    Concrete implementations include:
-    - ``JsonRepository``. A JSON file on the local filesystem.
-    - Future: database-backed, remote API, etc.
-    """
-
-    def load(self) -> EpistemicGraphPort:
-        """Deserialize and return the full epistemic graph from storage.
-
-        Returns:
-            EpistemicGraphPort: The fully hydrated epistemic graph.
-        """
-        ...
-
-    def save(self, graph: EpistemicGraphPort) -> None:
-        """Serialize and persist the epistemic graph, whatever is there now.
-
-        Args:
-            graph: The graph instance to persist.
-        """
-        ...
-
-    def save_if_version(
-        self, graph: EpistemicGraphPort, expected_version: int
-    ) -> EpistemicGraphPort:
-        """Persist the graph only if storage is still at the expected version.
-
-        The check and the write must be a single atomic step. This is what
-        keeps two sessions from overwriting each other's work.
-
-        Args:
-            graph: The graph instance to persist.
-            expected_version: The version the graph was loaded at.
-
-        Returns:
-            EpistemicGraphPort: The graph as stored, with its new version.
-
-        Raises:
-            VersionConflictError: If storage is at a different version.
-        """
-        ...
-
-    @property
-    def supports_native_validation(self) -> bool:
-        """Whether the backend can run domain validation natively.
-
-        When ``True``, the gateway may skip the Python-side invariant
-        check and delegate validation to the backend (e.g. a DB with
-        constraint checks). Defaults to ``False``.
-
-        Returns:
-            bool: ``True`` if the backend performs native validation.
-        """
-        return False
-
-
-class SnapshotStore(Protocol):
-    """Storage for named copies of a graph, separate from the live one."""
-
-    def save(self, label: str, graph: EpistemicGraphPort, *, overwrite: bool = False) -> None:
-        """Store a graph under a label.
-
-        Raises:
-            FileExistsError: If the label is taken and ``overwrite`` is not set.
-        """
-        ...
-
-    def load(self, label: str) -> EpistemicGraphPort:
-        """Return the graph stored under a label.
-
-        Raises:
-            FileNotFoundError: If there is no such snapshot.
-        """
-        ...
-
-    def labels(self) -> list[str]:
-        """Return the labels of all snapshots, oldest first."""
-        ...
-
-
-__all__ = ["EpistemicGraphPort", "GraphRepository", "SnapshotStore"]
+__all__ = ["EpistemicGraphPort"]

@@ -8,7 +8,7 @@ combines two versions of a project after a git merge.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import os
@@ -34,7 +34,7 @@ from ..epistemic.history import (
     read_history,
     state_changes,
 )
-from ..epistemic.types import Finding, Severity
+from ..epistemic.types import Finding
 
 _CONFIG = """\
 [episteme]
@@ -56,9 +56,6 @@ _GITATTRIBUTES = """\
 data/transactions.jsonl merge=union
 data/graph.json -merge
 """
-
-_SHOWN = 20
-"""How many differences between the graph and the log to list one by one."""
 
 
 class HistoryError(ValueError):
@@ -94,8 +91,8 @@ class Workspace:
         self._data = self._context.paths.data_dir
         self._graph_file = self._data / "graph.json"
         self._log_file = self._data / "transactions.jsonl"
-        self.repo = JsonRepository(self._graph_file)
         self.log = HashChainedTransactionLog(self._log_file)
+        self.repo = JsonRepository(self._graph_file, self.log)
         self.snapshots = JsonSnapshotStore(self._data / "snapshots")
 
     def create(self) -> list[Path]:
@@ -121,64 +118,9 @@ class Workspace:
         """Keep other sessions from saving for the duration."""
         return exclusive_lock(self._graph_file)
 
-    # ── Do the graph and the log agree? ───────────────────────────
-
     def check(self) -> list[Finding]:
-        """Compare the stored graph with what the log adds up to.
-
-        Returns:
-            list[Finding]: CRITICAL findings for what differs, which means it
-                was not changed through Episteme. None if the log is from
-                before changes were logged in full, or cannot be followed
-                (which its own ``verify`` reports).
-        """
-        if not self._data.is_dir():
-            return []
-        with self._undisturbed():
-            entries = list(self.log.entries())
-            stored = graph_state(self.repo.load())
-        if not entries:
-            return [Finding(
-                Severity.WARNING, self._log_file.name,
-                "There is no log of how this graph came about, so later changes to the "
-                "file cannot be noticed. The next save starts one",
-            )] if stored else []
-        ends = list(read_history(entries).ends.values())
-        if len(ends) != 1 or ends[0] is None:
-            return []
-        if not stored and ends[0]:
-            return [Finding(
-                Severity.CRITICAL, self._graph_file.name,
-                f"The graph is missing or empty, but according to the log it has "
-                f"{len(ends[0])} entities. 'episteme reconcile --keep log' brings them back",
-            )]
-        return self._differences(ends[0], stored)
-
-    def _differences(self, logged: State, stored: State) -> list[Finding]:
-        changes = state_changes(logged, stored)
-        messages = []
-        for key, change in changes.items():
-            name = key.replace("/", " ", 1)
-            if isinstance(change, dict):
-                details = "; ".join(
-                    f"{field} is {_brief(now)}, but {_brief(then)} in the log"
-                    for field, (then, now) in change.items()
-                )
-                messages.append(f"{name}: {details}")
-            elif change[0] is None:
-                messages.append(f"{name} is not in the log")
-            else:
-                messages.append(f"{name} is in the log, but not in the graph")
-        if len(messages) > _SHOWN:
-            messages[_SHOWN:] = [f"{len(messages) - _SHOWN} more entities differ from the log"]
-        advice = (
-            ". It was changed outside Episteme, or a save was interrupted: accept or undo it "
-            "with 'episteme reconcile'"
-        )
-        return [
-            Finding(Severity.CRITICAL, self._graph_file.name, message + advice)
-            for message in messages
-        ]
+        """Report whether the log was altered, or does not lead to the graph."""
+        return self.repo.check()
 
     # ── Making them agree ─────────────────────────────────────────
 
@@ -280,10 +222,6 @@ class Workspace:
 
     # ── Private helpers ───────────────────────────────────────────
 
-    def _undisturbed(self) -> AbstractContextManager[None]:
-        """Keep other sessions from saving, where this one could save itself."""
-        return self.exclusive() if os.access(self._data, os.W_OK) else nullcontext()
-
     def _logged_state(self) -> State:
         broken = self.log.verify()
         if broken:
@@ -311,14 +249,6 @@ class Workspace:
         text = self._graph_file.read_text(encoding="utf-8")
         found: Iterable[str] = re.findall(r'^\W*"version": (\d+)', text, re.M)
         return max(map(int, found), default=0)
-
-
-def _brief(value: object) -> str:
-    """Show a value in a few words."""
-    if value is None:
-        return "empty"
-    text = repr(value)
-    return text if len(text) <= 60 else f"{text[:57]}..."
 
 
 __all__ = ["HistoryError", "MergeReport", "Workspace"]

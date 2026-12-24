@@ -18,6 +18,7 @@ make later edits to the file detectable.
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -27,8 +28,8 @@ from pathlib import Path
 
 from ._locking import exclusive_lock
 from ..epistemic.codec import content_hash
-from ..epistemic.history import BASELINE, GENESIS, graph_state, state_changes
-from ..epistemic.ports import EpistemicGraphPort
+from ..epistemic.history import GENESIS
+from ..epistemic.ports import TransactionLog
 from ..epistemic.types import Finding, Severity
 
 
@@ -141,6 +142,27 @@ class JsonlTransactionLog:
         """
         if CONFLICT_MARKER.match(self._last_line()):
             raise ValueError(f"{self._path} has conflicts from a git merge: run 'episteme merge'")
+
+    @property
+    def name(self) -> str:
+        """The name of the file."""
+        return self._path.name
+
+    @contextmanager
+    def all_or_nothing(self) -> Iterator[None]:
+        """Take back the entries added in this context if an exception ends it.
+
+        For someone who holds the lock, so that the entries are theirs.
+        """
+        size = self._path.stat().st_size if self._path.exists() else None
+        try:
+            yield
+        except BaseException:
+            if size is None:
+                self._path.unlink(missing_ok=True)
+            else:
+                os.truncate(self._path, size)
+            raise
 
     def _write(self, entry: dict[str, object]) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
@@ -279,15 +301,15 @@ class BufferedTransactionLog:
 
     A session's changes exist only in memory until it saves. Logging them
     straight away would leave a record of changes that never happened if the
-    session is abandoned.
+    session is abandoned. The repository logs them as part of the save.
 
     Args:
-        log: The log that entries go to on ``flush``.
+        log: The log that the entries are to go to.
     """
 
-    def __init__(self, log: JsonlTransactionLog) -> None:
+    def __init__(self, log: TransactionLog) -> None:
         self._log = log
-        self._pending: list[dict[str, object]] = []
+        self._held: list[dict[str, object]] = []
 
     def append(
         self,
@@ -304,7 +326,7 @@ class BufferedTransactionLog:
     ) -> str:
         """Hold an entry back, returning the ID it will be logged under."""
         transaction_id = transaction_id or str(uuid.uuid4())
-        self._pending.append({
+        self._held.append({
             "operation": operation,
             "identifier": identifier,
             "resource_type": resource_type,
@@ -320,16 +342,12 @@ class BufferedTransactionLog:
     def entries(self) -> Iterator[Mapping[str, object]]:
         """Return the entries in the underlying log, then the held ones."""
         yield from self._log.entries()
-        yield from self._pending
+        yield from self._held
 
     @property
-    def pending(self) -> bool:
-        """Whether any entries are held."""
-        return bool(self._pending)
-
-    def require_no_conflicts(self) -> None:
-        """Refuse to go on if git has left a merge conflict in the log."""
-        self._log.require_no_conflicts()
+    def held(self) -> list[dict[str, object]]:
+        """The entries held back, as the arguments of ``append``."""
+        return list(self._held)
 
     def amend(self, changes: Mapping[str, Mapping[str, object]]) -> None:
         """Replace what held entries say has changed.
@@ -340,36 +358,12 @@ class BufferedTransactionLog:
         Args:
             changes: The new ``changes`` by transaction ID.
         """
-        for entry in self._pending:
+        for entry in self._held:
             entry["changes"] = changes.get(entry["transaction_id"], entry["changes"])
 
-    def flush(self, before: EpistemicGraphPort | None = None) -> None:
-        """Write the held entries to the underlying log.
-
-        If the log does not account for the graph so far, because it was
-        started later or is from an older version, an entry with the whole
-        graph comes first.
-
-        Args:
-            before: The graph that the held entries were applied to.
-        """
-        if not self._pending:
-            return
-        if before is not None:
-            last = self._log.last_entry() or {}
-            state = {} if "changes" in last else graph_state(before)
-            if last and "changes" not in last or state:
-                self._log.append(
-                    BASELINE, "graph", "graph", agent_id=self._pending[0]["agent_id"],
-                    timestamp=self._pending[0]["timestamp"], changes=state_changes({}, state),
-                )
-        while self._pending:
-            self._log.append(**self._pending[0])
-            self._pending.pop(0)
-
     def discard(self) -> None:
-        """Drop the held entries, because their changes were dropped."""
-        self._pending.clear()
+        """Let go of the held entries: they are logged, or their changes dropped."""
+        self._held.clear()
 
 
 def _now() -> str:

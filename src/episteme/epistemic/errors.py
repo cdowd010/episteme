@@ -60,21 +60,13 @@ class InvariantViolation(EpistemicError):
     pass
 
 
-class VersionConflictError(EpistemicError):
-    """Raised when a graph was saved by someone else since it was loaded.
+class TransactionConflictError(EpistemicError):
+    """Raised when another session's save got in the way of this one.
 
-    Attributes:
-        expected: The version the caller loaded.
-        actual: The version now in storage.
+    Nothing was written. Trying again starts from what is stored by then.
     """
 
-    def __init__(self, expected: int, actual: int) -> None:
-        super().__init__(
-            f"The stored graph is at version {actual}, but version {expected} was "
-            f"expected: another session has saved in the meantime"
-        )
-        self.expected = expected
-        self.actual = actual
+    pass
 
 
 __all__ = [
@@ -83,5 +75,5 @@ __all__ = [
     "DuplicateIdError",
     "EpistemicError",
     "InvariantViolation",
-    "VersionConflictError",
+    "TransactionConflictError",
 ]

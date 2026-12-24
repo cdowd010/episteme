@@ -73,7 +73,7 @@ from .errors import (
     DuplicateIdError,
     EpistemicError,
     InvariantViolation,
-    VersionConflictError,
+    TransactionConflictError,
 )
 from .graph import EpistemicGraph
 
@@ -93,5 +93,5 @@ __all__ = [
     "Observation", "Experiment", "Acceptance", "AdjudicationRationale",
     # graph
     "EpistemicGraph", "EpistemicError", "DuplicateIdError", "BrokenReferenceError",
-    "CycleError", "InvariantViolation", "VersionConflictError",
+    "CycleError", "InvariantViolation", "TransactionConflictError",
 ]

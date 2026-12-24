@@ -5,16 +5,17 @@ and internal result-handling helpers.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import Iterable, Mapping
 from datetime import date, datetime, timezone
+import random
+import time
 from typing import Any, NoReturn
 
 from ._types import ClientResult, EpistemeClientError, SaveConflictError
 from ..controlplane.gateway import Gateway, GatewayResult, Mutation
 from ..controlplane.validate import validate_project
 from ..epistemic.codec import deserialize_entity
-from ..epistemic.errors import EpistemicError, VersionConflictError
+from ..epistemic.errors import EpistemicError, TransactionConflictError
 from ..epistemic.model import Acceptance, Analysis, Prediction
 from ..epistemic.ports import (
     EpistemicGraphPort,
@@ -24,7 +25,7 @@ from ..epistemic.ports import (
 )
 from ..epistemic.types import Finding
 
-# Each failed attempt means some other session got its save in, so a save only
+# A failed attempt means that some other session got its save in, so a save only
 # runs out of attempts under sustained heavy contention.
 _SAVE_ATTEMPTS = 50
 
@@ -47,12 +48,8 @@ class _EpistemeClientCore:
     Args:
         gateway: The gateway holding the graph.
         repo: Where to save. Without one, the graph lives only in memory.
-        transaction_log: A buffered log to flush once changes are saved.
+        transaction_log: Holds the log entries for changes not yet saved.
         snapshots: Where named snapshots are kept.
-        storage_checks: Checks on what is stored next to the graph, run as
-            part of ``validate()``.
-        exclusive: Returns a context in which no other session can save. Keeps
-            the graph and the log in step.
         raise_on_error: Whether failed operations raise.
     """
 
@@ -63,16 +60,12 @@ class _EpistemeClientCore:
         repo: GraphRepository | None = None,
         transaction_log: Any = None,
         snapshots: SnapshotStore | None = None,
-        storage_checks: Iterable[Callable[[], list[Finding]]] = (),
-        exclusive: Callable[[], AbstractContextManager[object]] = nullcontext,
         raise_on_error: bool = True,
     ) -> None:
         self._gateway = gateway
         self._repo = repo
         self._transaction_log = transaction_log
         self._snapshots = snapshots
-        self._storage_checks = tuple(storage_checks)
-        self._exclusive = exclusive
         self._raise_on_error = raise_on_error
         self._stored = gateway.graph
         self._blocks = 0
@@ -99,48 +92,49 @@ class _EpistemeClientCore:
             SaveConflictError: If the changes cannot be combined. Nothing is
                 written.
         """
-        log = self._transaction_log
-        if self._repo is None or not (self._gateway.unsaved or (log and log.pending)):
+        if self._repo is None or not self._gateway.unsaved:
             return
-        with self._exclusive():
-            if log is not None:
-                log.require_no_conflicts()
-            before = self._stored
-            if self._gateway.unsaved:
-                before = self._save_graph(self._repo)
-            if log is not None:
-                log.flush(before)
-
-    def _save_graph(self, repo: GraphRepository) -> EpistemicGraphPort:
-        """Save the graph, and return the stored one that it replaced."""
-        for _ in range(_SAVE_ATTEMPTS):
+        for attempt in range(_SAVE_ATTEMPTS):
             try:
-                stored = repo.save_if_version(self._gateway.graph, self._stored.version)
-            except VersionConflictError:
-                latest = repo.load()
-                combined = self._gateway.rebase(latest)
-                if combined.status != "ok":
-                    raise SaveConflictError(combined.message, combined.findings) from None
-                if self._transaction_log is not None:
-                    self._transaction_log.amend(self._gateway.unsaved_changes)
-                self._stored = latest
+                with self._repo.transaction(self._stored) as stored:
+                    if stored.graph is not self._stored:
+                        self._catch_up_with(stored.graph)
+                    stored.write(self._gateway.graph, self._held_entries())
+            except TransactionConflictError:
+                # Whoever got in the way is done by now. Waiting a little, and
+                # not all for equally long, keeps sessions that collided from
+                # colliding again.
+                time.sleep(random.uniform(0, min(0.002 * 2 ** attempt, 0.25)))
             else:
-                self._gateway.adopt(stored)
-                before, self._stored = self._stored, stored
-                return before
+                self._hold(stored.graph)
+                return
         raise SaveConflictError(
-            f"Could not save: other sessions saved first {_SAVE_ATTEMPTS} times in a row"
+            f"Could not save: other sessions got in the way {_SAVE_ATTEMPTS} times in a row"
         )
+
+    def _catch_up_with(self, latest: EpistemicGraphPort) -> None:
+        """Move this session's changes on top of what others have saved."""
+        combined = self._gateway.rebase(latest)
+        if combined.status != "ok":
+            raise SaveConflictError(combined.message, combined.findings)
+        if self._transaction_log is not None:
+            self._transaction_log.amend(self._gateway.unsaved_changes)
+
+    def _held_entries(self) -> list[dict[str, object]]:
+        return self._transaction_log.held if self._transaction_log is not None else []
+
+    def _hold(self, stored: EpistemicGraphPort) -> None:
+        """Go on from what is stored, with nothing left to save or log."""
+        self._gateway.adopt(stored)
+        self._stored = stored
+        if self._transaction_log is not None:
+            self._transaction_log.discard()
 
     def refresh(self) -> None:
         """Reload the stored graph, dropping changes that were not saved."""
         if self._repo is None:
             return
-        latest = self._repo.load()
-        self._gateway.adopt(latest)
-        self._stored = latest
-        if self._transaction_log is not None:
-            self._transaction_log.discard()
+        self._hold(self._repo.load())
 
     def __enter__(self):
         self._blocks += 1
@@ -154,16 +148,11 @@ class _EpistemeClientCore:
             # Half a set of changes is worse than none, and the script can
             # simply be run again. Dropping them keeps a later change outside
             # the block from saving them along with it.
-            self._gateway.adopt(self._stored)
-            if self._transaction_log is not None:
-                self._transaction_log.discard()
+            self._hold(self._stored)
 
     def _save_now(self, result: GatewayResult) -> GatewayResult:
         """Outside a ``with`` block, save a change as soon as it is made."""
-        log = self._transaction_log
-        if self._blocks or self._repo is None or not (
-            self._gateway.unsaved or (log and log.pending)
-        ):
+        if self._blocks or self._repo is None or not self._gateway.unsaved:
             return result
         try:
             self.save()
@@ -429,8 +418,8 @@ class _EpistemeClientCore:
                 and any extras.
         """
         findings = validate_project(self._gateway.graph, extra_validators)
-        for check in self._storage_checks:
-            findings.extend(check())
+        if self._repo is not None:
+            findings.extend(self._repo.check())
         return findings if include_accepted else [f for f in findings if f.accepted is None]
 
     def review(

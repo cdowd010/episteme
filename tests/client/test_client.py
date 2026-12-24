@@ -13,15 +13,18 @@ Coverage:
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import date
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from episteme.client._client import EpistemeClient, connect
-from episteme.client._types import ClientResult
+from episteme.client._types import ClientResult, SaveConflictError
 from episteme.controlplane.factory import build_gateway
 from episteme.controlplane.gateway import GatewayResult
+from episteme.epistemic.errors import TransactionConflictError
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.model import (
     Assumption,
@@ -107,30 +110,81 @@ class TestConnect:
 # ── Lifecycle ─────────────────────────────────────────────────────────────────
 
 
+class MemoryRepository:
+    """The least that a client needs of a repository. Counts what is saved."""
+
+    log = None
+
+    def __init__(self, version=0):
+        self.stored = EpistemicGraph(version=version)
+        self.saved = []
+        self.before_saving = []     # what other sessions do, one per attempt
+
+    def load(self):
+        return self.stored
+
+    @contextmanager
+    def transaction(self, since=None):
+        if self.before_saving:
+            self.before_saving.pop(0)(self)
+        transaction = SimpleNamespace(graph=self.stored, written=None)
+        transaction.write = lambda graph, entries=(): setattr(transaction, "written", graph)
+        yield transaction
+        self.stored = transaction.graph = transaction.written
+        self.saved.append(transaction.written)
+
+    def check(self):
+        return []
+
+
+def get_in_the_way(repo):
+    raise TransactionConflictError
+
+
 class TestLifecycle:
-    def test_save_calls_repo(self):
-        repo = MagicMock()
-        repo.load.return_value = EpistemicGraph(version=3)
+    def test_the_changes_of_a_block_are_saved_when_it_ends(self):
+        repo = MemoryRepository()
         with connect(repo=repo) as client:
             client.register_parameter("PAR-001", "threshold", 1)
-            saved = client.gateway.graph
-            repo.save_if_version.assert_not_called()
-        repo.save_if_version.assert_called_once_with(saved, 3)
+            client.register_parameter("PAR-002", "threshold", 2)
+            assert repo.saved == []
+        [graph] = repo.saved
+        assert set(graph.parameters) == {"PAR-001", "PAR-002"}
 
     def test_a_change_outside_a_block_is_saved_at_once(self):
-        repo = MagicMock()
-        repo.load.return_value = EpistemicGraph(version=3)
-        client = connect(repo=repo)
-        client.register_parameter("PAR-001", "threshold", 1)
-        [(graph, version)] = [call.args for call in repo.save_if_version.call_args_list]
-        assert "PAR-001" in graph.parameters and version == 3
+        repo = MemoryRepository()
+        connect(repo=repo).register_parameter("PAR-001", "threshold", 1)
+        [graph] = repo.saved
+        assert "PAR-001" in graph.parameters
 
     def test_save_without_changes_does_not_write(self):
-        repo = MagicMock()
-        repo.load.return_value = EpistemicGraph()
+        repo = MemoryRepository()
         with connect(repo=repo) as client:
             client.list_parameters()
-        repo.save_if_version.assert_not_called()
+        assert repo.saved == []
+
+    def test_a_save_that_others_got_in_the_way_of_is_tried_again(self):
+        repo = MemoryRepository()
+        client = connect(repo=repo)
+
+        def save_too(repo):
+            theirs = Parameter(ParameterId("PAR-002"), "theirs", 2)
+            repo.stored = repo.stored.register_parameter(theirs)
+            raise TransactionConflictError
+
+        repo.before_saving = [get_in_the_way, save_too]
+        client.register_parameter("PAR-001", "threshold", 1)
+        [graph] = repo.saved
+        assert set(graph.parameters) == {"PAR-001", "PAR-002"}
+
+    def test_a_save_gives_up_when_others_never_stop_getting_in_the_way(self, monkeypatch):
+        monkeypatch.setattr("episteme.client._core.time.sleep", lambda seconds: None)
+        repo = MemoryRepository()
+        client = connect(repo=repo)
+        repo.before_saving = [get_in_the_way] * 1000
+        with pytest.raises(SaveConflictError, match="other sessions got in the way"):
+            client.register_parameter("PAR-001", "threshold", 1)
+        assert repo.saved == []
 
     def test_save_without_repo_is_noop(self):
         client = _make_client()
@@ -140,14 +194,6 @@ class TestLifecycle:
         client = _make_client()
         with client as ctx:
             assert ctx is client
-
-    def test_context_manager_calls_save_on_exit(self):
-        repo = MagicMock()
-        repo.load.return_value = EpistemicGraph()
-        client = connect(repo=repo)
-        with client:
-            client.register_parameter("PAR-001", "threshold", 1)
-        repo.save_if_version.assert_called_once()
 
     def test_gateway_property(self):
         g = EpistemicGraph()

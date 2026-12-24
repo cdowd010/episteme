@@ -6,7 +6,6 @@ bases and exposes the ``connect`` factory used by callers.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 from ._core import _EpistemeClientCore
 from ._resources import _EpistemeClientResourceHelpers
@@ -14,7 +13,6 @@ from .workspace import Workspace
 from ..adapters.payload_validator import SchemaPayloadValidator
 from ..adapters.transaction_log import BufferedTransactionLog
 from ..controlplane.factory import build_gateway
-from ..epistemic.graph import EpistemicGraph
 from ..epistemic.ports import EpistemicGraphPort, GraphRepository
 
 
@@ -92,18 +90,13 @@ def connect(
     if agent_rules and not agent_id:
         raise ValueError("agent_rules needs an agent_id, to know whose work it is")
 
-    log = None
-    storage: dict[str, Any] = {}
+    log = snapshots = None
     if graph is None:
         if repo is None:
-            files = Workspace(workspace or Path.cwd())
-            repo = files.repo
-            log = BufferedTransactionLog(files.log)
-            storage = {
-                "snapshots": files.snapshots,
-                "storage_checks": (files.log.verify, files.check),
-                "exclusive": files.exclusive,
-            }
+            stored = Workspace(workspace or Path.cwd())
+            repo, snapshots = stored.repo, stored.snapshots
+        if repo.log is not None:
+            log = BufferedTransactionLog(repo.log)
         graph = repo.load()
 
     gateway = build_gateway(
@@ -117,8 +110,8 @@ def connect(
         gateway,
         repo=repo,
         transaction_log=log,
+        snapshots=snapshots,
         raise_on_error=raise_on_error,
-        **storage,
     )
 
 
