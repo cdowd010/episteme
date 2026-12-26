@@ -1,8 +1,9 @@
-"""The protocol of the epistemic graph."""
+"""The protocols of the epistemic graph: for reading it, and for changing it as well."""
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from datetime import date
+from enum import Enum
 from typing import TYPE_CHECKING, Protocol
 
 from .model import (
@@ -25,29 +26,20 @@ from .types import (
     AcceptanceId,
     AnalysisId,
     AssumptionId,
-    AssumptionStatus,
     AssumptionSupportStatus,
     ExperimentId,
-    ExperimentStatus,
     HypothesisId,
-    HypothesisStatus,
     DeadEndId,
-    DeadEndStatus,
     DiscoveryId,
-    DiscoveryStatus,
     IndependenceGroupId,
     ObservationId,
-    ObservationStatus,
     ParameterId,
     ParameterImpact,
     PairwiseSeparationId,
     PredictionId,
-    PredictionStatus,
     RefutationImpact,
     ObjectiveId,
-    ObjectiveStatus,
     ReviewId,
-    ReviewStatus,
 )
 
 
@@ -55,18 +47,11 @@ if TYPE_CHECKING:
     from .overview import Overview
 
 
-class EpistemicGraphPort(Protocol):
-    """Dependency-inversion point for the epistemic graph aggregate.
+class GraphReader(Protocol):
+    """The record as whoever only reads it sees it: the checks, the views, the queries.
 
-    Any implementation that satisfies this protocol. An in-memory
-    ``EpistemicGraph``, a DB-backed proxy, or a test double. Can be used
-    wherever an epistemic graph is required. The ``Gateway`` and all
-    control-plane code depend on this protocol rather than the concrete
-    ``EpistemicGraph`` class.
-
-    Every mutation method returns a NEW graph instance. Callers must
-    replace their reference with the return value. The old instance is
-    never modified.
+    Storage can stand behind it: the collections may read a record only once
+    it is asked for.
 
     Attributes:
         version: Monotonically increasing version counter. Zero for
@@ -143,43 +128,6 @@ class EpistemicGraphPort(Protocol):
             set[tuple[str, str, str]]: ``(resource, ID, field)`` for each
                 record whose ``field`` names this one. Backlinks, which the
                 graph keeps, do not count; a verdict's ``evidence_refs`` do.
-        """
-        ...
-
-    # ── Point lookups ─────────────────────────────────────────────
-
-    def get_hypothesis(self, cid: HypothesisId) -> Hypothesis | None:
-        """Return a hypothesis by ID, or ``None`` if it does not exist.
-
-        Args:
-            cid: The hypothesis identifier to look up.
-
-        Returns:
-            Hypothesis | None: The hypothesis instance, or ``None`` if not found.
-        """
-        ...
-
-    def get_assumption(self, aid: AssumptionId) -> Assumption | None:
-        """Return an assumption by ID, or ``None`` if it does not exist.
-
-        Args:
-            aid: The assumption identifier to look up.
-
-        Returns:
-            Assumption | None: The assumption instance, or ``None`` if
-                not found.
-        """
-        ...
-
-    def get_prediction(self, pid: PredictionId) -> Prediction | None:
-        """Return a prediction by ID, or ``None`` if it does not exist.
-
-        Args:
-            pid: The prediction identifier to look up.
-
-        Returns:
-            Prediction | None: The prediction instance, or ``None`` if
-                not found.
         """
         ...
 
@@ -309,595 +257,70 @@ class EpistemicGraphPort(Protocol):
         """
         ...
 
-    # ── Registration mutations ────────────────────────────────────
 
-    def register_hypothesis(self, hypothesis: Hypothesis) -> EpistemicGraphPort:
-        """Register a new hypothesis. Returns a new graph instance.
+class EpistemicGraphPort(GraphReader, Protocol):
+    """The record as the Gateway sees it, which changes it too.
 
-        Args:
-            hypothesis: The hypothesis to add. Must have a unique ``id``.
+    Each method returns a new graph and leaves the old one as it was. Every
+    kind of record goes through the same few of them. They refuse a change
+    after which the record would not hold together.
+    """
 
-        Returns:
-            EpistemicGraphPort: New graph containing the registered hypothesis.
-
-        Raises:
-            DuplicateIdError: If ``hypothesis.id`` already exists.
-            BrokenReferenceError: If any referenced ID does not exist.
-            CycleError: If ``depends_on`` would create a cycle.
-        """
-        ...
-
-    def register_assumption(self, assumption: Assumption) -> EpistemicGraphPort:
-        """Register a new assumption. Returns a new graph instance.
+    def register(self, entity: object) -> EpistemicGraphPort:
+        """Return a graph with a new record in it.
 
         Args:
-            assumption: The assumption to add. Must have a unique ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph containing the registered assumption.
+            entity: The record, an instance of one of ``codec.ENTITY_TYPES``.
 
         Raises:
-            DuplicateIdError: If ``assumption.id`` already exists.
-            BrokenReferenceError: If any ``depends_on`` ID does not exist.
-            CycleError: If ``depends_on`` would create a cycle.
+            DuplicateIdError: If its ID is taken.
+            BrokenReferenceError: If it links to something that does not exist.
+            CycleError: If it would depend on itself.
+            InvariantViolation: If what it says cannot be.
         """
         ...
 
-    def register_prediction(self, prediction: Prediction) -> EpistemicGraphPort:
-        """Register a new prediction. Returns a new graph instance.
+    def update(self, entity: object) -> EpistemicGraphPort:
+        """Return a graph in which a record is replaced by one with the same ID.
 
         Args:
-            prediction: The prediction to add. Must have a unique ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph containing the registered prediction.
+            entity: The record as it is to be.
 
         Raises:
-            DuplicateIdError: If ``prediction.id`` already exists.
-            BrokenReferenceError: If any referenced ID does not exist.
+            BrokenReferenceError: If there is no such record, or it links to
+                something that does not exist.
+            CycleError: If it would depend on itself.
+            InvariantViolation: If what it says cannot be, or its status
+                cannot change that way.
         """
         ...
 
-    def register_analysis(self, analysis: Analysis) -> EpistemicGraphPort:
-        """Register a new analysis reference. Returns a new graph instance.
+    def transition(self, resource: str, identifier: str, status: Enum) -> EpistemicGraphPort:
+        """Return a graph in which a record has another status.
 
         Args:
-            analysis: The analysis to add. Must have a unique ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph containing the registered analysis.
+            resource: The record's resource key, such as ``"hypothesis"``.
+            identifier: Its ID.
+            status: The new status.
 
         Raises:
-            DuplicateIdError: If ``analysis.id`` already exists.
-            BrokenReferenceError: If any ``uses_parameters`` ID does not exist.
+            BrokenReferenceError: If there is no such record.
+            InvariantViolation: If its status cannot change that way.
         """
         ...
 
-    def register_objective(self, objective: Objective) -> EpistemicGraphPort:
-        """Register a new objective. Returns a new graph instance.
+    def remove(self, resource: str, identifier: str) -> EpistemicGraphPort:
+        """Return a graph without a record, and without the links to it.
 
         Args:
-            objective: The objective to add. Must have a unique ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph containing the registered objective.
+            resource: The record's resource key, such as ``"hypothesis"``.
+            identifier: Its ID.
 
         Raises:
-            DuplicateIdError: If ``objective.id`` already exists.
-            BrokenReferenceError: If any referenced hypothesis or prediction ID
-                does not exist.
+            BrokenReferenceError: If there is no such record, or others make
+                no sense without it.
         """
         ...
-
-    def register_independence_group(self, group: IndependenceGroup) -> EpistemicGraphPort:
-        """Register a new independence group. Returns a new graph instance.
-
-        Args:
-            group: The group to add. Must have a unique ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph containing the registered group.
-
-        Raises:
-            DuplicateIdError: If ``group.id`` already exists.
-            BrokenReferenceError: If any lineage hypothesis or assumption ID
-                does not exist.
-        """
-        ...
-
-    def register_discovery(self, discovery: Discovery) -> EpistemicGraphPort:
-        """Register a new discovery. Returns a new graph instance.
-
-        Args:
-            discovery: The discovery to add. Must have a unique ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph containing the registered discovery.
-
-        Raises:
-            DuplicateIdError: If ``discovery.id`` already exists.
-            BrokenReferenceError: If any referenced ID does not exist.
-        """
-        ...
-
-    def register_dead_end(self, dead_end: DeadEnd) -> EpistemicGraphPort:
-        """Register a new dead end record. Returns a new graph instance.
-
-        Args:
-            dead_end: The dead end to add. Must have a unique ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph containing the registered dead end.
-
-        Raises:
-            DuplicateIdError: If ``dead_end.id`` already exists.
-            BrokenReferenceError: If any referenced ID does not exist.
-        """
-        ...
-
-    def register_parameter(self, parameter: Parameter) -> EpistemicGraphPort:
-        """Register a new parameter. Returns a new graph instance.
-
-        Args:
-            parameter: The parameter to add. Must have a unique ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph containing the registered parameter.
-
-        Raises:
-            DuplicateIdError: If ``parameter.id`` already exists.
-        """
-        ...
-
-    def register_acceptance(self, acceptance: Acceptance) -> EpistemicGraphPort:
-        """Record that a finding is accepted as it is. Returns a new graph instance.
-
-        Raises:
-            DuplicateIdError: If ``acceptance.id`` already exists.
-        """
-        ...
-
-    def update_acceptance(self, new_acceptance: Acceptance) -> EpistemicGraphPort:
-        """Replace an acceptance's fields. Returns a new graph instance.
-
-        Raises:
-            BrokenReferenceError: If the acceptance does not exist.
-        """
-        ...
-
-    def remove_acceptance(self, acid: AcceptanceId) -> EpistemicGraphPort:
-        """Remove an acceptance. Returns a new graph instance.
-
-        Raises:
-            BrokenReferenceError: If the acceptance does not exist.
-        """
-        ...
-
-    def register_review(self, review: Review) -> EpistemicGraphPort:
-        """Record what someone makes of a record. Returns a new graph instance.
-
-        Raises:
-            DuplicateIdError: If ``review.id`` already exists.
-            BrokenReferenceError: If what it is about does not exist.
-            InvariantViolation: If it is about nothing or several things, or
-                about a prediction without a verdict.
-        """
-        ...
-
-    def update_review(self, new_review: Review) -> EpistemicGraphPort:
-        """Replace a review's note, status or reply. Returns a new graph instance.
-
-        Raises:
-            BrokenReferenceError: If the review does not exist.
-            InvariantViolation: If it would be about something else.
-        """
-        ...
-
-    def transition_review(self, rid: ReviewId, new_status: ReviewStatus) -> EpistemicGraphPort:
-        """Withdraw a review. Returns a new graph instance.
-
-        Raises:
-            BrokenReferenceError: If the review does not exist.
-            InvariantViolation: If the transition is not allowed.
-        """
-        ...
-
-    def remove_review(self, rid: ReviewId) -> EpistemicGraphPort:
-        """Remove a review. Returns a new graph instance.
-
-        Raises:
-            BrokenReferenceError: If the review does not exist.
-        """
-        ...
-
-    def add_pairwise_separation(self, sep: PairwiseSeparation) -> EpistemicGraphPort:
-        """Register a pairwise independence separation. Returns a new graph instance.
-
-        Both referenced groups must already exist and must be distinct.
-
-        Args:
-            sep: The separation record to add. Must have a unique ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph containing the separation record.
-
-        Raises:
-            DuplicateIdError: If ``sep.id`` already exists.
-            BrokenReferenceError: If either group does not exist or both
-                groups are the same.
-        """
-        ...
-
-    def register_observation(self, observation: Observation) -> EpistemicGraphPort:
-        """Register a new observation. Returns a new graph instance.
-
-        Validates that all referenced predictions, hypotheses, assumptions, and
-        experiment exist. Updates ``Prediction.observations`` and
-        ``Experiment.observations`` backlinks.
-
-        Args:
-            observation: The observation to add. Must have a unique ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph containing the registered observation.
-
-        Raises:
-            DuplicateIdError: If ``observation.id`` already exists.
-            BrokenReferenceError: If any referenced ID does not exist.
-        """
-        ...
-
-    def register_experiment(self, experiment: Experiment) -> EpistemicGraphPort:
-        """Register a new experiment. Returns a new graph instance.
-
-        Validates that all referenced predictions and assumptions exist.
-        The ``observations`` field is a backlink and is ignored on registration.
-
-        Args:
-            experiment: The experiment to add. Must have a unique ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph containing the registered experiment.
-
-        Raises:
-            DuplicateIdError: If ``experiment.id`` already exists.
-            BrokenReferenceError: If any ``predictions_tested`` or
-                ``assumptions_tested`` ID does not exist.
-        """
-        ...
-
-    # ── Update mutations ──────────────────────────────────────────
-
-    def update_hypothesis(self, new_hypothesis: Hypothesis) -> EpistemicGraphPort:
-        """Replace a hypothesis's fields. Returns a new graph instance.
-
-        The new hypothesis must share the same ``id`` as an existing hypothesis.
-        Bidirectional links are updated by diffing old vs new references.
-
-        Args:
-            new_hypothesis: The updated hypothesis. Must match an existing ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph with the updated hypothesis.
-
-        Raises:
-            BrokenReferenceError: If the hypothesis does not exist or if any
-                newly referenced ID does not exist.
-            CycleError: If the updated ``depends_on`` would create a cycle.
-        """
-        ...
-
-    def update_assumption(self, new_assumption: Assumption) -> EpistemicGraphPort:
-        """Replace an assumption's fields. Returns a new graph instance.
-
-        Backlinks ``used_in_hypotheses`` and ``tested_by`` are preserved.
-
-        Args:
-            new_assumption: The updated assumption. Must match an existing ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph with the updated assumption.
-
-        Raises:
-            BrokenReferenceError: If the assumption does not exist or if
-                any ``depends_on`` ID does not exist.
-            CycleError: If the updated ``depends_on`` would create a cycle.
-        """
-        ...
-
-    def update_prediction(self, new_prediction: Prediction) -> EpistemicGraphPort:
-        """Replace a prediction's fields. Returns a new graph instance.
-
-        Bidirectional links with assumptions and independence groups are
-        updated by diffing old vs new references.
-
-        Args:
-            new_prediction: The updated prediction. Must match an existing ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph with the updated prediction.
-
-        Raises:
-            BrokenReferenceError: If the prediction does not exist or if
-                any newly referenced ID does not exist.
-        """
-        ...
-
-    def update_parameter(self, new_parameter: Parameter) -> EpistemicGraphPort:
-        """Replace a parameter's fields. Returns a new graph instance.
-
-        The ``used_in_analyses`` backlink is preserved from the existing record.
-
-        Args:
-            new_parameter: The updated parameter. Must match an existing ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph with the updated parameter.
-
-        Raises:
-            BrokenReferenceError: If the parameter does not exist.
-        """
-        ...
-
-    def update_analysis(self, new_analysis: Analysis) -> EpistemicGraphPort:
-        """Replace an analysis's fields. Returns a new graph instance.
-
-        ``hypotheses_covered`` is preserved; ``Parameter.used_in_analyses``
-        backlinks are updated by diffing old vs new ``uses_parameters``.
-
-        Args:
-            new_analysis: The updated analysis. Must match an existing ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph with the updated analysis.
-
-        Raises:
-            BrokenReferenceError: If the analysis does not exist or if
-                any ``uses_parameters`` ID does not exist.
-        """
-        ...
-
-    def update_objective(self, new_objective: Objective) -> EpistemicGraphPort:
-        """Replace an objective's fields. Returns a new graph instance.
-
-        Args:
-            new_objective: The updated objective. Must match an existing ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph with the updated objective.
-
-        Raises:
-            BrokenReferenceError: If the objective does not exist or if any
-                referenced hypothesis or prediction ID does not exist.
-        """
-        ...
-
-    def update_independence_group(self, new_group: IndependenceGroup) -> EpistemicGraphPort:
-        """Replace an independence group's annotation fields. Returns a new graph instance.
-
-        ``member_predictions`` backlink is preserved from the existing record.
-
-        Args:
-            new_group: The updated group. Must match an existing ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph with the updated group.
-
-        Raises:
-            BrokenReferenceError: If the group does not exist or if any
-                lineage ID does not exist.
-        """
-        ...
-
-    def update_pairwise_separation(self, new_sep: PairwiseSeparation) -> EpistemicGraphPort:
-        """Replace a pairwise separation record's fields. Returns a new graph instance.
-
-        Args:
-            new_sep: The updated separation. Must match an existing ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph with the updated separation record.
-
-        Raises:
-            BrokenReferenceError: If the separation does not exist, if
-                either group does not exist, or if both groups are the same.
-        """
-        ...
-
-    def update_discovery(self, new_discovery: Discovery) -> EpistemicGraphPort:
-        """Replace a discovery's fields. Returns a new graph instance.
-
-        Args:
-            new_discovery: The updated discovery. Must match an existing ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph with the updated discovery.
-
-        Raises:
-            BrokenReferenceError: If the discovery does not exist or if
-                any referenced ID does not exist.
-        """
-        ...
-
-    def update_dead_end(self, new_dead_end: DeadEnd) -> EpistemicGraphPort:
-        """Replace a dead end's fields. Returns a new graph instance.
-
-        Args:
-            new_dead_end: The updated dead end. Must match an existing ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph with the updated dead end.
-
-        Raises:
-            BrokenReferenceError: If the dead end does not exist or if
-                any referenced ID does not exist.
-        """
-        ...
-
-    def update_observation(self, new_observation: Observation) -> EpistemicGraphPort:
-        """Replace an observation's fields. Returns a new graph instance.
-
-        Diffs ``predictions`` links and updates ``Prediction.observations``
-        backlinks accordingly. Also diffs the ``experiment`` link and updates
-        ``Experiment.observations`` backlinks.
-
-        Args:
-            new_observation: The updated observation. Must match an existing ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph with the updated observation.
-
-        Raises:
-            BrokenReferenceError: If the observation does not exist or if
-                any referenced ID does not exist.
-        """
-        ...
-
-    def update_experiment(self, new_experiment: Experiment) -> EpistemicGraphPort:
-        """Replace an experiment's fields. Returns a new graph instance.
-
-        The ``observations`` backlink is preserved from the existing record.
-
-        Args:
-            new_experiment: The updated experiment. Must match an existing ``id``.
-
-        Returns:
-            EpistemicGraphPort: New graph with the updated experiment.
-
-        Raises:
-            BrokenReferenceError: If the experiment does not exist or if any
-                ``predictions_tested`` or ``assumptions_tested`` ID does not exist.
-        """
-        ...
-
-    # ── Status transitions ────────────────────────────────────────
-
-    def transition_prediction(self, pid: PredictionId, new_status: PredictionStatus) -> EpistemicGraphPort:
-        """Change a prediction's lifecycle status. Returns a new graph instance.
-
-        Args:
-            pid: The prediction ID to transition.
-            new_status: The target ``PredictionStatus`` value.
-
-        Returns:
-            EpistemicGraphPort: New graph with the updated prediction status.
-
-        Raises:
-            BrokenReferenceError: If the prediction does not exist.
-        """
-        ...
-
-    def transition_dead_end(self, did: DeadEndId, new_status: DeadEndStatus) -> EpistemicGraphPort:
-        """Change a dead end's lifecycle status. Returns a new graph instance.
-
-        Args:
-            did: The dead end ID to transition.
-            new_status: The target ``DeadEndStatus`` value.
-
-        Returns:
-            EpistemicGraphPort: New graph with the updated dead end status.
-
-        Raises:
-            BrokenReferenceError: If the dead end does not exist.
-            InvariantViolation: If the transition is not allowed.
-        """
-        ...
-
-    def transition_hypothesis(self, cid: HypothesisId, new_status: HypothesisStatus) -> EpistemicGraphPort:
-        """Change a hypothesis's lifecycle status. Returns a new graph instance.
-
-        Args:
-            cid: The hypothesis ID to transition.
-            new_status: The target ``HypothesisStatus`` value.
-
-        Returns:
-            EpistemicGraphPort: New graph with the updated hypothesis status.
-
-        Raises:
-            BrokenReferenceError: If the hypothesis does not exist.
-        """
-        ...
-
-    def transition_objective(self, tid: ObjectiveId, new_status: ObjectiveStatus) -> EpistemicGraphPort:
-        """Change an objective's lifecycle status. Returns a new graph instance.
-
-        Args:
-            tid: The objective ID to transition.
-            new_status: The target ``ObjectiveStatus`` value.
-
-        Returns:
-            EpistemicGraphPort: New graph with the updated objective status.
-
-        Raises:
-            BrokenReferenceError: If the objective does not exist.
-        """
-        ...
-
-    def transition_discovery(self, did: DiscoveryId, new_status: DiscoveryStatus) -> EpistemicGraphPort:
-        """Change a discovery's lifecycle status. Returns a new graph instance.
-
-        Args:
-            did: The discovery ID to transition.
-            new_status: The target ``DiscoveryStatus`` value.
-
-        Returns:
-            EpistemicGraphPort: New graph with the updated discovery status.
-
-        Raises:
-            BrokenReferenceError: If the discovery does not exist.
-            InvariantViolation: If the transition is not allowed.
-        """
-        ...
-
-    def transition_assumption(self, aid: AssumptionId, new_status: AssumptionStatus) -> EpistemicGraphPort:
-        """Change an assumption's lifecycle status. Returns a new graph instance.
-
-        Args:
-            aid: The assumption ID to transition.
-            new_status: The target ``AssumptionStatus`` value.
-
-        Returns:
-            EpistemicGraphPort: New graph with the updated assumption status.
-
-        Raises:
-            BrokenReferenceError: If the assumption does not exist.
-            InvariantViolation: If the transition is not allowed.
-        """
-        ...
-
-    def transition_observation(self, oid: ObservationId, new_status: ObservationStatus) -> EpistemicGraphPort:
-        """Change an observation's lifecycle status. Returns a new graph instance.
-
-        Args:
-            oid: The observation ID to transition.
-            new_status: The target ``ObservationStatus`` value.
-
-        Returns:
-            EpistemicGraphPort: New graph with the updated observation status.
-
-        Raises:
-            BrokenReferenceError: If the observation does not exist.
-            InvariantViolation: If the transition is not allowed.
-        """
-        ...
-
-    def transition_experiment(self, eid: ExperimentId, new_status: ExperimentStatus) -> EpistemicGraphPort:
-        """Change an experiment's lifecycle status. Returns a new graph instance.
-
-        Args:
-            eid: The experiment ID to transition.
-            new_status: The target ``ExperimentStatus`` value.
-
-        Returns:
-            EpistemicGraphPort: New graph with the updated experiment status.
-
-        Raises:
-            BrokenReferenceError: If the experiment does not exist.
-            InvariantViolation: If the transition is not allowed.
-        """
-        ...
-
-    # ── Result recording ──────────────────────────────────────────
 
     def record_analysis_result(
         self,
@@ -929,209 +352,5 @@ class EpistemicGraphPort(Protocol):
         """
         ...
 
-    # ── Removal mutations ─────────────────────────────────────────
 
-    def remove_prediction(self, pid: PredictionId) -> EpistemicGraphPort:
-        """Remove a prediction from the graph. Returns a new graph instance.
-
-        Tears down backlinks and scrubs soft references in objectives,
-        dead ends, and discoveries.
-
-        Args:
-            pid: The prediction ID to remove.
-
-        Returns:
-            EpistemicGraphPort: New graph without the prediction.
-
-        Raises:
-            BrokenReferenceError: If the prediction does not exist.
-        """
-        ...
-
-    def remove_hypothesis(self, cid: HypothesisId) -> EpistemicGraphPort:
-        """Remove a hypothesis from the graph. Returns a new graph instance.
-
-        Raises if any hypothesis or prediction still hard-references this hypothesis.
-        Callers must first update or remove all referencing entities.
-
-        Args:
-            cid: The hypothesis ID to remove.
-
-        Returns:
-            EpistemicGraphPort: New graph without the hypothesis.
-
-        Raises:
-            BrokenReferenceError: If the hypothesis does not exist or is still
-                referenced by other hypotheses or predictions.
-        """
-        ...
-
-    def remove_assumption(self, aid: AssumptionId) -> EpistemicGraphPort:
-        """Remove an assumption from the graph. Returns a new graph instance.
-
-        Raises if any hypothesis, prediction, or other assumption still
-        references this assumption.
-
-        Args:
-            aid: The assumption ID to remove.
-
-        Returns:
-            EpistemicGraphPort: New graph without the assumption.
-
-        Raises:
-            BrokenReferenceError: If the assumption does not exist or is
-                still referenced by other entities.
-        """
-        ...
-
-    def remove_parameter(self, pid: ParameterId) -> EpistemicGraphPort:
-        """Remove a parameter from the graph. Returns a new graph instance.
-
-        Raises if any analysis still references this parameter.
-
-        Args:
-            pid: The parameter ID to remove.
-
-        Returns:
-            EpistemicGraphPort: New graph without the parameter.
-
-        Raises:
-            BrokenReferenceError: If the parameter does not exist or is
-                still used by analyses.
-        """
-        ...
-
-    def remove_analysis(self, anid: AnalysisId) -> EpistemicGraphPort:
-        """Remove an analysis from the graph. Returns a new graph instance.
-
-        Raises if any hypothesis or prediction still hard-references this analysis.
-
-        Args:
-            anid: The analysis ID to remove.
-
-        Returns:
-            EpistemicGraphPort: New graph without the analysis.
-
-        Raises:
-            BrokenReferenceError: If the analysis does not exist or is
-                still referenced by hypotheses or predictions.
-        """
-        ...
-
-    def remove_independence_group(self, gid: IndependenceGroupId) -> EpistemicGraphPort:
-        """Remove an independence group from the graph. Returns a new graph instance.
-
-        Raises if any prediction or pairwise separation still references
-        this group.
-
-        Args:
-            gid: The independence group ID to remove.
-
-        Returns:
-            EpistemicGraphPort: New graph without the group.
-
-        Raises:
-            BrokenReferenceError: If the group does not exist or is still
-                referenced by predictions or separations.
-        """
-        ...
-
-    def remove_objective(self, tid: ObjectiveId) -> EpistemicGraphPort:
-        """Remove an objective from the graph. Returns a new graph instance.
-
-        Objectives are leaf entities. Removal is always structurally safe.
-
-        Args:
-            tid: The objective ID to remove.
-
-        Returns:
-            EpistemicGraphPort: New graph without the objective.
-
-        Raises:
-            BrokenReferenceError: If the objective does not exist.
-        """
-        ...
-
-    def remove_discovery(self, did: DiscoveryId) -> EpistemicGraphPort:
-        """Remove a discovery from the graph. Returns a new graph instance.
-
-        Discoveries are leaf entities. Removal is always structurally safe.
-
-        Args:
-            did: The discovery ID to remove.
-
-        Returns:
-            EpistemicGraphPort: New graph without the discovery.
-
-        Raises:
-            BrokenReferenceError: If the discovery does not exist.
-        """
-        ...
-
-    def remove_dead_end(self, did: DeadEndId) -> EpistemicGraphPort:
-        """Remove a dead end from the graph. Returns a new graph instance.
-
-        Dead ends are leaf entities. Removal is always structurally safe.
-
-        Args:
-            did: The dead end ID to remove.
-
-        Returns:
-            EpistemicGraphPort: New graph without the dead end.
-
-        Raises:
-            BrokenReferenceError: If the dead end does not exist.
-        """
-        ...
-
-    def remove_pairwise_separation(self, sid: PairwiseSeparationId) -> EpistemicGraphPort:
-        """Remove a pairwise separation record from the graph. Returns a new graph instance.
-
-        Args:
-            sid: The separation record ID to remove.
-
-        Returns:
-            EpistemicGraphPort: New graph without the separation record.
-
-        Raises:
-            BrokenReferenceError: If the separation does not exist.
-        """
-        ...
-
-    def remove_observation(self, oid: ObservationId) -> EpistemicGraphPort:
-        """Remove an observation from the graph. Returns a new graph instance.
-
-        Tears down ``Prediction.observations`` and ``Experiment.observations``
-        backlinks. Observations are provenance records. Nothing hard-blocks
-        their removal.
-
-        Args:
-            oid: The observation ID to remove.
-
-        Returns:
-            EpistemicGraphPort: New graph without the observation.
-
-        Raises:
-            BrokenReferenceError: If the observation does not exist.
-        """
-        ...
-
-    def remove_experiment(self, eid: ExperimentId) -> EpistemicGraphPort:
-        """Remove an experiment from the graph. Returns a new graph instance.
-
-        Clears ``Observation.experiment`` for all observations that
-        referenced this experiment.
-
-        Args:
-            eid: The experiment ID to remove.
-
-        Returns:
-            EpistemicGraphPort: New graph without the experiment.
-
-        Raises:
-            BrokenReferenceError: If the experiment does not exist.
-        """
-        ...
-
-
-__all__ = ["EpistemicGraphPort"]
+__all__ = ["EpistemicGraphPort", "GraphReader"]

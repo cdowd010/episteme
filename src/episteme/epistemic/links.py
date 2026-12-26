@@ -24,7 +24,7 @@ from functools import cache, lru_cache
 
 from .codec import COLLECTIONS, ENTITY_TYPES, reference_fields
 from .evidence import cited_ids
-from .ports import EpistemicGraphPort
+from .ports import GraphReader
 
 Ref = tuple[str, str]
 """A record, as its resource and ID: ``("prediction", "P-001")``."""
@@ -41,6 +41,26 @@ BACKLINKS = (
     ("observation", "experiment", "experiment", "observations"),
 )
 
+HOLDING = frozenset({
+    ("hypothesis", "assumptions"),
+    ("hypothesis", "depends_on"),
+    ("hypothesis", "analyses"),
+    ("assumption", "depends_on"),
+    ("prediction", "hypothesis_ids"),
+    ("prediction", "tests_assumptions"),
+    ("prediction", "conditional_on"),
+    ("prediction", "analyses"),
+    ("prediction", "independence_group"),
+    ("analysis", "uses_parameters"),
+    ("pairwise_separation", "group_a"),
+    ("pairwise_separation", "group_b"),
+    ("pairwise_separation", "others"),
+})
+"""Fields without which a record would not mean the same: what they name cannot be removed.
+
+Other links to a record that is removed are dropped.
+"""
+
 CITED = "evidence_refs"
 """The step from a prediction to the evidence its verdict cites, by ID."""
 
@@ -53,7 +73,7 @@ RESTING_ON = "~depends_on*.~assumptions.~depends_on*.~hypothesis_ids"
 """From an assumption to the predictions that rest on it by way of hypotheses.
 
 Together with ``CONDITIONED`` it is the reverse of
-``EpistemicGraphPort.prediction_implicit_assumptions``.
+``GraphReader.prediction_implicit_assumptions``.
 """
 
 CONDITIONED = "~depends_on*.~conditional_on"
@@ -82,6 +102,16 @@ def forward_fields(resource: str) -> dict[str, str]:
         name: target for name, target in reference_fields(resource).items()
         if (resource, name) not in _MIRRORED
     }
+
+
+@lru_cache(maxsize=None)
+def backlinks(resource: str) -> tuple[str, ...]:
+    """Return the fields of a resource that mirror links from others.
+
+    Args:
+        resource: A canonical resource key.
+    """
+    return tuple(name for target, name in _MIRRORED if target == resource)
 
 
 @lru_cache(maxsize=None)
@@ -195,7 +225,7 @@ def fields_read(path: str) -> frozenset[str] | None:
     return frozenset(filter(None, names.split(","))) if separator else None
 
 
-def follow(graph: EpistemicGraphPort, ref: Ref, step: Step) -> set[Ref]:
+def follow(graph: GraphReader, ref: Ref, step: Step) -> set[Ref]:
     """Return the records one step away from a record, without repeating.
 
     Args:
@@ -226,7 +256,7 @@ def follow(graph: EpistemicGraphPort, ref: Ref, step: Step) -> set[Ref]:
     return {(target, other) for other in ids_in(getattr(entity, step.field))}
 
 
-def walk(graph: EpistemicGraphPort, starts: Iterable[Ref], steps: Iterable[Step]) -> set[Ref]:
+def walk(graph: GraphReader, starts: Iterable[Ref], steps: Iterable[Step]) -> set[Ref]:
     """Return where a path leads from a set of records.
 
     Args:
@@ -249,20 +279,20 @@ def walk(graph: EpistemicGraphPort, starts: Iterable[Ref], steps: Iterable[Step]
     return current
 
 
-def _onward(graph: EpistemicGraphPort, refs: set[Ref], step: Step) -> set[Ref]:
+def _onward(graph: GraphReader, refs: set[Ref], step: Step) -> set[Ref]:
     """Return the records one step away from any of several."""
     from_here = [ref for ref in refs if _lands(ref[0], step)]
     graph.expect(from_here)
     return {found for ref in from_here for found in follow(graph, ref, step)}
 
 
-def reach(graph: EpistemicGraphPort, ref: Ref, path: str) -> set[Ref]:
+def reach(graph: GraphReader, ref: Ref, path: str) -> set[Ref]:
     """Return where ``path`` leads from one record, as ``walk`` does."""
     return walk(graph, (ref,), parse(path))
 
 
 def leading_to(
-    graph: EpistemicGraphPort, starts: Iterable[Ref], paths: Iterable[str],
+    graph: GraphReader, starts: Iterable[Ref], paths: Iterable[str],
     wanted: Callable[[Ref], bool],
 ) -> set[Ref]:
     """Return those of several records from which a path leads to one that is wanted.
@@ -309,7 +339,7 @@ def leading_to(
     return found
 
 
-def ids(graph: EpistemicGraphPort, ref: Ref, path: str, resource: str) -> set[str]:
+def ids(graph: GraphReader, ref: Ref, path: str, resource: str) -> set[str]:
     """Return the IDs of the records of ``resource`` that ``path`` leads to."""
     return {identifier for kind, identifier in reach(graph, ref, path) if kind == resource}
 
@@ -376,7 +406,7 @@ def reverse(path: str, resource: str) -> list[Point]:
     return points
 
 
-def back(graph: EpistemicGraphPort, ref: Ref, undo: tuple[Either, ...]) -> set[Ref]:
+def back(graph: GraphReader, ref: Ref, undo: tuple[Either, ...]) -> set[Ref]:
     """Follow the steps ``reverse`` gives, from a record that was read.
 
     Args:
@@ -410,7 +440,7 @@ def _lands(resource: str, step: Step) -> tuple[str, ...]:
 
 
 __all__ = [
-    "ABOUT", "BACKLINKS", "CITED", "CONDITIONED", "Either", "Point", "RESTING_ON", "Ref", "Step", "back",
-    "fields_read", "follow", "forward_fields", "ids", "ids_in", "leading_to", "linkers", "outgoing", "parse", "reach", "reverse",
-    "walk",
+    "ABOUT", "BACKLINKS", "CITED", "CONDITIONED", "EARLIER", "Either", "HOLDING", "Point", "RESTING_ON",
+    "Ref", "Step", "back", "backlinks", "fields_read", "follow", "forward_fields", "ids", "ids_in",
+    "leading_to", "linkers", "outgoing", "parse", "reach", "reverse", "walk",
 ]

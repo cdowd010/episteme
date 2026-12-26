@@ -11,25 +11,13 @@ from dataclasses import dataclass, field
 
 @dataclass(frozen=True)
 class ResourceSpec:
-    """Metadata describing how a resource type maps to ``EpistemicGraphPort`` methods.
+    """What the gateway needs to know about a kind of record.
 
-    The gateway uses this to resolve generic operation names (``register``,
-    ``set``, ``transition``) to the concrete method names on the graph
-    aggregate and to the attribute name where entities are stored.
+    What the model itself says is not repeated here: its fields, the links it
+    has, and the statuses it can go through.
 
     Attributes:
         id_prefix: What IDs begin with, for entities registered without one.
-        collection_attr: Name of the ``EpistemicGraphPort`` attribute that
-            holds all entities of this type, e.g. ``"hypotheses"``.
-        register_method: Method name on ``EpistemicGraphPort`` to call when
-            registering a new entity, e.g. ``"register_hypothesis"``.
-        update_method: Method name on ``EpistemicGraphPort`` to call when
-            updating an existing entity, e.g. ``"update_hypothesis"``.
-        remove_method: Method name on ``EpistemicGraphPort`` to call when
-            removing an entity, e.g. ``"remove_hypothesis"``.
-        transition_method: Method name on ``EpistemicGraphPort`` to call
-            when transitioning entity status, e.g. ``"transition_hypothesis"``.
-            ``None`` for resource types that do not support status transitions.
         invalidating_statuses: Statuses that record that something turned out
             to be wrong. Moving an entity into one is never blocked by the
             CRITICAL findings it causes downstream: those findings are the
@@ -46,11 +34,6 @@ class ResourceSpec:
     """
 
     id_prefix: str
-    collection_attr: str
-    register_method: str
-    update_method: str
-    remove_method: str
-    transition_method: str | None = None
     invalidating_statuses: frozenset[str] = frozenset()
     author_path: tuple[str, ...] = ()
     change_stamps: Mapping[str, str] = field(default_factory=dict)
@@ -63,10 +46,10 @@ class QuerySpec:
     """Metadata describing a named read-only query exposed by the gateway.
 
     Each entry in ``QUERY_SPECS`` maps a caller-facing query name to the
-    concrete ``EpistemicGraphPort`` method that implements it.
+    concrete ``GraphReader`` method that implements it.
 
     Attributes:
-        method_name: Name of the ``EpistemicGraphPort`` method to call,
+        method_name: Name of the ``GraphReader`` method to call,
             e.g. ``"hypothesis_lineage"``.
         takes: The resource whose ID it takes, e.g. ``"hypothesis"``.
         answers: What it returns, in one sentence.
@@ -79,18 +62,18 @@ class QuerySpec:
 
 RESOURCE_SPECS: dict[str, ResourceSpec] = {
     "hypothesis": ResourceSpec(
-        "H", "hypotheses", "register_hypothesis", "update_hypothesis", "remove_hypothesis",
-        "transition_hypothesis", invalidating_statuses=frozenset({"retracted"}),
+        "H",
+        invalidating_statuses=frozenset({"retracted"}),
         brief=("statement", "status"), rare=("parameter_constraints", "tags"),
     ),
     "assumption": ResourceSpec(
-        "A", "assumptions", "register_assumption", "update_assumption", "remove_assumption",
-        "transition_assumption", invalidating_statuses=frozenset({"falsified"}),
+        "A",
+        invalidating_statuses=frozenset({"falsified"}),
         brief=("statement", "status"),
     ),
     "prediction": ResourceSpec(
-        "P", "predictions", "register_prediction", "update_prediction", "remove_prediction",
-        "transition_prediction", author_path=("adjudication_rationale", "authored_by"),
+        "P",
+        author_path=("adjudication_rationale", "authored_by"),
         brief=("observable", "predicted", "status"),
         rare=(
             "measurement_regime", "observed_bound", "specification", "independence_group",
@@ -98,58 +81,52 @@ RESOURCE_SPECS: dict[str, ResourceSpec] = {
         ),
     ),
     "analysis": ResourceSpec(
-        "AN", "analyses", "register_analysis", "update_analysis", "remove_analysis",
+        "AN",
         brief=("path", "last_result_date"),
     ),
     "objective": ResourceSpec(
-        "OBJ", "objectives", "register_objective", "update_objective", "remove_objective",
-        "transition_objective",
+        "OBJ",
         brief=("title", "kind", "status"),
         rare=("related_dead_ends", "related_observations", "source", "tags"),
     ),
     "discovery": ResourceSpec(
-        "D", "discoveries", "register_discovery", "update_discovery", "remove_discovery",
-        "transition_discovery",
+        "D",
         brief=("title", "status"),
     ),
     "dead_end": ResourceSpec(
-        "DE", "dead_ends", "register_dead_end", "update_dead_end", "remove_dead_end",
-        "transition_dead_end",
+        "DE",
         brief=("title", "status"),
     ),
     "parameter": ResourceSpec(
-        "PAR", "parameters", "register_parameter", "update_parameter", "remove_parameter",
+        "PAR",
         change_stamps={"value": "last_modified"},
         brief=("name", "value", "unit"),
     ),
     "independence_group": ResourceSpec(
-        "IG", "independence_groups", "register_independence_group",
-        "update_independence_group", "remove_independence_group",
+        "IG",
         brief=("label",),
     ),
     "pairwise_separation": ResourceSpec(
-        "PS", "pairwise_separations", "add_pairwise_separation",
-        "update_pairwise_separation", "remove_pairwise_separation",
+        "PS",
         brief=("basis", "group_a", "group_b"),
     ),
     "observation": ResourceSpec(
-        "OBS", "observations", "register_observation", "update_observation", "remove_observation",
-        "transition_observation", author_path=("recorded_by",),
+        "OBS",
+        author_path=("recorded_by",),
         brief=("description", "value", "date", "status"),
         rare=("systematic_uncertainty", "experiment", "related_assumptions", "tags"),
     ),
     "experiment": ResourceSpec(
-        "EXP", "experiments", "register_experiment", "update_experiment", "remove_experiment",
-        "transition_experiment",
+        "EXP",
         brief=("title", "status"),
     ),
     "acceptance": ResourceSpec(
-        "AC", "acceptances", "register_acceptance", "update_acceptance", "remove_acceptance",
+        "AC",
         author_path=("accepted_by",),
         brief=("finding", "source", "reason"),
     ),
     "review": ResourceSpec(
-        "R", "reviews", "register_review", "update_review", "remove_review", "transition_review",
+        "R",
         brief=(
             "note", "found", "agrees", "by", "prediction", "hypothesis", "assumption", "discovery",
             "reply",

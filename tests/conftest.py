@@ -52,11 +52,11 @@ def base_graph() -> EpistemicGraph:
     """
     graph = EpistemicGraph()
 
-    graph = graph.register_objective(
+    graph = graph.register(
         Objective(id=ObjectiveId("T-001"), title="Catalysis Objective", kind=ObjectiveKind.EXPLANATORY, status=ObjectiveStatus.ACTIVE)
     )
 
-    graph = graph.register_assumption(
+    graph = graph.register(
         Assumption(
             id=AssumptionId("A-001"),
             statement="Detector calibrated",
@@ -66,7 +66,7 @@ def base_graph() -> EpistemicGraph:
         )
     )
 
-    graph = graph.register_hypothesis(
+    graph = graph.register(
         Hypothesis(
             id=HypothesisId("C-001"),
             statement="Catalyst X increases yield",
@@ -78,7 +78,7 @@ def base_graph() -> EpistemicGraph:
         )
     )
 
-    graph = graph.register_prediction(
+    graph = graph.register(
         Prediction(
             id=PredictionId("P-001"),
             observable="yield",
@@ -92,7 +92,7 @@ def base_graph() -> EpistemicGraph:
         )
     )
 
-    graph = graph.register_observation(
+    graph = graph.register(
         Observation(
             id=ObservationId("OBS-001"),
             description="Initial yield measurement",
@@ -102,7 +102,7 @@ def base_graph() -> EpistemicGraph:
         )
     )
 
-    graph = graph.register_observation(
+    graph = graph.register(
         Observation(
             id=ObservationId("OBS-002"),
             description="Controlled experiment result",
@@ -113,7 +113,7 @@ def base_graph() -> EpistemicGraph:
         )
     )
 
-    graph = graph.register_parameter(
+    graph = graph.register(
         Parameter(
             id=ParameterId("PAR-001"),
             name="threshold",
@@ -122,7 +122,7 @@ def base_graph() -> EpistemicGraph:
         )
     )
 
-    graph = graph.register_analysis(
+    graph = graph.register(
         Analysis(id=AnalysisId("AN-001"), uses_parameters={ParameterId("PAR-001")})
     )
 

@@ -11,7 +11,7 @@ from episteme.epistemic.model import Parameter
 def test_round_trip_and_listing(tmp_path):
     store = JsonSnapshotStore(tmp_path / "snapshots")
     assert store.labels() == []
-    graph = EpistemicGraph(version=4).register_parameter(Parameter("PAR-1", "n", 1))
+    graph = EpistemicGraph(version=4).register(Parameter("PAR-1", "n", 1))
     store.save("phase-1", graph)
     store.save("v1.2", EpistemicGraph())
     assert store.load("phase-1") == graph

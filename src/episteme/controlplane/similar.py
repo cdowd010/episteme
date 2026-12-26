@@ -13,9 +13,9 @@ from math import log
 import re
 
 from ._gateway_catalog import RESOURCE_SPECS
-from ..epistemic.codec import entity_to_dict
+from ..epistemic.codec import COLLECTIONS, entity_to_dict
 from ..epistemic.naming import plain_words
-from ..epistemic.ports import EpistemicGraphPort
+from ..epistemic.ports import GraphReader
 
 _ENOUGH = {
     "hypothesis": 0.2, "assumption": 0.2, "objective": 0.25, "dead_end": 0.25, "discovery": 0.25,
@@ -38,7 +38,7 @@ _STARTS = 8
 
 
 def similar(
-    graph: EpistemicGraphPort,
+    graph: GraphReader,
     resource: str,
     fields: Mapping[str, object],
     *,
@@ -67,7 +67,7 @@ def similar(
     own = _telling(fields.get(name))
     if resource not in _ENOUGH or len(own) < 2:
         return []
-    entities = getattr(graph, RESOURCE_SPECS[resource].collection_attr)
+    entities = getattr(graph, COLLECTIONS[resource])
     prefix = RESOURCE_SPECS[resource].id_prefix
     starts = [f"{prefix}-{word}" for word in sorted(own, key=len, reverse=True) if word.isalpha()]
     known = {*besides, fields.get("id"), *_named_by(fields)}

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from ..epistemic.ports import EpistemicGraphPort
+from ..epistemic.ports import GraphReader
 from ..epistemic.types import (
     AssumptionType,
     ConfidenceTier,
@@ -95,7 +95,7 @@ class GraphMetrics:
 # ── Computation ──────────────────────────────────────────────────
 
 
-def compute_metrics(graph: EpistemicGraphPort) -> GraphMetrics:
+def compute_metrics(graph: GraphReader) -> GraphMetrics:
     """Compute aggregate metrics from the epistemic graph.
 
     Pure function. No I/O, no side effects. Counts entities in every

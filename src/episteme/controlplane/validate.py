@@ -14,7 +14,7 @@ from dataclasses import replace
 from .check import check_refs
 from ..epistemic.invariants import check_change, validate_all
 from ..epistemic.overview import FINDINGS, noted_finding, overview_of
-from ..epistemic.ports import EpistemicGraphPort, GraphValidator
+from ..epistemic.ports import GraphReader, GraphValidator
 from ..epistemic.types import Finding, Severity
 
 
@@ -25,7 +25,7 @@ class DomainValidator:
     full suite of semantic and coverage invariant checks on the graph.
     """
 
-    def validate(self, graph: EpistemicGraphPort) -> list[Finding]:
+    def validate(self, graph: GraphReader) -> list[Finding]:
         """Run all epistemic invariants and return findings.
 
         Args:
@@ -38,7 +38,7 @@ class DomainValidator:
         return validate_all(graph)
 
     def validate_change(
-        self, before: EpistemicGraphPort, after: EpistemicGraphPort
+        self, before: GraphReader, after: GraphReader
     ) -> tuple[list[Finding], list[Finding]]:
         """Return the findings a change may alter, before and after it.
 
@@ -68,7 +68,7 @@ class ProjectValidator:
     def __init__(self, extra_validators: Iterable[GraphValidator] = ()) -> None:
         self._extra_validators = tuple(extra_validators)
 
-    def validate(self, graph: EpistemicGraphPort) -> list[Finding]:
+    def validate(self, graph: GraphReader) -> list[Finding]:
         """Run the full project validation and return findings.
 
         Args:
@@ -81,7 +81,7 @@ class ProjectValidator:
 
 
 def validate_project(
-    graph: EpistemicGraphPort,
+    graph: GraphReader,
     extra_validators: Iterable[GraphValidator] = (),
     *,
     thorough: bool = True,
@@ -114,7 +114,7 @@ def validate_project(
     return mark_accepted(graph, findings)
 
 
-def mark_accepted(graph: EpistemicGraphPort, findings: Iterable[Finding]) -> list[Finding]:
+def mark_accepted(graph: GraphReader, findings: Iterable[Finding]) -> list[Finding]:
     """Note on each finding why it was accepted, if it was.
 
     A CRITICAL finding is never marked: it has to be resolved.

@@ -10,13 +10,13 @@ from pathlib import Path
 
 from .json_repository import COLLECTIONS, graph_to_dict
 from ..epistemic.codec import get_entity_class, serialize_value
-from ..epistemic.ports import Artifact, EpistemicGraphPort
+from ..epistemic.ports import Artifact, GraphReader
 
 
 class JsonExporter:
     """``GraphExporter`` producing one JSON file, in the format the graph is stored in."""
 
-    def export(self, graph: EpistemicGraphPort) -> Iterator[Artifact]:
+    def export(self, graph: GraphReader) -> Iterator[Artifact]:
         """Yield the graph as one artifact, ``graph.json``.
 
         Args:
@@ -36,7 +36,7 @@ class CsvExporter:
     structured values are written as JSON, and an absent value is empty.
     """
 
-    def export(self, graph: EpistemicGraphPort) -> Iterator[Artifact]:
+    def export(self, graph: GraphReader) -> Iterator[Artifact]:
         """Yield one table per entity type, e.g. ``predictions.csv``.
 
         Args:

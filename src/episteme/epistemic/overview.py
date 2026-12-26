@@ -17,7 +17,7 @@ from .codec import COLLECTIONS
 from .evidence import in_play, standing_observations
 from .graph import EpistemicGraph
 from .invariants import VALIDATORS, compare
-from .ports import EpistemicGraphPort
+from .ports import GraphReader
 from .reviews import awaiting_review, decided_alone, is_open, objections
 from .scope import Check, Scope, each, reads
 from .types import (
@@ -78,7 +78,7 @@ def _of_status(resource: str, name: str, ranks: Mapping[object, int]) -> Check:
     """Make the check that lists the records with one of several statuses."""
 
     @reads(**{resource: (":status",)})
-    def listed(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Note]:
+    def listed(graph: GraphReader, only: Scope | None = None) -> list[Note]:
         return [
             Note(name, ranks[entity.status], identifier)
             for identifier, entity in each(graph, resource, only) if entity.status in ranks
@@ -92,7 +92,7 @@ def _pending(name: str, *, with_evidence: bool) -> Check:
     """Make the check that lists pending predictions, with evidence or without."""
 
     @reads(prediction=(":status,observations", "observations:status"))
-    def listed(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Note]:
+    def listed(graph: GraphReader, only: Scope | None = None) -> list[Note]:
         return [
             Note(name, 0, pid) for pid, prediction in each(graph, "prediction", only)
             if prediction.status == PredictionStatus.PENDING
@@ -104,7 +104,7 @@ def _pending(name: str, *, with_evidence: bool) -> Check:
 
 
 @reads(prediction=("observations:recorded_by", "~prediction"))
-def _awaiting_review(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Note]:
+def _awaiting_review(graph: GraphReader, only: Scope | None = None) -> list[Note]:
     return [
         Note("awaiting_review", 0 if decided_alone(graph, prediction) else 1, pid)
         for pid, prediction in each(graph, "prediction", only)
@@ -118,7 +118,7 @@ def _awaiting_review(graph: EpistemicGraphPort, only: Scope | None = None) -> li
     ),
     prediction=("", "~prediction"),
 )
-def _objections(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Note]:
+def _objections(graph: GraphReader, only: Scope | None = None) -> list[Note]:
     return [
         Note("open_objections", 0, rid) for rid, review in each(graph, "review", only)
         if is_open(graph, review)
@@ -130,7 +130,7 @@ def _objections(graph: EpistemicGraphPort, only: Scope | None = None) -> list[No
 
 
 @reads(discovery=(":status,date",))
-def _discoveries(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Note]:
+def _discoveries(graph: GraphReader, only: Scope | None = None) -> list[Note]:
     return [
         Note("discoveries", -discovery.date.toordinal(), did)
         for did, discovery in each(graph, "discovery", only)
@@ -139,7 +139,7 @@ def _discoveries(graph: EpistemicGraphPort, only: Scope | None = None) -> list[N
 
 
 @reads(hypothesis=(":status,superseded_by",))
-def _hypotheses(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Note]:
+def _hypotheses(graph: GraphReader, only: Scope | None = None) -> list[Note]:
     ranks = {
         HypothesisStatus.ACTIVE: 0, HypothesisStatus.REVISED: 1, HypothesisStatus.DEFERRED: 2,
     }
@@ -150,7 +150,7 @@ def _hypotheses(graph: EpistemicGraphPort, only: Scope | None = None) -> list[No
 
 
 @reads(hypothesis=(":status,superseded_by", "~hypothesis_ids:status"))
-def _dropped(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Note]:
+def _dropped(graph: GraphReader, only: Scope | None = None) -> list[Note]:
     notes = []
     for hid, hypothesis in each(graph, "hypothesis", only):
         if in_play(hypothesis):
@@ -208,14 +208,14 @@ def noted_finding(note: Note) -> Finding:
 # ── Working them out ──────────────────────────────────────────────
 
 
-def notes(graph: EpistemicGraphPort) -> set[Note]:
+def notes(graph: GraphReader) -> set[Note]:
     """Go through a whole graph and return the notes on it."""
     found = {finding_note(finding) for check in VALIDATORS for finding in check(graph)}
     return found.union(*(check(graph) for check in LISTS.values()))
 
 
 def differences(
-    before: EpistemicGraphPort, after: EpistemicGraphPort
+    before: GraphReader, after: GraphReader
 ) -> tuple[set[Note], set[Note]]:
     """Return what a change makes different, going through what it can affect.
 
@@ -234,7 +234,7 @@ def differences(
     return was - now, now - was
 
 
-def overview_of(graph: EpistemicGraphPort) -> Overview:
+def overview_of(graph: GraphReader) -> Overview:
     """Return the notes on a graph: the stored ones if there are any.
 
     Args:
@@ -253,7 +253,7 @@ def overview_of(graph: EpistemicGraphPort) -> Overview:
 class _WorkedOut:
     """The notes on a graph, made when they are asked for."""
 
-    def __init__(self, graph: EpistemicGraphPort) -> None:
+    def __init__(self, graph: GraphReader) -> None:
         self._graph = graph
         self._lists: dict[str, list[Note]] = {}
 

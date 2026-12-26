@@ -42,7 +42,7 @@ from ..epistemic.graph import EpistemicGraph
 from ..epistemic.history import GENESIS, graph_state
 from ..epistemic.links import BACKLINKS, outgoing
 from ..epistemic.overview import CHECKS, Note, differences, notes
-from ..epistemic.ports import EpistemicGraphPort
+from ..epistemic.ports import GraphReader
 from ..epistemic.types import Finding
 
 FORMAT = 2
@@ -537,7 +537,7 @@ class SqlRepository:
         """Return the graph as it is stored now. Its records are fetched as needed."""
         return self._graph(_Snapshot(self, self.head()))
 
-    def save(self, graph: EpistemicGraphPort) -> None:
+    def save(self, graph: GraphReader) -> None:
         """Store a graph, whatever is there now, and log nothing."""
         with self.database.writing() as writer:
             self._replace(writer, graph)
@@ -547,7 +547,7 @@ class SqlRepository:
         graph = self.load()
         return graph, SqlTransactionLog(self, upto=self._snapshot(graph).head.logged).lines()
 
-    def fill(self, graph: EpistemicGraphPort, lines: Iterable[str]) -> None:
+    def fill(self, graph: GraphReader, lines: Iterable[str]) -> None:
         """Take over the ``contents`` of another repository, as they are.
 
         Raises:
@@ -560,7 +560,7 @@ class SqlRepository:
             self._replace(writer, graph, lines)
 
     def _replace(
-        self, writer: Writer, graph: EpistemicGraphPort, lines: Iterable[str] = ()
+        self, writer: Writer, graph: GraphReader, lines: Iterable[str] = ()
     ) -> None:
         snapshot = _Snapshot(self, self.head(writer))
         snapshot.source = writer
@@ -571,7 +571,7 @@ class SqlRepository:
         writer.finish(*work.statements())
 
     @contextmanager
-    def transaction(self, since: EpistemicGraphPort | None = None) -> Iterator[_Transaction]:
+    def transaction(self, since: GraphReader | None = None) -> Iterator[_Transaction]:
         """Change what is stored, unless what it was made from has changed.
 
         Args:
@@ -672,7 +672,7 @@ class SqlRepository:
             graph.overview = _Notes(snapshot)
         return graph
 
-    def _snapshot(self, graph: EpistemicGraphPort | None) -> _Snapshot | None:
+    def _snapshot(self, graph: GraphReader | None) -> _Snapshot | None:
         """Return the snapshot that a graph was made from, if it is one of ours."""
         base = getattr(getattr(graph, "hypotheses", None), "base", None)
         ours = isinstance(base, _Collection) and base.snapshot.repository is self
@@ -699,12 +699,12 @@ class SqlRepository:
 class _Transaction:
     """What one transaction starts from, and what it is to write."""
 
-    def __init__(self, graph: EpistemicGraphPort) -> None:
+    def __init__(self, graph: GraphReader) -> None:
         self.graph = graph
-        self.written: tuple[EpistemicGraphPort, Iterable[Mapping[str, object]]] | None = None
+        self.written: tuple[GraphReader, Iterable[Mapping[str, object]]] | None = None
 
     def write(
-        self, graph: EpistemicGraphPort, entries: Iterable[Mapping[str, object]] = ()
+        self, graph: GraphReader, entries: Iterable[Mapping[str, object]] = ()
     ) -> None:
         self.written = (graph, entries)
 
@@ -739,7 +739,7 @@ class _Work:
         self._new = head
 
     def store(
-        self, before: EpistemicGraphPort, after: EpistemicGraphPort,
+        self, before: GraphReader, after: GraphReader,
         entries: Iterable[Mapping[str, object]], version: int, lines: Iterable[str] = (),
     ) -> None:
         """Work out the rows.
@@ -790,7 +790,7 @@ class _Work:
             for each in some:
                 self._counts[f"~{each.name}"] = self._counts.get(f"~{each.name}", 0) + by
 
-    def note_all(self, graph: EpistemicGraphPort) -> None:
+    def note_all(self, graph: GraphReader) -> None:
         """Work out the rows for all the notes on a graph, instead of those there are."""
         for name in [name for name in self._counts if name.startswith("~")]:
             del self._counts[name]

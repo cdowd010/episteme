@@ -4,8 +4,8 @@ from __future__ import annotations
 import pytest
 
 import episteme as ep
-from episteme.controlplane.gateway import RESOURCE_SPECS
 from episteme.controlplane.validate import ProjectValidator
+from episteme.epistemic.codec import COLLECTIONS
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.views.markdown import MarkdownRenderer, render_block
 
@@ -29,14 +29,14 @@ def client():
 
 def test_every_entity_appears_on_a_page(base_graph):
     text = "\n".join(pages(base_graph).values())
-    for spec in RESOURCE_SPECS.values():
-        for identifier in getattr(base_graph, spec.collection_attr):
+    for collection in COLLECTIONS.values():
+        for identifier in getattr(base_graph, collection):
             assert identifier in text
 
 
 def test_every_kind_of_entity_has_a_block():
-    for spec in RESOURCE_SPECS.values():
-        assert render_block(EpistemicGraph(), spec.collection_attr) == "None recorded."
+    for collection in COLLECTIONS.values():
+        assert render_block(EpistemicGraph(), collection) == "None recorded."
 
 
 def test_entities_are_sorted_by_id(client):

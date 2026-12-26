@@ -9,7 +9,7 @@ from ._ports_artifacts import Artifact, ArtifactSink, GraphExporter, GraphRender
 from ._ports_services import (
     ChangeValidator, FileVersions, GraphValidator, PayloadValidator, ProseSync, TransactionLog,
 )
-from ._ports_graph import EpistemicGraphPort
+from ._ports_graph import EpistemicGraphPort, GraphReader
 from ._ports_storage import GraphRepository, RepositoryTransaction, SnapshotStore
 
 
@@ -23,6 +23,7 @@ __all__ = [
     "ProseSync",
     "TransactionLog",
     "GraphExporter",
+    "GraphReader",
     "GraphRenderer",
     "GraphRepository",
     "GraphValidator",

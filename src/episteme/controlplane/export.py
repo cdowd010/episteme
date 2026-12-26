@@ -6,11 +6,11 @@ snapshots. They do not affect canonical state.
 """
 from __future__ import annotations
 
-from ..epistemic.ports import ArtifactSink, EpistemicGraphPort, GraphExporter
+from ..epistemic.ports import ArtifactSink, GraphExporter, GraphReader
 
 
 def export(
-    graph: EpistemicGraphPort,
+    graph: GraphReader,
     exporter: GraphExporter,
     sink: ArtifactSink,
 ) -> None:

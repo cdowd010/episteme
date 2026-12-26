@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from typing import Protocol
 
-from ._ports_graph import EpistemicGraphPort
+from ._ports_graph import GraphReader
 from .types import Finding
 
 
@@ -16,7 +16,7 @@ class GraphValidator(Protocol):
     composed via ``validate_project``.
     """
 
-    def validate(self, graph: EpistemicGraphPort) -> list[Finding]:
+    def validate(self, graph: GraphReader) -> list[Finding]:
         """Run all validation rules and return findings.
 
         Args:
@@ -38,7 +38,7 @@ class ChangeValidator(GraphValidator, Protocol):
     """
 
     def validate_change(
-        self, before: EpistemicGraphPort, after: EpistemicGraphPort
+        self, before: GraphReader, after: GraphReader
     ) -> tuple[list[Finding], list[Finding]]:
         """Return the findings a change may alter, as they were and as they are.
 
@@ -66,7 +66,7 @@ class ProseSync(Protocol):
 
     def sync(
         self,
-        graph: EpistemicGraphPort,
+        graph: GraphReader,
         *,
         dry_run: bool = False,
     ) -> dict[str, object]:
@@ -83,7 +83,7 @@ class ProseSync(Protocol):
         """
         ...
 
-    def verify(self, graph: EpistemicGraphPort) -> list[Finding]:
+    def verify(self, graph: GraphReader) -> list[Finding]:
         """Report prose blocks that have drifted from canonical state.
 
         Args:

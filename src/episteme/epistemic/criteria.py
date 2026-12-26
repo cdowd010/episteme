@@ -36,7 +36,7 @@ from .evidence import as_number, cited_ids, standing_observations
 from .model import Observation, Prediction
 
 if TYPE_CHECKING:
-    from .ports import EpistemicGraphPort
+    from .ports import GraphReader
 
 FAR = 3.0
 """Distance, in combined uncertainties, beyond which numbers disagree."""
@@ -271,7 +271,7 @@ def found_again(prediction: Prediction, found: object) -> bool | None:
     return abs(value - observed) <= max(_slack(found, observed), NEAR * hypot(spread, spread))
 
 
-def outcomes(graph: EpistemicGraphPort, prediction: Prediction) -> dict[str, Outcome]:
+def outcomes(graph: GraphReader, prediction: Prediction) -> dict[str, Outcome]:
     """Return what each observation on a prediction says of it, taken by itself.
 
     Args:
@@ -289,12 +289,12 @@ def outcomes(graph: EpistemicGraphPort, prediction: Prediction) -> dict[str, Out
     return {oid: result for oid, result in found.items() if result is not None}
 
 
-def divided(graph: EpistemicGraphPort, prediction: Prediction) -> bool:
+def divided(graph: GraphReader, prediction: Prediction) -> bool:
     """Whether some of the evidence on a prediction meets the claim, and some fails it."""
     return {True, False} <= {result.met for result in outcomes(graph, prediction).values()}
 
 
-def observed_conflict(graph: EpistemicGraphPort, prediction: Prediction) -> str | None:
+def observed_conflict(graph: GraphReader, prediction: Prediction) -> str | None:
     """Say how what a verdict takes as observed differs from its evidence.
 
     ``observed`` is distilled from the observations, so it should be what the
@@ -350,7 +350,7 @@ def observed_conflict(graph: EpistemicGraphPort, prediction: Prediction) -> str 
     return None
 
 
-def weighed(graph: EpistemicGraphPort, prediction: Prediction) -> list[Observation]:
+def weighed(graph: GraphReader, prediction: Prediction) -> list[Observation]:
     """Return the observations that a verdict on a prediction rests on.
 
     Those its rationale cites, or all there are if it cites none of them.
@@ -362,7 +362,7 @@ def weighed(graph: EpistemicGraphPort, prediction: Prediction) -> list[Observati
     return [obs for obs in standing if obs.id in cited] or standing
 
 
-def observed_in(graph: EpistemicGraphPort, prediction: Prediction) -> dict[str, object]:
+def observed_in(graph: GraphReader, prediction: Prediction) -> dict[str, object]:
     """Return what a verdict leaves out that its evidence says.
 
     Args:

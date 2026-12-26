@@ -53,7 +53,7 @@ def _clean_graph() -> EpistemicGraph:
 def _graph_with_warning() -> EpistemicGraph:
     """Graph that produces a WARNING finding (EMPIRICAL assumption without consequence)."""
     g = EpistemicGraph()
-    g = g.register_assumption(
+    g = g.register(
         Assumption(
             id=AssumptionId("A-W"),
             statement="Empirical assumption without consequence",
@@ -70,7 +70,7 @@ def _graph_with_critical() -> EpistemicGraph:
     (checked by validate_tier_constraints) but is legal to register.
     """
     g = EpistemicGraph()
-    g = g.register_prediction(
+    g = g.register(
         Prediction(
             id=PredictionId("P-BAD"),
             observable="x",
@@ -162,7 +162,7 @@ class TestComputeMetrics:
 
     def test_tier_a_confirmed_increments(self):
         g = EpistemicGraph()
-        g = g.register_prediction(
+        g = g.register(
             Prediction(
                 id=PredictionId("P-C"),
                 observable="x",
@@ -176,7 +176,7 @@ class TestComputeMetrics:
 
     def test_stressed_predictions_listed(self):
         g = EpistemicGraph()
-        g = g.register_prediction(
+        g = g.register(
             Prediction(
                 id=PredictionId("P-S"),
                 observable="x",
@@ -194,14 +194,14 @@ class TestComputeMetrics:
             (EvidenceKind.FIT_CONSISTENCY, PredictionStatus.PENDING),
             (EvidenceKind.NOVEL_PREDICTION, PredictionStatus.CONFIRMED),
         )):
-            g = g.register_prediction(Prediction(
+            g = g.register(Prediction(
                 f"P-{number}", "x", 1.0, evidence_kind=kind, status=status,
             ))
         assert compute_metrics(g).prediction_metrics.confirmed_fits == 1
 
     def test_uncovered_quantitative_hypothesis_flagged(self):
         g = EpistemicGraph()
-        g = g.register_hypothesis(
+        g = g.register(
             Hypothesis(
                 id=HypothesisId("C-Q"),
                 statement="Quant hyp",
@@ -214,7 +214,7 @@ class TestComputeMetrics:
 
     def test_covered_quantitative_hypothesis_not_flagged(self):
         g = EpistemicGraph()
-        g = g.register_hypothesis(
+        g = g.register(
             Hypothesis(
                 id=HypothesisId("C-Q"),
                 statement="Quant hyp",
@@ -222,7 +222,7 @@ class TestComputeMetrics:
                 category=HypothesisCategory.QUANTITATIVE,
             )
         )
-        g = g.register_prediction(
+        g = g.register(
             Prediction(
                 id=PredictionId("P-1"),
                 observable="x",
@@ -235,7 +235,7 @@ class TestComputeMetrics:
 
     def test_empirical_assumption_without_consequence_flagged(self):
         g = EpistemicGraph()
-        g = g.register_assumption(
+        g = g.register(
             Assumption(
                 id=AssumptionId("A-E"),
                 statement="Empirical with no consequence",
@@ -248,7 +248,7 @@ class TestComputeMetrics:
 
     def test_empirical_assumption_with_consequence_not_flagged(self):
         g = EpistemicGraph()
-        g = g.register_assumption(
+        g = g.register(
             Assumption(
                 id=AssumptionId("A-E2"),
                 statement="Empirical with consequence",
@@ -262,7 +262,7 @@ class TestComputeMetrics:
     def test_falsified_empirical_assumption_not_flagged(self):
         """Falsified assumptions should not be flagged for missing consequence."""
         g = EpistemicGraph()
-        g = g.register_assumption(
+        g = g.register(
             Assumption(
                 id=AssumptionId("A-F"),
                 statement="Falsified empirical",

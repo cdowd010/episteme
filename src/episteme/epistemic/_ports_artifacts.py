@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 import json
 from typing import Protocol
 
-from ._ports_graph import EpistemicGraphPort
+from ._ports_graph import GraphReader
 
 
 @dataclass(frozen=True)
@@ -75,7 +75,7 @@ class GraphExporter(Protocol):
     routing to an ``ArtifactSink``.
     """
 
-    def export(self, graph: EpistemicGraphPort) -> Iterable[Artifact]:
+    def export(self, graph: GraphReader) -> Iterable[Artifact]:
         """Serialize the graph into a stream of portable artifacts.
 
         Args:
@@ -97,7 +97,7 @@ class GraphRenderer(Protocol):
     or cache layer.
     """
 
-    def render(self, graph: EpistemicGraphPort) -> Iterable[Artifact]:
+    def render(self, graph: GraphReader) -> Iterable[Artifact]:
         """Return rendered artifacts ready for an ``ArtifactSink``.
 
         Args:

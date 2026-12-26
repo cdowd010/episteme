@@ -62,6 +62,9 @@ names to model classes.
 """
 
 
+_RESOURCES = {cls: resource for resource, cls in ENTITY_TYPES.items()}
+
+
 COLLECTIONS: dict[str, str] = {
     "parameter": "parameters",
     "assumption": "assumptions",
@@ -102,6 +105,21 @@ def get_entity_class(resource: str) -> type[object]:
         return ENTITY_TYPES[resource]
     except KeyError as exc:
         raise KeyError(f"Unsupported resource type: {resource!r}") from exc
+
+
+def resource_of(entity: object) -> str:
+    """Return the canonical resource name of an entity.
+
+    Args:
+        entity: An instance of one of ``ENTITY_TYPES``.
+
+    Raises:
+        TypeError: If it is anything else.
+    """
+    try:
+        return _RESOURCES[type(entity)]
+    except KeyError:
+        raise TypeError(f"{type(entity).__name__} is not a kind of record") from None
 
 
 @lru_cache(maxsize=None)

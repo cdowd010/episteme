@@ -16,12 +16,11 @@ import json
 from pathlib import Path
 
 from .. import __version__
-from ._gateway_catalog import RESOURCE_SPECS
-from ..epistemic.codec import content_hash
-from ..epistemic.ports import EpistemicGraphPort, GraphRenderer
+from ..epistemic.codec import COLLECTIONS, content_hash
+from ..epistemic.ports import GraphReader, GraphRenderer
 
 
-def compute_fingerprint(graph: EpistemicGraphPort) -> str:
+def compute_fingerprint(graph: GraphReader) -> str:
     """Compute a SHA-256 fingerprint of the graph's entities.
 
     Changes when any entity is added, removed, or modified. Saving the graph
@@ -34,8 +33,7 @@ def compute_fingerprint(graph: EpistemicGraphPort) -> str:
         str: A hex-encoded SHA-256 digest.
     """
     return content_hash({
-        spec.collection_attr: getattr(graph, spec.collection_attr)
-        for spec in RESOURCE_SPECS.values()
+        collection: getattr(graph, collection) for collection in COLLECTIONS.values()
     })
 
 
@@ -69,7 +67,7 @@ def save_render_cache(cache_path: Path, cache: dict[str, str]) -> None:
 
 
 def render_all(
-    graph: EpistemicGraphPort,
+    graph: GraphReader,
     renderer: GraphRenderer,
     output_dir: Path,
     *,

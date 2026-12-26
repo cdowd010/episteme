@@ -25,7 +25,9 @@ These are execution constraints. Work that violates them should be rejected.
 - The client changes calling conventions only. No business logic, no invariant bypass.
 - `EpistemicGraph` is the kernel mutation surface. The Gateway orchestrates around it.
 - `controlplane/` depends on abstractions from `epistemic/ports.py`. Concrete wiring stays in `factory.py`.
-- Views depend only on kernel protocols (`EpistemicGraphPort`, `GraphValidator`). No imports from controlplane or client.
+- What only reads the graph asks for a `GraphReader`: the checks, the views, the exporters. Only the Gateway and its steps, and the storage they save to, know `EpistemicGraphPort`, which can change it.
+- Views depend only on kernel protocols (`GraphReader`, `GraphValidator`). No imports from controlplane or client.
+- `EpistemicGraph` treats every kind of record alike, from the tables in `links.py` and `types.py`. What one kind has of its own is in `epistemic/_rules.py`.
 - Payload validation stays behind the `PayloadValidator` port. No inline validation in the Gateway.
 - Fail fast: schema errors, broken references, and invariant failures surface before persistence.
 - Interfaces parse, call and format. Logic that two of them need goes into a lower layer.
@@ -39,13 +41,15 @@ These are execution constraints. Work that violates them should be rejected.
 
 - [x] `types.py` -- 14 typed IDs, 20 enums, 9 transition tables, Finding, 3 typed query dataclasses (RefutationImpact, AssumptionSupportStatus, ParameterImpact)
 - [x] `model.py` -- 14 entity dataclasses: Hypothesis, Assumption, Prediction, Observation, Experiment, Analysis, Parameter, Objective, Discovery, DeadEnd, IndependenceGroup, PairwiseSeparation, Review, Acceptance
-- [x] `graph.py` -- EpistemicGraph aggregate root, copy-on-write, all mutations, queries, transitions, bidirectional backlink maintenance
+- [x] `graph.py` -- EpistemicGraph aggregate root, copy-on-write, queries, and the same `register`, `update`, `transition` and `remove` for every kind of record, bidirectional backlink maintenance included
+- [x] `_rules.py` -- what holds for one kind of record only, when it is registered or changed
 - [x] `invariants.py`, `_invariants_adjudication.py` -- 46 pure validator functions + validate_all + validate_prediction_transition
 - [x] `errors.py` -- EpistemicError, DuplicateIdError, BrokenReferenceError, CycleError, InvariantViolation, TransactionConflictError
 - [x] `codec.py` -- introspection-based serialization, strict about unknown fields and wrong values
 - [x] `evidence.py` -- content hashes of cited evidence, parameter values a result was computed with
 - [x] `ports.py` -- Protocol re-exports
-- [x] `_ports_graph.py` -- EpistemicGraphPort, GraphRepository, SnapshotStore
+- [x] `_ports_graph.py` -- GraphReader, EpistemicGraphPort
+- [x] `_ports_storage.py` -- GraphRepository, RepositoryTransaction, SnapshotStore
 - [x] `_ports_services.py` -- GraphValidator, ChangeValidator, ProseSync, TransactionLog, PayloadValidator
 - [x] `_ports_artifacts.py` -- Artifact, ArtifactSink, GraphExporter, GraphRenderer
 
@@ -441,8 +445,7 @@ kernel and architecture already support this; these are additive extensions.
 - [ ] `DatasetId` NewType, `DatasetStatus` enum (`ACTIVE`, `DEPRECATED`, `SUPERSEDED`) -- `types.py`
 - [ ] `Dataset` dataclass (`id`, `name`, `version`, `description`, `path`, `used_in_analyses`) -- `model.py`
 - [ ] `Analysis.uses_datasets: set[DatasetId]` field -- `model.py`
-- [ ] `register_dataset`, `update_dataset`, `remove_dataset` -- `graph.py`
-- [ ] Backlink maintenance: `Analysis.uses_datasets` <-> `Dataset.used_in_analyses` -- `graph.py`
+- [ ] `Analysis.uses_datasets` <-> `Dataset.used_in_analyses` in `BACKLINKS` -- `links.py`, and an entry in `ENTITY_TYPES`, `COLLECTIONS`, `TRANSITIONS` and `RESOURCE_SPECS`
 - [ ] `validate_deprecated_dataset_usage` -- WARNING: analysis using a DEPRECATED or SUPERSEDED dataset -- `invariants.py`
 - [ ] Client helpers: `register_dataset`, `get_dataset`, `list_datasets`, `set_dataset`
 

@@ -17,7 +17,7 @@ from ..epistemic.criteria import describe_observed, describe_predicted, outcome,
 from ..epistemic.evidence import standing_observations
 from ..epistemic.model import Discovery, Hypothesis, Objective, Prediction
 from ..epistemic.overview import SETTLED, Overview, overview_of
-from ..epistemic.ports import EpistemicGraphPort
+from ..epistemic.ports import GraphReader
 from ..epistemic.reviews import decided_by, objections, target_of
 from ..epistemic.types import Finding, HypothesisStatus, PredictionStatus, Severity
 from .evidence import describe_evidence, evidence_summary
@@ -96,7 +96,7 @@ class Reader:
 
 
 def brief(
-    graph: EpistemicGraphPort,
+    graph: GraphReader,
     findings: Iterable[Finding] = (),
     recent: Iterable[Mapping[str, object]] = (),
     *,
@@ -185,7 +185,7 @@ def _section(title: str, lines: list[Line], shown: int) -> Section:
     return Section(title, lines[:shown], max(0, len(lines) - shown))
 
 
-def _for_you(graph: EpistemicGraphPort, overview: Overview, reader: Reader) -> list[Line]:
+def _for_you(graph: GraphReader, overview: Overview, reader: Reader) -> list[Line]:
     """Say what a reader has to answer, and what others have done to their work."""
     lines, told = [], set()
     for note in overview.first("open_objections", _DISPUTES):
@@ -221,21 +221,21 @@ def _for_you(graph: EpistemicGraphPort, overview: Overview, reader: Reader) -> l
     return lines
 
 
-def _discovery(graph: EpistemicGraphPort, discovery: Discovery) -> Line:
+def _discovery(graph: GraphReader, discovery: Discovery) -> Line:
     return Line(discovery.id, discovery.title, f"{discovery.date}: {_shortened(discovery.summary)}")
 
 
-def _aim(graph: EpistemicGraphPort, objective: Objective) -> Line:
+def _aim(graph: GraphReader, objective: Objective) -> Line:
     return Line(objective.id, objective.title, objective.kind.value)
 
 
-def _hypothesis(graph: EpistemicGraphPort, hypothesis: Hypothesis) -> Line:
+def _hypothesis(graph: GraphReader, hypothesis: Hypothesis) -> Line:
     evidence = describe_evidence(evidence_summary(graph, hypothesis.id)).rstrip(".")
     status = "" if hypothesis.status == HypothesisStatus.ACTIVE else f"{hypothesis.status.value}. "
     return Line(hypothesis.id, hypothesis.statement, status + evidence, hypothesis.source or "")
 
 
-def _dropped(graph: EpistemicGraphPort, hypothesis: Hypothesis) -> Line:
+def _dropped(graph: GraphReader, hypothesis: Hypothesis) -> Line:
     """Say why a hypothesis is out of play: what replaced it, or what refuted it."""
     refuted = [
         prediction for owner, pid, _ in sorted(graph.referrers("hypothesis", hypothesis.id))
@@ -253,7 +253,7 @@ def _dropped(graph: EpistemicGraphPort, hypothesis: Hypothesis) -> Line:
     )
 
 
-def _objection(graph: EpistemicGraphPort, identifier: str) -> Line:
+def _objection(graph: GraphReader, identifier: str) -> Line:
     """Say who objects to what, and whether that was answered."""
     review = graph.reviews.get(identifier) or next(
         held for held in objections(graph, "prediction", identifier) if not held.id
@@ -270,7 +270,7 @@ def _objection(graph: EpistemicGraphPort, identifier: str) -> Line:
     )
 
 
-def _inconclusive(graph: EpistemicGraphPort, prediction: Prediction) -> Line:
+def _inconclusive(graph: GraphReader, prediction: Prediction) -> Line:
     """Say why the evidence cannot tell, in the words given for it."""
     rationale = prediction.adjudication_rationale
     reasons = [_shortened(rationale.text)] if rationale else []
@@ -289,7 +289,7 @@ def _result(prediction: Prediction) -> str:
     return _shortened(rationale.text) if rationale else "no reason given"
 
 
-def _awaiting_verdict(graph: EpistemicGraphPort, prediction: Prediction) -> Line:
+def _awaiting_verdict(graph: GraphReader, prediction: Prediction) -> Line:
     """Say what the evidence on a pending prediction seems to say."""
     evidence = standing_observations(graph, prediction)
     seen = ", ".join(
@@ -302,11 +302,11 @@ def _awaiting_verdict(graph: EpistemicGraphPort, prediction: Prediction) -> Line
     return Line(prediction.id, _claim(prediction), detail)
 
 
-def _awaiting_evidence(graph: EpistemicGraphPort, prediction: Prediction) -> Line:
+def _awaiting_evidence(graph: GraphReader, prediction: Prediction) -> Line:
     return Line(prediction.id, _claim(prediction), ", ".join(sorted(prediction.hypothesis_ids)))
 
 
-def _awaiting_review(graph: EpistemicGraphPort, prediction: Prediction) -> Line:
+def _awaiting_review(graph: GraphReader, prediction: Prediction) -> Line:
     verdict = lay_out(graph, prediction)
     return Line(
         verdict.id, f"{verdict.status} by {verdict.decided_by}",
@@ -374,7 +374,7 @@ def _shortened(text: str | None, most: int = 200) -> str:
 # ── The headline ─────────────────────────────────────────────────
 
 
-def _headline(graph: EpistemicGraphPort, overview: Overview, findings: list[Finding]) -> str:
+def _headline(graph: GraphReader, overview: Overview, findings: list[Finding]) -> str:
     counts = {status.value: overview.count(status.value) for status in SETTLED}
     counts["pending"] = overview.count("awaiting_verdict") + overview.count("awaiting_evidence")
     counts["superseded"] = overview.count("superseded")

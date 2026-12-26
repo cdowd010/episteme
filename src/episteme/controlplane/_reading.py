@@ -9,13 +9,13 @@ from datetime import date, datetime, timezone
 from itertools import islice
 import json
 
-from ._gateway_catalog import RESOURCE_SPECS, spec_of
+from ._gateway_catalog import spec_of
 from ._gateway_results import GatewayResult, Rejected
-from ..epistemic.codec import entity_id_type, entity_to_dict, get_entity_class, reference_fields
+from ..epistemic.codec import COLLECTIONS, entity_to_dict, get_entity_class, reference_fields
 from ..epistemic.history import visible_changes
 from ..epistemic.links import forward_fields, outgoing
 from ..epistemic.overview import LISTS, overview_of
-from ..epistemic.ports import EpistemicGraphPort, TransactionLog
+from ..epistemic.ports import GraphReader, TransactionLog
 
 _COUNTED = 200
 """How many matches to count beyond those that were asked for."""
@@ -27,26 +27,24 @@ _CAUGHT_UP = 1000
 """How many of the latest changes to go through for what concerns someone."""
 
 
-def require_entity(graph: EpistemicGraphPort, resource: str, identifier: object) -> object:
+def require_entity(graph: GraphReader, resource: str, identifier: object) -> object:
     """Find an entity by resource key and ID.
 
     Raises:
         Rejected: If the resource is unknown or the entity is absent.
     """
     try:
-        spec = spec_of(resource)
+        spec_of(resource)
     except KeyError as exc:
         raise Rejected(exc.args[0]) from exc
-    entity = (
-        getattr(graph, spec.collection_attr).get(entity_id_type(resource)(identifier))
-        if isinstance(identifier, str) else None
-    )
+    known = getattr(graph, COLLECTIONS[resource])
+    entity = known.get(identifier) if isinstance(identifier, str) else None
     if entity is None:
         raise Rejected(f"{resource} {identifier!r} not found")
     return entity
 
 
-def on_list(graph: EpistemicGraphPort, resource: str, name: str) -> list[str]:
+def on_list(graph: GraphReader, resource: str, name: str) -> list[str]:
     """Return the IDs of what is on one of the lists that say where a project stands.
 
     Args:
@@ -68,7 +66,7 @@ def on_list(graph: EpistemicGraphPort, resource: str, name: str) -> list[str]:
 
 
 def matching(
-    graph: EpistemicGraphPort, resource: str, filters: Mapping[str, object],
+    graph: GraphReader, resource: str, filters: Mapping[str, object],
     among: Iterable[str] | None = None,
 ) -> Iterator[dict[str, object]]:
     """Yield the entities of a kind that match all filters, serialized, by ID.
@@ -83,7 +81,7 @@ def matching(
         filters: Normalized field-value pairs. The fields have to exist.
         among: Only these IDs, in this order.
     """
-    collection = getattr(graph, RESOURCE_SPECS[resource].collection_attr)
+    collection = getattr(graph, COLLECTIONS[resource])
     for identifier in _candidates(graph, resource, filters) if among is None else among:
         item = entity_to_dict(collection[identifier])
         if all(_matches(item.get(name), wanted) for name, wanted in filters.items()):
@@ -105,10 +103,10 @@ def require_fields(resource: str, names: Iterable[str], purpose: str) -> None:
 
 
 def _candidates(
-    graph: EpistemicGraphPort, resource: str, filters: Mapping[str, object]
+    graph: GraphReader, resource: str, filters: Mapping[str, object]
 ) -> Iterable[str]:
     """Return the IDs of the entities that may match some filters, in order."""
-    collection = getattr(graph, RESOURCE_SPECS[resource].collection_attr)
+    collection = getattr(graph, COLLECTIONS[resource])
     links = forward_fields(resource)
     pieces = []
     for name, wanted in filters.items():
@@ -229,7 +227,7 @@ def worked_on(log: TransactionLog, someone: str) -> frozenset[str]:
 
 
 def news(
-    log: TransactionLog, graph: EpistemicGraphPort, someone: str, known: frozenset[str],
+    log: TransactionLog, graph: GraphReader, someone: str, known: frozenset[str],
     since: str | None = None,
 ) -> Iterator[dict[str, object]]:
     """Yield what others have done lately to what someone has worked on, latest first.
@@ -257,8 +255,9 @@ def news(
                 return
             continue
         resource, identifier = entry["resource_type"], entry["identifier"]
-        spec = RESOURCE_SPECS.get(resource)
-        entity = getattr(graph, spec.collection_attr).get(identifier) if spec else None
+        entity = (
+            getattr(graph, COLLECTIONS[resource]).get(identifier) if resource in COLLECTIONS else None
+        )
         concerned = {f"{resource}/{identifier}", *(entry.get("changes") or {})}
         if entity is not None:
             concerned |= {f"{kind}/{other}" for _, kind, other in outgoing(resource, entity)}

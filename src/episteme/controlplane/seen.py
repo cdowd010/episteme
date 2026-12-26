@@ -12,8 +12,10 @@ from functools import lru_cache
 
 from ._gateway_catalog import RESOURCE_SPECS
 from ._gateway_results import Mutation
-from ..epistemic.codec import content_hash, entity_to_dict, get_entity_class, serialize_value
-from ..epistemic.ports import EpistemicGraphPort
+from ..epistemic.codec import (
+    COLLECTIONS, content_hash, entity_to_dict, get_entity_class, serialize_value,
+)
+from ..epistemic.ports import GraphReader
 
 _KEPT = 50_000
 """How many values are remembered. Those from the longest ago are forgotten first."""
@@ -58,7 +60,7 @@ class Seen:
             self.note(mutation.resource, entity, set(mutation.payload))
 
     def overlooked(
-        self, graph: EpistemicGraphPort, mutations: Iterable[Mutation]
+        self, graph: GraphReader, mutations: Iterable[Mutation]
     ) -> dict[tuple[str, str], dict[str, object]]:
         """Return what mutations would replace that the agent has not seen.
 
@@ -76,7 +78,7 @@ class Seen:
         for mutation in mutations:
             if mutation.verb not in ("set", "transition") or mutation.resource not in RESOURCE_SPECS:
                 continue
-            collection = getattr(graph, RESOURCE_SPECS[mutation.resource].collection_attr)
+            collection = getattr(graph, COLLECTIONS[mutation.resource])
             entity = collection.get(mutation.identifier)
             if entity is None or not isinstance(mutation.payload, Mapping):
                 continue

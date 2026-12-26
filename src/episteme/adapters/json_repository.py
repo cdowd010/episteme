@@ -34,13 +34,13 @@ from .transaction_log import HashChainedTransactionLog
 from ..epistemic.codec import COLLECTIONS, build_entity, entity_to_dict
 from ..epistemic.graph import EpistemicGraph
 from ..epistemic.history import graph_state
-from ..epistemic.ports import EpistemicGraphPort
+from ..epistemic.ports import GraphReader
 from ..epistemic.types import Finding
 
 _VERSION = re.compile(rb'\s*\{\s*"version":\s*(\d+)\s*[,}]')
 
 
-def graph_to_dict(graph: EpistemicGraphPort, version: int) -> dict[str, Any]:
+def graph_to_dict(graph: GraphReader, version: int) -> dict[str, Any]:
     """Return the graph in the form in which it is stored.
 
     Args:
@@ -131,7 +131,7 @@ class JsonRepository:
 
         return EpistemicGraph(version=int(raw.get("version", 0)), **collections)
 
-    def save(self, graph: EpistemicGraphPort) -> None:
+    def save(self, graph: GraphReader) -> None:
         """Serialize and atomically write the graph to the JSON file.
 
         The file is written to a sibling ``.tmp`` file first, then
@@ -140,7 +140,7 @@ class JsonRepository:
 
         Args:
             graph: The graph to persist. Any object conforming to
-                ``EpistemicGraphPort`` is accepted.
+                ``GraphReader`` is accepted.
 
         Raises:
             OSError: If the file cannot be written (permissions, disk full, …).
@@ -149,7 +149,7 @@ class JsonRepository:
             os.replace(self._prepare(graph, graph.version), self._path)
 
     @contextmanager
-    def transaction(self, since: EpistemicGraphPort | None = None) -> Iterator[_Transaction]:
+    def transaction(self, since: GraphReader | None = None) -> Iterator[_Transaction]:
         """Hold the lock, and write the graph and the log entries at the end.
 
         Sessions take turns, so none ever gets in the way of another.
@@ -183,7 +183,7 @@ class JsonRepository:
         with exclusive_lock(self._path):
             return self.load(), list(self._log.lines()) if self._log is not None else []
 
-    def fill(self, graph: EpistemicGraphPort, lines: Iterable[str]) -> None:
+    def fill(self, graph: GraphReader, lines: Iterable[str]) -> None:
         """Take over the ``contents`` of another repository, as they are.
 
         Raises:
@@ -219,7 +219,7 @@ class JsonRepository:
     # ── Private helpers ────────────────────────────────────────────
 
     def _commit(
-        self, before: EpistemicGraphPort, graph: EpistemicGraphPort,
+        self, before: GraphReader, graph: GraphReader,
         entries: Iterable[Mapping[str, object]],
     ) -> EpistemicGraph:
         """Write the graph and the log, or neither.
@@ -240,7 +240,7 @@ class JsonRepository:
         )
 
     def _accounting_for(
-        self, before: EpistemicGraphPort, entries: list[Mapping[str, object]]
+        self, before: GraphReader, entries: list[Mapping[str, object]]
     ) -> Iterator[Mapping[str, object]]:
         """Yield the entries, after one with the whole graph if the log lacks it.
 
@@ -270,7 +270,7 @@ class JsonRepository:
             return int(start[1])
         return int(json.loads(self._path.read_text(encoding="utf-8")).get("version", 0))
 
-    def _prepare(self, graph: EpistemicGraphPort, version: int) -> Path:
+    def _prepare(self, graph: GraphReader, version: int) -> Path:
         """Write a graph next to the file, ready to take its place."""
         temporary = self._path.with_suffix(".tmp")
         text = json.dumps(graph_to_dict(graph, version), indent=2)
@@ -281,11 +281,11 @@ class JsonRepository:
 class _Transaction:
     """What one transaction starts from, and what it is to write."""
 
-    def __init__(self, graph: EpistemicGraphPort) -> None:
+    def __init__(self, graph: GraphReader) -> None:
         self.graph = graph
-        self.written: tuple[EpistemicGraphPort, Iterable[Mapping[str, object]]] | None = None
+        self.written: tuple[GraphReader, Iterable[Mapping[str, object]]] | None = None
 
     def write(
-        self, graph: EpistemicGraphPort, entries: Iterable[Mapping[str, object]] = ()
+        self, graph: GraphReader, entries: Iterable[Mapping[str, object]] = ()
     ) -> None:
         self.written = (graph, entries)

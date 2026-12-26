@@ -23,7 +23,7 @@ from typing import TypeVar
 from ._layers import may_differ
 from .codec import COLLECTIONS
 from .links import Point, Ref, back, reverse
-from .ports import EpistemicGraphPort
+from .ports import GraphReader
 
 Scope = Mapping[str, Collection[str]]
 """IDs by resource: the records to check, such as ``{"prediction": {"P-1"}}``."""
@@ -52,7 +52,7 @@ def reads(**paths: tuple[str, ...]) -> Callable[[_Marked], _Marked]:
 
 
 def each(
-    graph: EpistemicGraphPort, resource: str, only: Scope | None
+    graph: GraphReader, resource: str, only: Scope | None
 ) -> Iterator[tuple[str, object]]:
     """Yield the records of a resource that a check should look at.
 
@@ -77,7 +77,7 @@ def each(
             yield identifier, entity
 
 
-def changed(before: EpistemicGraphPort, after: EpistemicGraphPort) -> set[Ref]:
+def changed(before: GraphReader, after: GraphReader) -> set[Ref]:
     """Return the records that differ between two graphs.
 
     Cheap for graphs whose collections were changed from the same ones (see
@@ -103,8 +103,8 @@ def changed(before: EpistemicGraphPort, after: EpistemicGraphPort) -> set[Ref]:
 
 def affected(
     check: Check,
-    before: EpistemicGraphPort,
-    after: EpistemicGraphPort,
+    before: GraphReader,
+    after: GraphReader,
     records: Collection[Ref],
     walked: dict | None = None,
 ) -> dict[str, set[str]]:
@@ -140,7 +140,7 @@ def affected(
 
 
 def _matters(
-    point: Point, ref: Ref, before: EpistemicGraphPort, after: EpistemicGraphPort, walked: dict
+    point: Point, ref: Ref, before: GraphReader, after: GraphReader, walked: dict
 ) -> bool:
     """Whether what changed about a record is read at some point of a path."""
     if point.fields is None:

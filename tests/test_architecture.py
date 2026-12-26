@@ -126,8 +126,7 @@ def test_optional_packages_stay_where_they_are_needed(package: str, place: str) 
 
 def test_only_the_gateway_changes_the_graph() -> None:
     """Outside the kernel, only its steps call what makes a changed graph."""
-    changes = ("register_", "update_", "transition_", "remove_", "add_pairwise_separation",
-               "record_analysis_result")
+    changes = {"register", "update", "transition", "remove", "record_analysis_result"}
     found = {}
     for name, path in modules():
         if part(name) in ("epistemic", None):
@@ -135,11 +134,21 @@ def test_only_the_gateway_changes_the_graph() -> None:
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if (
                 isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and node.func.attr.startswith(changes)
+                and node.func.attr in changes
                 and "graph" in ast.unparse(node.func.value)
             ):
                 found.setdefault(name, set()).add(node.func.attr)
     assert set(found) == {"episteme.controlplane._steps"}
+    assert not {
+        name for name, path in modules()
+        if part(name) in ("epistemic", "controlplane", "views", "interfaces")
+        and "EpistemicGraphPort" in path.read_text(encoding="utf-8")
+    } - {
+        "episteme.epistemic.ports", "episteme.epistemic._ports_graph",
+        "episteme.epistemic._ports_storage", "episteme.controlplane.factory",
+        "episteme.controlplane.gateway", "episteme.controlplane._steps",
+        "episteme.controlplane._batches",
+    }, "what only reads the graph asks for a GraphReader"
     users = {
         used: {name for name, path in modules() if f"episteme.controlplane.{used}" in imports(name, path)}
         for used in ("_steps", "_batches")

@@ -27,14 +27,14 @@ def steps():
     """The graphs a project went through."""
     graphs = [EpistemicGraph()]
     for change in (
-        lambda g: g.register_assumption(Assumption("A-1", "a", AssumptionType.EMPIRICAL)),
-        lambda g: g.register_hypothesis(Hypothesis("H-1", "h", assumptions={"A-1"}, tags={"x"})),
-        lambda g: g.register_prediction(Prediction("P-1", "y", 1.5, hypothesis_ids={"H-1"})),
-        lambda g: g.register_observation(
+        lambda g: g.register(Assumption("A-1", "a", AssumptionType.EMPIRICAL)),
+        lambda g: g.register(Hypothesis("H-1", "h", assumptions={"A-1"}, tags={"x"})),
+        lambda g: g.register(Prediction("P-1", "y", 1.5, hypothesis_ids={"H-1"})),
+        lambda g: g.register(
             Observation("O-1", "d", float("nan"), date(2026, 1, 1), predictions={"P-1"})),
-        lambda g: g.update_hypothesis(replace(g.hypotheses["H-1"], statement="H", tags=set())),
-        lambda g: g.register_prediction(Prediction("P-2", "y", 2, supersedes="P-1")),
-        lambda g: g.remove_observation("O-1"),
+        lambda g: g.update(replace(g.hypotheses["H-1"], statement="H", tags=set())),
+        lambda g: g.register(Prediction("P-2", "y", 2, supersedes="P-1")),
+        lambda g: g.remove("observation", "O-1"),
     ):
         graphs.append(change(graphs[-1]))
     return graphs
@@ -105,10 +105,10 @@ def test_entries_without_values_leave_the_state_unknown_until_a_baseline(steps):
 def test_histories_that_part_and_join(steps):
     trunk = entries_for(steps[:4])
     base = steps[3]
-    left = entries_for([base, base.transition_prediction("P-1", PredictionStatus.NOT_YET_TESTABLE)],
+    left = entries_for([base, base.transition("prediction", "P-1", PredictionStatus.NOT_YET_TESTABLE)],
                        trunk[-1]["entry_hash"], "l")
-    right = entries_for([base, base.register_hypothesis(Hypothesis("H-2", "2")),
-                         base.register_hypothesis(Hypothesis("H-2", "2")).remove_prediction("P-1")],
+    right = entries_for([base, base.register(Hypothesis("H-2", "2")),
+                         base.register(Hypothesis("H-2", "2")).remove("prediction", "P-1")],
                         trunk[-1]["entry_hash"], "r")
     history = read_history([*trunk, *left, *right])
     assert list(history.ends) == ["l0", "r1"]

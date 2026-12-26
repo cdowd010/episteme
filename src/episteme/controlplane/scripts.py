@@ -8,14 +8,14 @@ from __future__ import annotations
 from dataclasses import replace
 
 from ._gateway_results import Mutation
-from ..epistemic.ports import EpistemicGraphPort, FileVersions
+from ..epistemic.ports import FileVersions, GraphReader
 from ..epistemic.types import Finding, Severity
 
 _HASHED = "sha256:"
 
 
 def versioned(
-    graph: EpistemicGraphPort, mutation: Mutation, files: FileVersions
+    graph: GraphReader, mutation: Mutation, files: FileVersions
 ) -> tuple[Mutation, str | None]:
     """Add to a result which version of its script gave it, if that was left out.
 
@@ -52,7 +52,7 @@ class ScriptValidator:
     def __init__(self, files: FileVersions) -> None:
         self._files = files
 
-    def validate(self, graph: EpistemicGraphPort) -> list[Finding]:
+    def validate(self, graph: GraphReader) -> list[Finding]:
         """Compare the scripts with those that gave the results on record.
 
         Severity: WARNING if one has changed. INFO if it is gone.

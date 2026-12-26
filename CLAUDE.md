@@ -33,7 +33,9 @@ The rules are in `TRACKER.md` under "Architecture Rules". Read them before chang
 
 - `config.py` may be used by `client/` and `interfaces/` only.
 - What two interfaces need goes into a lower layer. What needs a file or a database goes behind a port.
-- `epistemic/graph.py` and `controlplane/gateway.py` are large already. Put new logic in a module of its own that they call.
+- `epistemic/graph.py` treats every kind of record alike. What holds for one kind only goes into `epistemic/_rules.py`.
+- What only reads the graph asks for a `GraphReader`, not an `EpistemicGraphPort`.
+- `controlplane/gateway.py` is large already. Put new logic in a module of its own that it calls.
 
 ## Changes
 

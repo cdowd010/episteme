@@ -42,24 +42,24 @@ def said(graph, about, phrase):
 
 def start(**fields):
     """A hypothesis and a prediction made on 1 January."""
-    graph = EpistemicGraph().register_assumption(
+    graph = EpistemicGraph().register(
         Assumption("A-1", "calibrated", AssumptionType.EMPIRICAL)
-    ).register_hypothesis(Hypothesis("H-1", "h", assumptions={"A-1"}))
-    return graph.register_prediction(Prediction(**{
+    ).register(Hypothesis("H-1", "h", assumptions={"A-1"}))
+    return graph.register(Prediction(**{
         "id": "P-1", "observable": "yield", "predicted": 0.15, "hypothesis_ids": {"H-1"},
         "created": date(2026, 1, 1), **fields,
     }))
 
 
 def observe(graph, oid="O-1", value=0.15, **fields):
-    return graph.register_observation(Observation(**{
+    return graph.register(Observation(**{
         "id": oid, "description": "d", "value": value, "date": date(2026, 2, 1),
         "predictions": {"P-1"}, **fields,
     }))
 
 
 def revise(graph, **fields):
-    return graph.update_prediction(replace(graph.predictions["P-1"], **fields))
+    return graph.update(replace(graph.predictions["P-1"], **fields))
 
 
 def judge(graph, status, cite=(), **fields):
@@ -119,7 +119,7 @@ def test_each_observation_is_held_against_the_verdict_cited_or_not(cite):
     against = "O-2 says otherwise: observed 7.0 is outside the predicted < 1"
     assert said(graph, "predictions/P-1", against)
     assert said(judge(graph, REFUTED, cite, observed=7.0), "predictions/P-1", "O-1 says otherwise")
-    settled = graph.transition_observation("O-2", ObservationStatus.RETRACTED)
+    settled = graph.transition("observation", "O-2", ObservationStatus.RETRACTED)
     assert not said(settled, "predictions/P-1", "says otherwise")
 
 
@@ -164,7 +164,7 @@ def test_the_quoted_value_has_to_come_from_the_observations(observed, supported)
 
 def test_a_retracted_observation_supports_nothing():
     graph = observe(observe(start(), value=0.15), "O-2", value=0.02)
-    graph = graph.transition_observation("O-1", ObservationStatus.RETRACTED)
+    graph = graph.transition("observation", "O-1", ObservationStatus.RETRACTED)
     graph = revise(graph, observed=0.15)
     assert said(graph, "predictions/P-1", "the evidence says 0.02")
 
@@ -177,19 +177,19 @@ def test_a_refutation_asks_which_premise_is_wrong_until_one_gives_way():
     [message] = said(graph, "predictions/P-1", "still upheld")
     assert "(H-1, A-1)" in message
 
-    revised = graph.transition_hypothesis("H-1", HypothesisStatus.REVISED)
-    questioned = graph.transition_assumption("A-1", AssumptionStatus.QUESTIONED)
+    revised = graph.transition("hypothesis", "H-1", HypothesisStatus.REVISED)
+    questioned = graph.transition("assumption", "A-1", AssumptionStatus.QUESTIONED)
     for settled in (revised, questioned):
         assert not said(settled, "predictions/P-1", "still upheld")
 
 
 def test_premises_include_what_the_hypothesis_depends_on():
-    graph = EpistemicGraph().register_hypothesis(Hypothesis("H-0", "base"))
-    graph = graph.register_hypothesis(Hypothesis("H-1", "h", depends_on={"H-0"}))
-    graph = graph.register_prediction(Prediction("P-1", "y", 1, hypothesis_ids={"H-1"}))
+    graph = EpistemicGraph().register(Hypothesis("H-0", "base"))
+    graph = graph.register(Hypothesis("H-1", "h", depends_on={"H-0"}))
+    graph = graph.register(Prediction("P-1", "y", 1, hypothesis_ids={"H-1"}))
     graph = judge(graph, REFUTED)
     assert "(H-0, H-1)" in said(graph, "predictions/P-1", "still upheld")[0]
-    graph = graph.transition_hypothesis("H-0", HypothesisStatus.DEFERRED)
+    graph = graph.transition("hypothesis", "H-0", HypothesisStatus.DEFERRED)
     assert not said(graph, "predictions/P-1", "still upheld")
 
 
@@ -197,14 +197,14 @@ def test_a_failed_test_asks_about_the_assumption_it_tested():
     graph = judge(start(tests_assumptions={"A-1"}), REFUTED)
     assert "P-1" in said(graph, "assumptions/A-1", "still active")[0]
     assert not said(graph, "predictions/P-1", "still upheld")
-    graph = graph.transition_assumption("A-1", AssumptionStatus.FALSIFIED)
+    graph = graph.transition("assumption", "A-1", AssumptionStatus.FALSIFIED)
     assert not said(graph, "assumptions/A-1", "still active")
     assert not said(graph, "predictions/P-1", "still upheld")
 
 
 def test_a_replacement_does_not_undo_a_refutation():
     graph = judge(start(), REFUTED)
-    graph = graph.register_prediction(
+    graph = graph.register(
         Prediction("P-2", "yield", 0.02, hypothesis_ids={"H-1"}, supersedes="P-1")
     )
     assert graph.predictions["P-1"].status == REFUTED
@@ -244,7 +244,7 @@ def test_criteria_added_afterwards_show_as_such():
 
 
 def test_taking_the_evidence_away_does_not_unfix_the_terms():
-    graph = observe(start()).remove_observation("O-1")
+    graph = observe(start()).remove("observation", "O-1")
     graph = observe(revise(graph, predicted=0.02), "O-2")
     assert said(graph, "predictions/P-1", "predicted was 0.15")
 
@@ -264,15 +264,15 @@ def test_terms_count_from_registration_if_the_evidence_was_there_already():
 
 def test_terms_count_from_a_transition_that_needs_no_value():
     graph = start(measurement_regime=MeasurementRegime.UNMEASURED)
-    graph = graph.transition_prediction("P-1", PredictionStatus.STRESSED)
+    graph = graph.transition("prediction", "P-1", PredictionStatus.STRESSED)
     assert said(revise(graph, predicted=0.1), "predictions/P-1", "predicted was 0.15")
 
 
 def test_what_the_graph_keeps_track_of_survives_a_replaced_entity():
-    graph = observe(observe(start()), "O-2").remove_observation("O-1")
+    graph = observe(observe(start()), "O-2").remove("observation", "O-1")
     before = graph.predictions["P-1"], graph.observations["O-2"]
-    graph = graph.update_prediction(Prediction("P-1", "yield", 0.15, hypothesis_ids={"H-1"}))
-    graph = graph.update_observation(Observation("O-2", "d", 1, date(2026, 2, 1)))
+    graph = graph.update(Prediction("P-1", "yield", 0.15, hypothesis_ids={"H-1"}))
+    graph = graph.update(Observation("O-2", "d", 1, date(2026, 2, 1)))
     after = graph.predictions["P-1"], graph.observations["O-2"]
     assert [e.sequence for e in after] == [e.sequence for e in before]
     assert after[0].terms_at_evidence == before[0].terms_at_evidence
@@ -295,7 +295,7 @@ def test_claiming_less_is_not_held_against_anyone():
 
 
 def reworded(graph, **fields):
-    return graph.update_hypothesis(replace(graph.hypotheses["H-1"], **fields))
+    return graph.update(replace(graph.hypotheses["H-1"], **fields))
 
 
 def test_a_hypothesis_can_change_until_a_prediction_of_it_is_decided():
@@ -321,8 +321,8 @@ def test_an_assumption_dropped_after_a_verdict_is_named():
 
 def test_what_was_tested_first_is_what_counts():
     graph = reworded(judge(observe(start()), CONFIRMED), statement="second")
-    graph = graph.register_prediction(Prediction("P-2", "y", 1, hypothesis_ids={"H-1"}))
-    graph = graph.update_prediction(replace(
+    graph = graph.register(Prediction("P-2", "y", 1, hypothesis_ids={"H-1"}))
+    graph = graph.update(replace(
         graph.predictions["P-2"], status=REFUTED, observed=5,
         adjudication_rationale=AdjudicationRationale("because"),
     ))
@@ -343,7 +343,7 @@ def test_dates_tell_whether_a_prediction_was_novel():
     late = observe(start(created=date(2026, 3, 1)))
     assert "O-1" in novelty(late)[0]
     assert not novelty(revise(late, evidence_kind=EvidenceKind.RETRODICTION))
-    assert not novelty(late.transition_observation("O-1", ObservationStatus.RETRACTED))
+    assert not novelty(late.transition("observation", "O-1", ObservationStatus.RETRACTED))
 
 
 @pytest.mark.parametrize("created", [date(2026, 2, 1), None])
@@ -351,12 +351,12 @@ def test_on_the_same_day_the_order_of_registration_tells(created):
     first = observe(start(created=created))
     assert not novelty(first)
 
-    graph = EpistemicGraph().register_hypothesis(Hypothesis("H-1", "h"))
+    graph = EpistemicGraph().register(Hypothesis("H-1", "h"))
     graph = observe(graph, predictions=set())
-    graph = graph.register_prediction(Prediction(
+    graph = graph.register(Prediction(
         "P-1", "y", 1, hypothesis_ids={"H-1"}, created=created,
     ))
-    graph = graph.update_observation(replace(graph.observations["O-1"], predictions={"P-1"}))
+    graph = graph.update(replace(graph.observations["O-1"], predictions={"P-1"}))
     assert novelty(graph)
 
 
@@ -368,7 +368,7 @@ def test_a_decision_has_to_account_for_all_of_the_evidence():
     graph = judge(graph, CONFIRMED, cite=["O-1"])
     assert "O-2" in said(graph, "predictions/P-1", "does not mention")[0]
     assert not said(judge(graph, CONFIRMED, cite=["O-1", "O-2"]), "predictions/P-1", "not mention")
-    retracted = graph.transition_observation("O-2", ObservationStatus.RETRACTED)
+    retracted = graph.transition("observation", "O-2", ObservationStatus.RETRACTED)
     assert not said(retracted, "predictions/P-1", "does not mention")
 
 
@@ -380,20 +380,20 @@ def test_evidence_that_arrives_after_the_decision_reopens_the_question():
 
 def test_taking_an_observation_away_leaves_a_mark():
     graph = observe(observe(start()), "O-2")
-    removed = graph.remove_observation("O-1")
-    unlinked = graph.update_observation(replace(graph.observations["O-1"], predictions=set()))
+    removed = graph.remove("observation", "O-1")
+    unlinked = graph.update(replace(graph.observations["O-1"], predictions=set()))
     for changed in (removed, unlinked):
         assert "O-1 used to" in said(changed, "predictions/P-1", "taken away")[0]
         assert not said(revise(changed, notes="n"), "predictions/P-1", "O-2 used to")
         assert said(revise(changed, notes="n"), "predictions/P-1", "taken away")
 
     assert not said(observe(removed, "O-1"), "predictions/P-1", "taken away")
-    linked = unlinked.update_observation(graph.observations["O-1"])
+    linked = unlinked.update(graph.observations["O-1"])
     assert not said(linked, "predictions/P-1", "taken away")
 
 
 def test_a_result_without_its_code_version_is_mentioned():
-    graph = EpistemicGraph().register_analysis(Analysis("AN-1", path="fit.py"))
+    graph = EpistemicGraph().register(Analysis("AN-1", path="fit.py"))
     assert not said(graph, "analyses/AN-1", "git_sha")
     assert said(graph.record_analysis_result("AN-1", 1), "analyses/AN-1", "git_sha")
     assert not said(
@@ -406,28 +406,28 @@ def test_a_result_without_its_code_version_is_mentioned():
 
 def test_a_refuted_test_of_an_assumption_is_reported_until_the_assumption_is_doubted():
     graph = judge(observe(start(conditional_on={"A-1"})), CONFIRMED)
-    graph = graph.register_prediction(Prediction(
+    graph = graph.register(Prediction(
         id="P-2", observable="scale", predicted=1.0, tests_assumptions={"A-1"},
     ))
     phrase = "a test of it was refuted: P-2"
     assert not said(graph, "predictions/P-1", phrase)
-    refuted = graph.update_prediction(replace(
+    refuted = graph.update(replace(
         graph.predictions["P-2"], status=REFUTED, observed=3.0,
     ))
     assert len(said(refuted, "predictions/P-1", phrase)) == 1
-    questioned = refuted.transition_assumption("A-1", AssumptionStatus.QUESTIONED)
+    questioned = refuted.transition("assumption", "A-1", AssumptionStatus.QUESTIONED)
     assert not said(questioned, "predictions/P-1", phrase)
     assert said(questioned, "predictions/P-1", "questioned assumption A-1")
 
 
 def test_a_hypothesis_that_was_replaced_is_not_asked_to_be_reconsidered():
-    graph = start().transition_assumption("A-1", AssumptionStatus.QUESTIONED)
+    graph = start().transition("assumption", "A-1", AssumptionStatus.QUESTIONED)
     assert said(graph, "hypotheses/H-1", "questioned assumption A-1")
-    graph = graph.register_hypothesis(Hypothesis("H-2", "narrower"))
+    graph = graph.register(Hypothesis("H-2", "narrower"))
     held = graph.hypotheses["H-1"]
     revised = replace(held, status=HypothesisStatus.REVISED)
-    assert said(graph.update_hypothesis(revised), "hypotheses/H-1", "questioned assumption A-1")
-    replaced = graph.update_hypothesis(replace(revised, superseded_by="H-2"))
+    assert said(graph.update(revised), "hypotheses/H-1", "questioned assumption A-1")
+    replaced = graph.update(replace(revised, superseded_by="H-2"))
     assert not said(replaced, "hypotheses/H-1", "questioned assumption A-1")
 
 
@@ -435,8 +435,8 @@ def test_a_hypothesis_that_was_replaced_is_not_asked_to_be_reconsidered():
 
 
 def reword(graph, old="H-1", new="H-2"):
-    graph = graph.register_hypothesis(Hypothesis(new, "narrower"))
-    return graph.update_hypothesis(replace(
+    graph = graph.register(Hypothesis(new, "narrower"))
+    return graph.update(replace(
         graph.hypotheses[old], status=HypothesisStatus.REVISED, superseded_by=new))
 
 
@@ -447,7 +447,7 @@ def test_a_new_wording_after_a_verdict_has_to_be_tested_itself():
     assert not said(graph, "hypotheses/H-2", "has not been tested since")
 
     def tested(status=CONFIRMED, **fields):
-        return graph.register_prediction(Prediction(
+        return graph.register(Prediction(
             "P-2", "y", 1, hypothesis_ids={"H-3"}, status=status, observed=1, **fields))
 
     assert not said(tested(), "hypotheses/H-3", "has not been tested since")

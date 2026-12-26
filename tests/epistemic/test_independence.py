@@ -22,13 +22,13 @@ def graph_with(*predictions, separation=False, groups=2):
     """Predictions as (hypotheses, group), or (hypotheses, group, status)."""
     graph = EpistemicGraph()
     for hid in ("H-1", "H-2"):
-        graph = graph.register_hypothesis(Hypothesis(hid, "h"))
+        graph = graph.register(Hypothesis(hid, "h"))
     for gid in [f"G-{number}" for number in range(1, groups + 1)]:
-        graph = graph.register_independence_group(IndependenceGroup(gid, gid))
+        graph = graph.register(IndependenceGroup(gid, gid))
     if separation:
-        graph = graph.add_pairwise_separation(PairwiseSeparation("S-1", "G-2", "G-1", "b"))
+        graph = graph.register(PairwiseSeparation("S-1", "G-2", "G-1", "b"))
     for number, (hypotheses, group, *status) in enumerate(predictions, start=1):
-        graph = graph.register_prediction(Prediction(
+        graph = graph.register(Prediction(
             f"P-{number}", "x", 1, hypothesis_ids=hypotheses, independence_group=group,
             status=status[0] if status else PredictionStatus.PENDING,
         ))
@@ -59,25 +59,25 @@ def test_nothing_is_asked_where_no_evidence_is_added_up(predictions):
 def test_one_reason_can_hold_for_more_than_two_groups():
     graph = graph_with(({"H-1"}, "G-1"), ({"H-1"}, "G-2"), ({"H-1"}, "G-3"), groups=3)
     assert len(missing(graph)) == 3
-    pair = graph.add_pairwise_separation(PairwiseSeparation("S-1", "G-1", "G-2", "b"))
+    pair = graph.register(PairwiseSeparation("S-1", "G-1", "G-2", "b"))
     assert len(missing(pair)) == 2
-    every = graph.add_pairwise_separation(
+    every = graph.register(
         PairwiseSeparation("S-1", "G-1", "G-2", "b", others={"G-3"})
     )
     assert missing(every) == []
     with pytest.raises(BrokenReferenceError, match="G-9 does not exist"):
-        every.update_pairwise_separation(
+        every.update(
             PairwiseSeparation("S-1", "G-1", "G-2", "b", others={"G-9"})
         )
     with pytest.raises(BrokenReferenceError, match="separations S-1"):
-        every.remove_prediction("P-3").remove_independence_group("G-3")
+        every.remove("prediction", "P-3").remove("independence_group", "G-3")
 
 
 def test_groups_that_rest_on_the_same_data_are_not_independent():
     graph = graph_with(({"H-1"}, "G-1"), ({"H-1"}, "G-2"), separation=True)
-    alone = graph.register_observation(
+    alone = graph.register(
         Observation("O-1", "d", 1, date(2026, 1, 1), predictions={"P-1"}))
-    shared = alone.register_observation(
+    shared = alone.register(
         Observation("O-2", "d", 1, date(2026, 1, 1), predictions={"P-1", "P-2"}))
     said = [
         [f for f in validate_all(g) if f.source == "pairwise_separations/S-1"]

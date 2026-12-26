@@ -15,7 +15,7 @@ from pathlib import Path
 import re
 import shutil
 
-from ..epistemic.ports import EpistemicGraphPort
+from ..epistemic.ports import GraphReader
 from ..epistemic.types import Finding, Severity
 
 _BEGIN = re.compile(r"\s*<!--\s*episteme:\s*(.*?)\s*-->\s*")
@@ -56,7 +56,7 @@ class MarkdownProseSync:
     def __init__(
         self,
         files: Iterable[Path],
-        render_block: Callable[[EpistemicGraphPort, str], str],
+        render_block: Callable[[GraphReader, str], str],
         *,
         root: Path,
     ) -> None:
@@ -64,7 +64,7 @@ class MarkdownProseSync:
         self._render_block = render_block
         self._root = root
 
-    def sync(self, graph: EpistemicGraphPort, *, dry_run: bool = False) -> dict[str, object]:
+    def sync(self, graph: GraphReader, *, dry_run: bool = False) -> dict[str, object]:
         """Bring all blocks in step with the graph.
 
         If any block cannot be rendered, no document is changed.
@@ -98,7 +98,7 @@ class MarkdownProseSync:
                 _replace(path, text)
         return {f"{b.source} {b.name}": not b.in_step for b in results}
 
-    def verify(self, graph: EpistemicGraphPort) -> list[Finding]:
+    def verify(self, graph: GraphReader) -> list[Finding]:
         """Report the blocks that are not in step with the graph.
 
         Args:
@@ -120,7 +120,7 @@ class MarkdownProseSync:
             )
         return findings
 
-    def _process(self, graph: EpistemicGraphPort, path: Path) -> tuple[str, list[_Block]]:
+    def _process(self, graph: GraphReader, path: Path) -> tuple[str, list[_Block]]:
         """Return a document as it ought to be, and the blocks found in it."""
         name = path.relative_to(self._root) if path.is_relative_to(self._root) else path
         # Decoding by hand, because reading as text would change line endings.

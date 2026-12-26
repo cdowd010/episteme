@@ -702,3 +702,17 @@ EXPERIMENT_TRANSITIONS: dict[ExperimentStatus, frozenset[ExperimentStatus]] = {
     ExperimentStatus.COMPLETE: frozenset(),     # terminal
     ExperimentStatus.ABANDONED: frozenset(),    # terminal
 }
+
+
+TRANSITIONS: dict[str, dict] = {
+    "hypothesis": HYPOTHESIS_TRANSITIONS,
+    "assumption": ASSUMPTION_TRANSITIONS,
+    "prediction": PREDICTION_TRANSITIONS,
+    "observation": OBSERVATION_TRANSITIONS,
+    "objective": OBJECTIVE_TRANSITIONS,
+    "discovery": DISCOVERY_TRANSITIONS,
+    "dead_end": DEAD_END_TRANSITIONS,
+    "experiment": EXPERIMENT_TRANSITIONS,
+    "review": REVIEW_TRANSITIONS,
+}
+"""The transitions of each resource that has a lifecycle, by its resource key."""

@@ -88,7 +88,7 @@ def test_evidence_summary_missing_hypothesis(base_graph):
 def test_evidence_summary_with_stale_analysis(base_graph):
     """An analysis linked to the hypothesis should be flagged stale when params are outdated."""
     # Link AN-001 to C-001 by updating the hypothesis to include it
-    h = base_graph.get_hypothesis(HypothesisId("C-001"))
+    h = base_graph.hypotheses[HypothesisId("C-001")]
     updated = Hypothesis(
         id=h.id,
         statement=h.statement,
@@ -102,7 +102,7 @@ def test_evidence_summary_with_stale_analysis(base_graph):
         analyses={AnalysisId("AN-001")},
         objectives=h.objectives,
     )
-    graph = base_graph.update_hypothesis(updated)
+    graph = base_graph.update(updated)
 
     summary = evidence_summary(graph, HypothesisId("C-001"))
 
@@ -115,7 +115,7 @@ def test_evidence_summary_with_stale_analysis(base_graph):
 def test_evidence_summary_status_counts():
     """Status counters reflect the predictions correctly."""
     graph = EpistemicGraph()
-    graph = graph.register_assumption(
+    graph = graph.register(
         Assumption(
             id=AssumptionId("A-1"),
             statement="some assumption",
@@ -123,7 +123,7 @@ def test_evidence_summary_status_counts():
             scope="global",
         )
     )
-    graph = graph.register_hypothesis(
+    graph = graph.register(
         Hypothesis(
             id=HypothesisId("H-1"),
             statement="test",
@@ -133,7 +133,7 @@ def test_evidence_summary_status_counts():
             assumptions={AssumptionId("A-1")},
         )
     )
-    graph = graph.register_prediction(
+    graph = graph.register(
         Prediction(
             id=PredictionId("P-1"),
             observable="x",
@@ -145,7 +145,7 @@ def test_evidence_summary_status_counts():
             hypothesis_ids={HypothesisId("H-1")},
         )
     )
-    graph = graph.register_prediction(
+    graph = graph.register(
         Prediction(
             id=PredictionId("P-2"),
             observable="y",
@@ -157,7 +157,7 @@ def test_evidence_summary_status_counts():
             hypothesis_ids={HypothesisId("H-1")},
         )
     )
-    graph = graph.register_prediction(
+    graph = graph.register(
         Prediction(
             id=PredictionId("P-3"),
             observable="z",
@@ -179,7 +179,7 @@ def test_evidence_summary_status_counts():
 def test_evidence_summary_transitive_assumptions():
     """Transitive assumptions are included and marked as indirect."""
     graph = EpistemicGraph()
-    graph = graph.register_assumption(
+    graph = graph.register(
         Assumption(
             id=AssumptionId("A-base"),
             statement="base assumption",
@@ -188,7 +188,7 @@ def test_evidence_summary_transitive_assumptions():
             criticality=Criticality.HIGH,
         )
     )
-    graph = graph.register_assumption(
+    graph = graph.register(
         Assumption(
             id=AssumptionId("A-derived"),
             statement="derived assumption",
@@ -197,7 +197,7 @@ def test_evidence_summary_transitive_assumptions():
             depends_on={AssumptionId("A-base")},
         )
     )
-    graph = graph.register_hypothesis(
+    graph = graph.register(
         Hypothesis(
             id=HypothesisId("H-1"),
             statement="test",
@@ -224,18 +224,18 @@ def theory(*predictions, separations=(), observations=()):
     """A broad hypothesis, two that depend on it, and three independence groups."""
     graph = EpistemicGraph()
     for hid, depends_on in (("H-0", set()), ("H-1", {"H-0"}), ("H-2", {"H-1"})):
-        graph = graph.register_hypothesis(Hypothesis(hid, "h", depends_on=depends_on))
+        graph = graph.register(Hypothesis(hid, "h", depends_on=depends_on))
     for gid in ("G-1", "G-2", "G-3"):
-        graph = graph.register_independence_group(IndependenceGroup(gid, gid))
+        graph = graph.register(IndependenceGroup(gid, gid))
     for number, (a, b) in enumerate(separations):
-        graph = graph.add_pairwise_separation(PairwiseSeparation(f"S-{number}", a, b, "b"))
+        graph = graph.register(PairwiseSeparation(f"S-{number}", a, b, "b"))
     for number, (hypotheses, fields) in enumerate(predictions, start=1):
-        graph = graph.register_prediction(Prediction(
+        graph = graph.register(Prediction(
             f"P-{number}", "x", 1, hypothesis_ids=hypotheses,
             **{"status": PredictionStatus.CONFIRMED, **fields},
         ))
     for number, linked in enumerate(observations, start=1):
-        graph = graph.register_observation(
+        graph = graph.register(
             Observation(f"O-{number}", "d", 1, date(2026, 1, 1), predictions=linked))
     return graph
 
@@ -298,7 +298,7 @@ def test_confirmations_count_separately_only_if_they_are_independent(
 
 def test_one_explanation_can_separate_several_groups():
     graph = theory(*(({"H-0"}, {"independence_group": group}) for group in ("G-1", "G-2", "G-3")))
-    graph = graph.add_pairwise_separation(
+    graph = graph.register(
         PairwiseSeparation("S", "G-1", "G-2", "three labs", others={"G-3"}))
     assert evidence_summary(graph, "H-0").independent_lines == [["P-1"], ["P-2"], ["P-3"]]
 
@@ -308,7 +308,7 @@ def test_what_tested_an_earlier_wording_is_told_apart():
         ({"H-0"}, {"status": PredictionStatus.REFUTED, "observed": 9}),
         ({"H-0", "H-1"}, {"status": PredictionStatus.PENDING, "observed": None}),
     )
-    graph = graph.update_hypothesis(replace(
+    graph = graph.update(replace(
         graph.hypotheses["H-0"], status=HypothesisStatus.REVISED, superseded_by="H-1"))
     summary = evidence_summary(graph, "H-1")
     assert summary.earlier_wordings == ["H-0"] and summary.earlier.refuted == ["P-1"]
@@ -331,15 +331,15 @@ def test_independence_is_put_into_words(groups, words):
 
 
 def test_what_it_rests_on_that_no_longer_holds_is_said():
-    graph = EpistemicGraph().register_assumption(
+    graph = EpistemicGraph().register(
         Assumption("A-1", "calibrated", AssumptionType.EMPIRICAL)
-    ).register_hypothesis(Hypothesis("H-1", "base")).register_hypothesis(
+    ).register(Hypothesis("H-1", "base")).register(
         Hypothesis("H-2", "built on it", depends_on={"H-1"}, assumptions={"A-1"})
     )
     before = evidence_summary(graph, "H-2")
     assert "Rests on" not in describe_evidence(before) and before.retracted_foundations == []
-    graph = graph.transition_assumption("A-1", AssumptionStatus.QUESTIONED)
-    graph = graph.transition_hypothesis("H-1", HypothesisStatus.RETRACTED)
+    graph = graph.transition("assumption", "A-1", AssumptionStatus.QUESTIONED)
+    graph = graph.transition("hypothesis", "H-1", HypothesisStatus.RETRACTED)
     after = evidence_summary(graph, "H-2")
     assert after.retracted_foundations == ["H-1"]
     assert [found.status for found in after.assumptions] == [AssumptionStatus.QUESTIONED]
@@ -347,12 +347,12 @@ def test_what_it_rests_on_that_no_longer_holds_is_said():
 
 
 def test_a_conclusion_that_hangs_on_an_untested_assumption_says_so():
-    graph = EpistemicGraph().register_assumption(Assumption(
+    graph = EpistemicGraph().register(Assumption(
         "A-1", "mixed", AssumptionType.EMPIRICAL, criticality=Criticality.LOAD_BEARING))
-    graph = graph.register_hypothesis(Hypothesis("H-1", "h", assumptions={"A-1"}))
-    graph = graph.register_prediction(Prediction("P-1", "x", 1, hypothesis_ids={"H-1"}))
+    graph = graph.register(Hypothesis("H-1", "h", assumptions={"A-1"}))
+    graph = graph.register(Prediction("P-1", "x", 1, hypothesis_ids={"H-1"}))
     assert "Rests on A-1 (load-bearing, and untested)." in describe_evidence(evidence_summary(graph, "H-1"))
     assert lay_out(graph, graph.predictions["P-1"]).on_trust == [("A-1", "mixed")]
-    tested = graph.register_prediction(Prediction("P-2", "y", 1, tests_assumptions={"A-1"}))
+    tested = graph.register(Prediction("P-2", "y", 1, tests_assumptions={"A-1"}))
     assert "Rests on" not in describe_evidence(evidence_summary(tested, "H-1"))
     assert not lay_out(tested, tested.predictions["P-1"]).on_trust

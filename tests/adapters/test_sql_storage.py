@@ -249,7 +249,7 @@ def test_a_session_that_is_overtaken_again_and_again_gets_its_turn(workspace):
         try:
             with repo.transaction(mine) as transaction:
                 hypothesis = transaction.graph.hypotheses["H-1"]
-                transaction.write(transaction.graph.update_hypothesis(hypothesis))
+                transaction.write(transaction.graph.update(hypothesis))
             break
         except TransactionConflictError:
             overtaken += 1
@@ -422,13 +422,13 @@ def test_a_large_graph_can_be_stored_over_another(workspace):
     repo = Workspace(workspace).repo
     graph = EpistemicGraph()
     for i in range(700):
-        graph = graph.register_assumption(Assumption(f"A-{i}", "a", AssumptionType.EMPIRICAL))
-        graph = graph.register_hypothesis(Hypothesis(f"H-{i}", "h", assumptions={f"A-{i}"}))
+        graph = graph.register(Assumption(f"A-{i}", "a", AssumptionType.EMPIRICAL))
+        graph = graph.register(Hypothesis(f"H-{i}", "h", assumptions={f"A-{i}"}))
     for statement in ("first", "second"):
         for i in range(0, 700, 1 if statement == "second" else 7):
             changed = copy(graph.hypotheses[f"H-{i}"])
             changed.statement, changed.assumptions = statement, {f"A-{699 - i}"}
-            graph = graph.update_hypothesis(changed)
+            graph = graph.update(changed)
         repo.save(graph)
         stored = Workspace(workspace).repo.load()
         assert noted(stored) == noted(graph)
@@ -463,7 +463,7 @@ def test_a_session_notices_that_the_database_was_set_back_to_a_backup(workspace)
     with ep.connect(workspace=workspace) as other:
         other.set_hypothesis("H-1", notes="another change under the same number")
 
-    with pytest.raises(SaveConflictError, match="Non-existent"):
+    with pytest.raises(SaveConflictError, match="does not exist"):
         session.register_prediction("P-9", "o", 1, hypothesis_ids=["H-6"])
     assert repo.check() == []
 

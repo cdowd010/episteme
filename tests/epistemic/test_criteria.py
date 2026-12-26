@@ -174,12 +174,12 @@ def test_what_cannot_be_compared_has_no_outcome(predicted, observed):
 
 
 def test_observed_has_to_lie_among_the_observations_it_is_drawn_from():
-    graph = EpistemicGraph().register_prediction(Prediction("P-1", "y", {"below": 1}))
+    graph = EpistemicGraph().register(Prediction("P-1", "y", {"below": 1}))
     for oid, value in (("O-1", 0.40), ("O-2", 0.42), ("O-3", 9.0)):
-        graph = graph.register_observation(Observation(
+        graph = graph.register(Observation(
             oid, "d", value, date(2026, 1, 1), uncertainty=0.01, predictions={"P-1"},
         ))
-    graph = graph.transition_observation("O-3", ObservationStatus.RETRACTED)
+    graph = graph.transition("observation", "O-3", ObservationStatus.RETRACTED)
 
     def conflict(observed, uncertainty=0.01):
         prediction = Prediction(

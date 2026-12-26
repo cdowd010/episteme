@@ -64,7 +64,7 @@ from episteme.epistemic.types import (
 
 def test_objective_abandonment_impact(base_graph):
     """Claims whose only motivating objective is ABANDONED should trigger a warning."""
-    graph = base_graph.transition_objective(ObjectiveId("T-001"), ObjectiveStatus.ABANDONED)
+    graph = base_graph.transition("objective", ObjectiveId("T-001"), ObjectiveStatus.ABANDONED)
     findings = validate_all(graph)
     assert any("theoretical motivation" in f.message for f in findings)
 
@@ -80,7 +80,7 @@ def test_load_bearing_assumption_untested(base_graph):
 
 def test_retracted_hypothesis_missing_superseded_by(base_graph):
     """A RETRACTED hypothesis without superseded_by is OK — retraction may not have a successor."""
-    graph = base_graph.transition_hypothesis(
+    graph = base_graph.transition("hypothesis", 
         HypothesisId("C-001"), HypothesisStatus.RETRACTED
     )
     findings = validate_supersession_chains(graph)
@@ -93,7 +93,7 @@ def test_retracted_hypothesis_missing_superseded_by(base_graph):
 
 def test_hypothesis_superseded_by_dangling_ref(base_graph):
     """superseded_by pointing to a non-existent hypothesis triggers CRITICAL."""
-    graph = base_graph.update_hypothesis(
+    graph = base_graph.update(
         Hypothesis(
             id=HypothesisId("C-001"),
             statement="Catalyst X increases yield",
@@ -110,7 +110,7 @@ def test_hypothesis_superseded_by_dangling_ref(base_graph):
 
 def test_superseded_objective_missing_superseded_by(base_graph):
     """A SUPERSEDED objective without superseded_by triggers a WARNING."""
-    graph = base_graph.transition_objective(
+    graph = base_graph.transition("objective", 
         ObjectiveId("T-001"), ObjectiveStatus.SUPERSEDED
     )
     findings = validate_supersession_chains(graph)
@@ -124,7 +124,7 @@ def test_prediction_supersedes_dangling_ref(base_graph):
     import pytest
 
     with pytest.raises(BrokenReferenceError, match="P-999"):
-        base_graph.register_prediction(
+        base_graph.register(
             Prediction(
                 id=PredictionId("P-002"),
                 observable="yield",
@@ -138,13 +138,13 @@ def test_prediction_supersedes_dangling_ref(base_graph):
 def test_valid_supersession_chain_no_findings(base_graph):
     """A valid supersession chain produces no supersession findings."""
     # Register a successor hypothesis and link the old one
-    graph = base_graph.register_hypothesis(
+    graph = base_graph.register(
         Hypothesis(
             id=HypothesisId("C-002"),
             statement="Catalyst X increases yield v2",
         )
     )
-    graph = graph.update_hypothesis(
+    graph = graph.update(
         Hypothesis(
             id=HypothesisId("C-001"),
             statement="Catalyst X increases yield",
@@ -163,7 +163,7 @@ def test_valid_supersession_chain_no_findings(base_graph):
 
 def test_not_yet_testable_with_measured_regime(base_graph):
     """NOT_YET_TESTABLE + MEASURED regime is a contradictory combination."""
-    graph = base_graph.register_prediction(
+    graph = base_graph.register(
         Prediction(
             id=PredictionId("P-NYT"),
             observable="dark matter flux",
@@ -178,7 +178,7 @@ def test_not_yet_testable_with_measured_regime(base_graph):
 
 def test_not_yet_testable_with_unmeasured_is_fine(base_graph):
     """NOT_YET_TESTABLE + UNMEASURED is the expected pairing — no finding."""
-    graph = base_graph.register_prediction(
+    graph = base_graph.register(
         Prediction(
             id=PredictionId("P-NYT"),
             observable="dark matter flux",
@@ -196,7 +196,7 @@ def test_not_yet_testable_with_unmeasured_is_fine(base_graph):
 
 def test_goal_objective_missing_success_criteria(base_graph):
     """A GOAL objective without success_criteria triggers a WARNING."""
-    graph = base_graph.register_objective(
+    graph = base_graph.register(
         Objective(
             id=ObjectiveId("OBJ-GOAL"),
             title="Reduce latency by 50%",
@@ -210,7 +210,7 @@ def test_goal_objective_missing_success_criteria(base_graph):
 
 def test_goal_objective_with_success_criteria_is_fine(base_graph):
     """A GOAL objective with success_criteria produces no finding."""
-    graph = base_graph.register_objective(
+    graph = base_graph.register(
         Objective(
             id=ObjectiveId("OBJ-GOAL"),
             title="Reduce latency by 50%",
@@ -241,11 +241,11 @@ def test_retracted_citation_terminal_prediction_downgraded(base_graph):
         hypothesis_ids=old.hypothesis_ids,
         stress_criteria=old.stress_criteria,
     )
-    graph = base_graph.update_prediction(updated)
-    graph = graph.transition_hypothesis(
+    graph = base_graph.update(updated)
+    graph = graph.transition("hypothesis", 
         HypothesisId("C-001"), HypothesisStatus.RETRACTED
     )
-    graph = graph.transition_prediction(
+    graph = graph.transition("prediction", 
         PredictionId("P-001"), PredictionStatus.REFUTED
     )
     findings = validate_retracted_hypothesis_citations(graph)
@@ -255,17 +255,17 @@ def test_retracted_citation_terminal_prediction_downgraded(base_graph):
 
 
 def test_what_was_confirmed_stays_true_when_its_hypothesis_is_retracted():
-    graph = EpistemicGraph().register_hypothesis(Hypothesis("H-1", "h"))
-    graph = graph.register_prediction(Prediction(
+    graph = EpistemicGraph().register(Hypothesis("H-1", "h"))
+    graph = graph.register(Prediction(
         "P-1", "y", 1, hypothesis_ids={"H-1"}, observed=1, status=PredictionStatus.CONFIRMED))
-    graph = graph.transition_hypothesis("H-1", HypothesisStatus.RETRACTED)
+    graph = graph.transition("hypothesis", "H-1", HypothesisStatus.RETRACTED)
     [finding] = [f for f in validate_all(graph) if "retracted hypothesis" in f.message]
     assert finding.severity == Severity.INFO
 
 
 def test_retracted_citation_active_prediction_is_critical(base_graph):
     """A PENDING prediction citing a retracted hypothesis should remain CRITICAL."""
-    graph = base_graph.transition_hypothesis(
+    graph = base_graph.transition("hypothesis", 
         HypothesisId("C-001"), HypothesisStatus.RETRACTED
     )
     findings = validate_retracted_hypothesis_citations(graph)
@@ -283,7 +283,7 @@ def test_fit_check_retrodiction_is_contradictory(base_graph):
     import pytest
 
     with pytest.raises(InvariantViolation, match="FIT_CHECK"):
-        base_graph.register_prediction(
+        base_graph.register(
             Prediction(
                 id=PredictionId("P-FIT"),
                 observable="historical data",
@@ -296,7 +296,7 @@ def test_fit_check_retrodiction_is_contradictory(base_graph):
 
 def test_fit_check_fit_consistency_is_fine(base_graph):
     """FIT_CHECK + FIT_CONSISTENCY is the valid pairing — no finding."""
-    graph = base_graph.register_prediction(
+    graph = base_graph.register(
         Prediction(
             id=PredictionId("P-FIT"),
             observable="calibration data",
@@ -330,12 +330,12 @@ def test_confirmed_prediction_with_disputed_observation(base_graph):
         stress_criteria=old.stress_criteria,
         observations=old.observations,
     )
-    graph = base_graph.update_prediction(updated)
-    graph = graph.transition_prediction(
+    graph = base_graph.update(updated)
+    graph = graph.transition("prediction", 
         PredictionId("P-001"), PredictionStatus.CONFIRMED
     )
     # OBS-002 is linked to P-001 and VALIDATED; dispute it
-    graph = graph.transition_observation(
+    graph = graph.transition("observation", 
         ObservationId("OBS-002"), ObservationStatus.DISPUTED
     )
     findings = validate_compromised_observation_basis(graph)
@@ -344,7 +344,7 @@ def test_confirmed_prediction_with_disputed_observation(base_graph):
 
 def test_pending_prediction_with_disputed_obs_no_finding(base_graph):
     """PENDING predictions are not flagged even if observations are disputed."""
-    graph = base_graph.transition_observation(
+    graph = base_graph.transition("observation", 
         ObservationId("OBS-002"), ObservationStatus.DISPUTED
     )
     findings = validate_compromised_observation_basis(graph)
@@ -357,7 +357,7 @@ def test_pending_prediction_with_disputed_obs_no_finding(base_graph):
 
 def test_superseded_prediction_without_successor(base_graph):
     """A SUPERSEDED prediction with no successor triggers WARNING."""
-    graph = base_graph.transition_prediction(
+    graph = base_graph.transition("prediction", 
         PredictionId("P-001"), PredictionStatus.SUPERSEDED
     )
     findings = validate_supersession_status_consistency(graph)
@@ -366,7 +366,7 @@ def test_superseded_prediction_without_successor(base_graph):
 
 def test_successor_auto_supersedes_predecessor(base_graph):
     """Registering B with supersedes=A auto-transitions A to SUPERSEDED."""
-    graph = base_graph.register_prediction(
+    graph = base_graph.register(
         Prediction(
             id=PredictionId("P-002"),
             observable="yield v2",
@@ -382,7 +382,7 @@ def test_successor_auto_supersedes_predecessor(base_graph):
 
 def test_valid_supersession_status_no_findings(base_graph):
     """A correctly superseded prediction pair produces no findings."""
-    graph = base_graph.register_prediction(
+    graph = base_graph.register(
         Prediction(
             id=PredictionId("P-002"),
             observable="yield v2",
@@ -399,7 +399,7 @@ def test_valid_supersession_status_no_findings(base_graph):
 
 def test_refuted_without_refutation_criteria(base_graph):
     """A REFUTED prediction with no refutation_criteria triggers WARNING."""
-    graph = base_graph.register_prediction(
+    graph = base_graph.register(
         Prediction(
             id=PredictionId("P-NORC"),
             observable="mass",
@@ -413,7 +413,7 @@ def test_refuted_without_refutation_criteria(base_graph):
 
 def test_refuted_with_refutation_criteria_is_fine(base_graph):
     """A REFUTED prediction with refutation_criteria produces no finding."""
-    graph = base_graph.register_prediction(
+    graph = base_graph.register(
         Prediction(
             id=PredictionId("P-RC"),
             observable="mass",
@@ -433,12 +433,12 @@ def test_refuted_with_refutation_criteria_is_fine(base_graph):
 def test_a_claim_that_says_what_refutes_it_needs_no_refutation_criteria(
     base_graph, predicted, uncertainty
 ):
-    graph = base_graph.register_prediction(Prediction(
+    graph = base_graph.register(Prediction(
         id=PredictionId("P-CHK"), observable="mass", predicted=predicted,
         predicted_uncertainty=uncertainty, status=PredictionStatus.REFUTED,
     ))
     assert not [f for f in validate_refutation_criteria(graph) if "P-CHK" in f.source]
-    pending = base_graph.register_prediction(Prediction(
+    pending = base_graph.register(Prediction(
         id=PredictionId("P-CHK"), observable="mass", predicted=predicted,
         predicted_uncertainty=uncertainty,
     ))
@@ -450,7 +450,7 @@ def test_a_claim_that_says_what_refutes_it_needs_no_refutation_criteria(
 
 def test_observed_but_pending_triggers_info(base_graph):
     """A PENDING prediction with observed data triggers INFO."""
-    graph = base_graph.register_prediction(
+    graph = base_graph.register(
         Prediction(
             id=PredictionId("P-OBS"),
             observable="temperature",
@@ -475,7 +475,7 @@ def test_pending_without_observed_is_fine(base_graph):
 
 def test_deferred_hypothesis_with_active_predictions(base_graph):
     """A DEFERRED hypothesis with PENDING predictions triggers WARNING."""
-    graph = base_graph.transition_hypothesis(
+    graph = base_graph.transition("hypothesis", 
         HypothesisId("C-001"), HypothesisStatus.DEFERRED
     )
     findings = validate_deferred_hypothesis_active_predictions(graph)
@@ -497,11 +497,11 @@ def test_deferred_hypothesis_no_active_predictions_is_fine(base_graph):
         hypothesis_ids=old.hypothesis_ids,
         stress_criteria=old.stress_criteria,
     )
-    graph = base_graph.update_prediction(updated)
-    graph = graph.transition_prediction(
+    graph = base_graph.update(updated)
+    graph = graph.transition("prediction", 
         PredictionId("P-001"), PredictionStatus.REFUTED
     )
-    graph = graph.transition_hypothesis(
+    graph = graph.transition("hypothesis", 
         HypothesisId("C-001"), HypothesisStatus.DEFERRED
     )
     findings = validate_deferred_hypothesis_active_predictions(graph)
@@ -513,7 +513,7 @@ def test_deferred_hypothesis_no_active_predictions_is_fine(base_graph):
 
 def test_orphaned_prediction_triggers_info(base_graph):
     """A prediction with no hypothesis_ids triggers INFO."""
-    graph = base_graph.register_prediction(
+    graph = base_graph.register(
         Prediction(
             id=PredictionId("P-ORPHAN"),
             observable="unknown",
@@ -537,7 +537,7 @@ def test_prediction_with_hypothesis_ids_is_fine(base_graph):
 def test_transition_stressed_without_stress_criteria_warns(base_graph):
     """Transitioning to STRESSED without stress_criteria produces a warning."""
     # Register a prediction without stress_criteria
-    graph = base_graph.register_prediction(
+    graph = base_graph.register(
         Prediction(
             id=PredictionId("P-NO-SC"),
             observable="x",
@@ -560,7 +560,7 @@ def test_transition_stressed_with_stress_criteria_clean(base_graph):
 
 def test_transition_refuted_without_refutation_criteria_warns(base_graph):
     """Transitioning to REFUTED without refutation_criteria produces a warning."""
-    graph = base_graph.register_prediction(
+    graph = base_graph.register(
         Prediction(
             id=PredictionId("P-NO-RC"),
             observable="x",
@@ -583,7 +583,7 @@ def test_transition_not_yet_testable_with_measured_warns(base_graph):
 
 def test_transition_not_yet_testable_with_unmeasured_clean(base_graph):
     """NOT_YET_TESTABLE + UNMEASURED regime produces no warning."""
-    graph = base_graph.register_prediction(
+    graph = base_graph.register(
         Prediction(
             id=PredictionId("P-UNM"),
             observable="x",
@@ -619,7 +619,7 @@ def test_transition_nonexistent_prediction_returns_empty(base_graph):
 
 def test_falsified_assumption_impacts_hypothesis(base_graph):
     """FALSIFIED assumption triggers CRITICAL on active hypotheses referencing it."""
-    graph = base_graph.transition_assumption(
+    graph = base_graph.transition("assumption", 
         AssumptionId("A-001"), AssumptionStatus.FALSIFIED
     )
     findings = validate_falsified_assumption_impact(graph)
@@ -629,7 +629,7 @@ def test_falsified_assumption_impacts_hypothesis(base_graph):
 
 def test_questioned_assumption_impacts_hypothesis(base_graph):
     """QUESTIONED assumption triggers WARNING on active hypotheses referencing it."""
-    graph = base_graph.transition_assumption(
+    graph = base_graph.transition("assumption", 
         AssumptionId("A-001"), AssumptionStatus.QUESTIONED
     )
     findings = validate_falsified_assumption_impact(graph)
@@ -647,8 +647,8 @@ def test_falsified_assumption_impacts_conditional_predictions(base_graph):
         measurement_regime=MeasurementRegime.MEASURED,
         conditional_on={AssumptionId("A-001")},
     )
-    graph = base_graph.register_prediction(pred)
-    graph = graph.transition_assumption(
+    graph = base_graph.register(pred)
+    graph = graph.transition("assumption", 
         AssumptionId("A-001"), AssumptionStatus.FALSIFIED
     )
     findings = validate_falsified_assumption_impact(graph)
@@ -676,8 +676,8 @@ def test_adjudicated_without_observations_warning(base_graph):
         measurement_regime=MeasurementRegime.MEASURED,
         hypothesis_ids={HypothesisId("C-001")},
     )
-    graph = base_graph.register_prediction(pred)
-    graph = graph.transition_prediction(PredictionId("P-NOOBS"), PredictionStatus.CONFIRMED)
+    graph = base_graph.register(pred)
+    graph = graph.transition("prediction", PredictionId("P-NOOBS"), PredictionStatus.CONFIRMED)
     findings = validate_adjudication_has_observations(graph)
     warnings = [f for f in findings if "P-NOOBS" in f.source]
     assert len(warnings) == 1
@@ -701,8 +701,8 @@ def test_adjudicated_with_observations_no_warning(base_graph):
         stress_criteria=p001.stress_criteria,
         observations=p001.observations,
     )
-    graph = base_graph.update_prediction(updated)
-    graph = graph.transition_prediction(PredictionId("P-001"), PredictionStatus.CONFIRMED)
+    graph = base_graph.update(updated)
+    graph = graph.transition("prediction", PredictionId("P-001"), PredictionStatus.CONFIRMED)
     findings = validate_adjudication_has_observations(graph)
     p001_findings = [f for f in findings if "P-001" in f.source]
     assert p001_findings == []
@@ -716,8 +716,8 @@ def test_adjudicated_unmeasured_exempt(base_graph):
         predicted="yes",
         measurement_regime=MeasurementRegime.UNMEASURED,
     )
-    graph = base_graph.register_prediction(pred)
-    graph = graph.transition_prediction(PredictionId("P-UNM"), PredictionStatus.CONFIRMED)
+    graph = base_graph.register(pred)
+    graph = graph.transition("prediction", PredictionId("P-UNM"), PredictionStatus.CONFIRMED)
     findings = validate_adjudication_has_observations(graph)
     unm_findings = [f for f in findings if "P-UNM" in f.source]
     assert unm_findings == []
@@ -738,8 +738,8 @@ def test_adjudicated_without_rationale_warning(base_graph):
         hypothesis_ids={HypothesisId("C-001")},
         # No adjudication_rationale
     )
-    graph = base_graph.register_prediction(pred)
-    graph = graph.transition_prediction(PredictionId("P-NORAT"), PredictionStatus.CONFIRMED)
+    graph = base_graph.register(pred)
+    graph = graph.transition("prediction", PredictionId("P-NORAT"), PredictionStatus.CONFIRMED)
     findings = validate_adjudication_rationale(graph)
     warnings = [f for f in findings if "P-NORAT" in f.source]
     assert len(warnings) == 1
@@ -757,8 +757,8 @@ def test_adjudicated_with_rationale_no_warning(base_graph):
         hypothesis_ids={HypothesisId("C-001")},
         adjudication_rationale=AdjudicationRationale("matches within 1-sigma", ["OBS-002"]),
     )
-    graph = base_graph.register_prediction(pred)
-    graph = graph.transition_prediction(PredictionId("P-RAT"), PredictionStatus.CONFIRMED)
+    graph = base_graph.register(pred)
+    graph = graph.transition("prediction", PredictionId("P-RAT"), PredictionStatus.CONFIRMED)
     findings = validate_adjudication_rationale(graph)
     rat_findings = [f for f in findings if "P-RAT" in f.source]
     assert rat_findings == []
@@ -778,14 +778,14 @@ def test_mature_hypothesis_without_refutation_criteria(base_graph):
     """Active hypothesis with predictions but no refutation_criteria triggers INFO."""
     # C-001 has refutation_criteria in base_graph, so add one without
     from episteme.epistemic.model import Assumption, AssumptionType
-    graph = base_graph.register_assumption(
+    graph = base_graph.register(
         Assumption(
             id=AssumptionId("A-002"),
             statement="Second assumption",
             type=AssumptionType.EMPIRICAL,
         )
     )
-    graph = graph.register_hypothesis(
+    graph = graph.register(
         Hypothesis(
             id=HypothesisId("C-002"),
             statement="Alternative catalyst pathway",
@@ -794,7 +794,7 @@ def test_mature_hypothesis_without_refutation_criteria(base_graph):
             # No refutation_criteria
         )
     )
-    graph = graph.register_prediction(
+    graph = graph.register(
         Prediction(
             id=PredictionId("P-MAT"),
             observable="selectivity",
@@ -817,7 +817,7 @@ def test_hypothesis_with_refutation_criteria_no_finding(base_graph):
 
 def test_hypothesis_without_predictions_no_finding(base_graph):
     """Active hypothesis with no predictions is not flagged (it's immature)."""
-    graph = base_graph.register_hypothesis(
+    graph = base_graph.register(
         Hypothesis(
             id=HypothesisId("C-EARLY"),
             statement="Early-stage hypothesis",
@@ -836,7 +836,7 @@ def test_hypothesis_without_predictions_no_finding(base_graph):
 
 def test_retracted_hypothesis_no_superseded_by_is_ok(base_graph):
     """RETRACTED hypothesis without superseded_by produces no WARNING."""
-    graph = base_graph.transition_hypothesis(
+    graph = base_graph.transition("hypothesis", 
         HypothesisId("C-001"), HypothesisStatus.RETRACTED,
     )
     findings = validate_supersession_chains(graph)
@@ -849,7 +849,7 @@ def test_retracted_hypothesis_no_superseded_by_is_ok(base_graph):
 
 def test_revised_hypothesis_no_superseded_by_warns(base_graph):
     """REVISED hypothesis without superseded_by still produces WARNING."""
-    graph = base_graph.transition_hypothesis(
+    graph = base_graph.transition("hypothesis", 
         HypothesisId("C-001"), HypothesisStatus.REVISED,
     )
     findings = validate_supersession_chains(graph)
@@ -867,7 +867,7 @@ def test_revised_hypothesis_no_superseded_by_warns(base_graph):
 def test_integrated_discovery_without_links_warns(base_graph):
     """INTEGRATED discovery with no related entities triggers WARNING."""
     from datetime import date
-    graph = base_graph.register_discovery(
+    graph = base_graph.register(
         Discovery(
             id=DiscoveryId("D-001"),
             title="Spurious catalyst effect",
@@ -888,7 +888,7 @@ def test_integrated_discovery_without_links_warns(base_graph):
 def test_integrated_discovery_with_links_no_finding(base_graph):
     """INTEGRATED discovery with hypothesis links produces no finding."""
     from datetime import date
-    graph = base_graph.register_discovery(
+    graph = base_graph.register(
         Discovery(
             id=DiscoveryId("D-002"),
             title="Catalyst selectivity",
@@ -907,7 +907,7 @@ def test_integrated_discovery_with_links_no_finding(base_graph):
 def test_new_discovery_without_links_no_finding(base_graph):
     """NEW discovery without links is not flagged (only INTEGRATED matters)."""
     from datetime import date
-    graph = base_graph.register_discovery(
+    graph = base_graph.register(
         Discovery(
             id=DiscoveryId("D-003"),
             title="Preliminary finding",
@@ -929,7 +929,7 @@ def test_prediction_supersession_cycle_detected(base_graph):
     """A prediction supersession cycle is flagged CRITICAL."""
     # Create P-002 superseding P-001, then manually create a cycle by
     # updating P-001 to supersede P-002
-    graph = base_graph.register_prediction(
+    graph = base_graph.register(
         Prediction(
             id=PredictionId("P-002"),
             observable="yield v2",
@@ -942,7 +942,7 @@ def test_prediction_supersession_cycle_detected(base_graph):
     from copy import deepcopy
     p001 = deepcopy(graph.predictions[PredictionId("P-001")])
     p001.supersedes = PredictionId("P-002")
-    graph = graph.update_prediction(p001)
+    graph = graph.update(p001)
     findings = validate_supersession_cycles(graph)
     cycle_findings = [
         f for f in findings
@@ -953,7 +953,7 @@ def test_prediction_supersession_cycle_detected(base_graph):
 
 def test_linear_supersession_chain_no_finding(base_graph):
     """A linear supersession chain produces no finding."""
-    graph = base_graph.register_prediction(
+    graph = base_graph.register(
         Prediction(
             id=PredictionId("P-002"),
             observable="yield v2",
@@ -962,7 +962,7 @@ def test_linear_supersession_chain_no_finding(base_graph):
             supersedes=PredictionId("P-001"),
         )
     )
-    graph = graph.register_prediction(
+    graph = graph.register(
         Prediction(
             id=PredictionId("P-003"),
             observable="yield v3",
@@ -978,7 +978,7 @@ def test_linear_supersession_chain_no_finding(base_graph):
 def test_hypothesis_supersession_cycle_detected(base_graph):
     """A hypothesis superseded_by cycle is flagged CRITICAL."""
     # Register two hypotheses that point at each other via superseded_by
-    graph = base_graph.register_hypothesis(
+    graph = base_graph.register(
         Hypothesis(
             id=HypothesisId("C-X"),
             statement="Hypothesis X",
@@ -991,7 +991,7 @@ def test_hypothesis_supersession_cycle_detected(base_graph):
     from copy import deepcopy
     c001 = deepcopy(graph.hypotheses[HypothesisId("C-001")])
     c001.superseded_by = HypothesisId("C-X")
-    graph = graph.update_hypothesis(c001)
+    graph = graph.update(c001)
     findings = validate_supersession_cycles(graph)
     cycle_findings = [
         f for f in findings
@@ -1005,7 +1005,7 @@ def test_hypothesis_supersession_cycle_detected(base_graph):
 
 def test_active_hypothesis_without_predictions_flagged(base_graph):
     """Active hypothesis with no predictions triggers INFO."""
-    graph = base_graph.register_hypothesis(
+    graph = base_graph.register(
         Hypothesis(
             id=HypothesisId("C-LONELY"),
             statement="Lonely hypothesis with no predictions",
@@ -1029,7 +1029,7 @@ def test_active_hypothesis_with_predictions_no_finding(base_graph):
 
 def test_deferred_hypothesis_without_predictions_not_flagged(base_graph):
     """DEFERRED hypothesis without predictions is not flagged."""
-    graph = base_graph.register_hypothesis(
+    graph = base_graph.register(
         Hypothesis(
             id=HypothesisId("C-DEF"),
             statement="Deferred hypothesis",
@@ -1048,7 +1048,7 @@ def test_deferred_hypothesis_without_predictions_not_flagged(base_graph):
 
 def test_disconnected_dead_end_flagged(base_graph):
     """Dead end with no links triggers INFO."""
-    graph = base_graph.register_dead_end(
+    graph = base_graph.register(
         DeadEnd(
             id=DeadEndId("DE-001"),
             title="Failed approach",
@@ -1065,7 +1065,7 @@ def test_disconnected_dead_end_flagged(base_graph):
 
 def test_linked_dead_end_no_finding(base_graph):
     """Dead end with hypothesis link produces no finding."""
-    graph = base_graph.register_dead_end(
+    graph = base_graph.register(
         DeadEnd(
             id=DeadEndId("DE-002"),
             title="Failed catalyst approach",
@@ -1081,7 +1081,7 @@ def test_linked_dead_end_no_finding(base_graph):
 
 def test_dead_end_with_prediction_link_no_finding(base_graph):
     """Dead end with prediction link produces no finding."""
-    graph = base_graph.register_dead_end(
+    graph = base_graph.register(
         DeadEnd(
             id=DeadEndId("DE-003"),
             title="Refuted prediction path",
@@ -1106,11 +1106,11 @@ def test_complete_experiment_no_observations_warns():
     from episteme.epistemic.graph import EpistemicGraph
 
     graph = EpistemicGraph()
-    graph = graph.register_experiment(
+    graph = graph.register(
         Experiment(id=ExperimentId("EXP-001"), title="Empty run", status=ExperimentStatus.PLANNED)
     )
-    graph = graph.transition_experiment(ExperimentId("EXP-001"), ExperimentStatus.RUNNING)
-    graph = graph.transition_experiment(ExperimentId("EXP-001"), ExperimentStatus.COMPLETE)
+    graph = graph.transition("experiment", ExperimentId("EXP-001"), ExperimentStatus.RUNNING)
+    graph = graph.transition("experiment", ExperimentId("EXP-001"), ExperimentStatus.COMPLETE)
     findings = validate_experiment_coverage(graph)
     assert any("no recorded observations" in f.message for f in findings)
     assert findings[0].severity == Severity.WARNING
@@ -1125,12 +1125,12 @@ def test_complete_experiment_with_observations_no_finding():
     from episteme.epistemic.graph import EpistemicGraph
 
     graph = EpistemicGraph()
-    graph = graph.register_experiment(
+    graph = graph.register(
         Experiment(id=ExperimentId("EXP-001"), title="Good run", status=ExperimentStatus.PLANNED)
     )
-    graph = graph.transition_experiment(ExperimentId("EXP-001"), ExperimentStatus.RUNNING)
-    graph = graph.transition_experiment(ExperimentId("EXP-001"), ExperimentStatus.COMPLETE)
-    graph = graph.register_observation(
+    graph = graph.transition("experiment", ExperimentId("EXP-001"), ExperimentStatus.RUNNING)
+    graph = graph.transition("experiment", ExperimentId("EXP-001"), ExperimentStatus.COMPLETE)
+    graph = graph.register(
         Observation(
             id=ObservationId("OBS-001"),
             description="Measured output",
@@ -1155,11 +1155,11 @@ def test_replicate_of_abandoned_parent_warns():
     from episteme.epistemic.graph import EpistemicGraph
 
     graph = EpistemicGraph()
-    graph = graph.register_experiment(
+    graph = graph.register(
         Experiment(id=ExperimentId("EXP-001"), title="Original", status=ExperimentStatus.PLANNED)
     )
-    graph = graph.transition_experiment(ExperimentId("EXP-001"), ExperimentStatus.ABANDONED)
-    graph = graph.register_experiment(
+    graph = graph.transition("experiment", ExperimentId("EXP-001"), ExperimentStatus.ABANDONED)
+    graph = graph.register(
         Experiment(
             id=ExperimentId("EXP-002"),
             title="Replicate",
@@ -1178,10 +1178,10 @@ def test_replicate_of_active_parent_no_finding():
     from episteme.epistemic.graph import EpistemicGraph
 
     graph = EpistemicGraph()
-    graph = graph.register_experiment(
+    graph = graph.register(
         Experiment(id=ExperimentId("EXP-001"), title="Original")
     )
-    graph = graph.register_experiment(
+    graph = graph.register(
         Experiment(
             id=ExperimentId("EXP-002"),
             title="Replicate",
@@ -1204,14 +1204,14 @@ def test_a_replicate_has_to_be_about_what_the_original_was_about(tested, says):
 
     graph = EpistemicGraph()
     for hid in ("H-A", "H-B"):
-        graph = graph.register_hypothesis(Hypothesis(id=hid, statement=hid))
+        graph = graph.register(Hypothesis(id=hid, statement=hid))
     for pid, hid in (("P-A", "H-A"), ("P-A2", "H-A"), ("P-B", "H-B")):
-        graph = graph.register_prediction(
+        graph = graph.register(
             Prediction(id=pid, observable="x", predicted=1, hypothesis_ids={hid})
         )
-    graph = graph.register_experiment(
+    graph = graph.register(
         Experiment(id="EXP-1", title="Original", predictions_tested={"P-A"})
-    ).register_experiment(
+    ).register(
         Experiment(id="EXP-2", title="Again", replicate_of="EXP-1", predictions_tested=tested)
     )
     findings = validate_replicate_coherence(graph)
@@ -1230,12 +1230,12 @@ def test_each_stressed_prediction_is_flagged_on_its_own():
 
     graph = EpistemicGraph()
     for pid in ("P-1", "P-2", "P-3"):
-        graph = graph.register_prediction(Prediction(
+        graph = graph.register(Prediction(
             id=PredictionId(pid), observable="o", predicted=1.0,
             measurement_regime=MeasurementRegime.UNMEASURED,
         ))
     for pid in ("P-1", "P-3"):
-        graph = graph.update_prediction(replace(graph.predictions[pid], status=PredictionStatus.STRESSED))
+        graph = graph.update(replace(graph.predictions[pid], status=PredictionStatus.STRESSED))
 
     stressed = [f for f in validate_coverage(graph) if "STRESSED" in f.message]
 

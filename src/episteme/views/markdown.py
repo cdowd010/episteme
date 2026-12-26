@@ -15,7 +15,7 @@ from ..epistemic.codec import serialize_value
 from ..epistemic.criteria import describe_predicted
 from ..epistemic.evidence import in_play
 from ..epistemic.model import Hypothesis
-from ..epistemic.ports import Artifact, EpistemicGraphPort, GraphValidator
+from ..epistemic.ports import Artifact, GraphReader, GraphValidator
 from ..epistemic.types import (
     Finding, HypothesisId, PredictionStatus, ReviewStatus,
 )
@@ -185,7 +185,7 @@ _COLUMNS: dict[str, dict[str, Callable]] = {
 }
 
 
-def _collection_table(graph: EpistemicGraphPort, collection: str) -> str:
+def _collection_table(graph: GraphReader, collection: str) -> str:
     columns = _COLUMNS[collection]
     entities = sorted(getattr(graph, collection).items())
     return _table(columns, ([write(e) for write in columns.values()] for _, e in entities))
@@ -194,7 +194,7 @@ def _collection_table(graph: EpistemicGraphPort, collection: str) -> str:
 # ── Sections ─────────────────────────────────────────────────────
 
 
-def _story(graph: EpistemicGraphPort, findings: Iterable[Finding] = ()) -> dict[str, str]:
+def _story(graph: GraphReader, findings: Iterable[Finding] = ()) -> dict[str, str]:
     """Where the project stands, section by section, the headline first."""
     summary = brief(graph, findings, shown=_LISTED)
     sections = {"": "\n\n".join(filter(None, [_text(summary.headline), _diagram(graph)]))}
@@ -216,7 +216,7 @@ def _story(graph: EpistemicGraphPort, findings: Iterable[Finding] = ()) -> dict[
     return sections
 
 
-def _summary(graph: EpistemicGraphPort) -> str:
+def _summary(graph: GraphReader) -> str:
     return "\n\n".join(
         f"**{heading}**\n\n{body}" if heading else body
         for heading, body in _story(graph).items() if body
@@ -239,7 +239,7 @@ _STYLES = {
 }
 
 
-def _diagram(graph: EpistemicGraphPort) -> str:
+def _diagram(graph: GraphReader) -> str:
     """Draw the hypotheses, the predictions that follow from them, and how each stands."""
     hypotheses = sorted(graph.hypotheses.items())
     predictions = [
@@ -287,7 +287,7 @@ def _label(identifier: str, text: str) -> str:
     return text
 
 
-def _hypothesis(graph: EpistemicGraphPort, hypothesis: Hypothesis) -> str:
+def _hypothesis(graph: GraphReader, hypothesis: Hypothesis) -> str:
     """Describe one hypothesis and how the evidence for it stands."""
     evidence = evidence_summary(graph, hypothesis.id)
     facts = {
@@ -329,7 +329,7 @@ def _hypothesis(graph: EpistemicGraphPort, hypothesis: Hypothesis) -> str:
     return "\n\n".join(parts)
 
 
-def _adjudications(graph: EpistemicGraphPort) -> str:
+def _adjudications(graph: GraphReader) -> str:
     return _table(["Prediction", "Status", "Rationale", "Evidence", "Decided by"], (
         [_text(pid), _text(p.status), _text(p.adjudication_rationale.text) + (
             f" (at fault: the {p.adjudication_rationale.fault.value})"
@@ -358,7 +358,7 @@ class MarkdownRenderer:
     def __init__(self, validator: GraphValidator) -> None:
         self._validator = validator
 
-    def render(self, graph: EpistemicGraphPort) -> Iterator[Artifact]:
+    def render(self, graph: GraphReader) -> Iterator[Artifact]:
         """Yield the pages.
 
         Args:
@@ -391,7 +391,7 @@ class MarkdownRenderer:
 
 
 
-def render_block(graph: EpistemicGraphPort, name: str) -> str:
+def render_block(graph: GraphReader, name: str) -> str:
     """Render one piece of the graph, for embedding in another document.
 
     Args:

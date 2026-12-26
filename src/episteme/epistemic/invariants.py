@@ -41,7 +41,7 @@ from .types import (
 )
 from .model import Experiment, Prediction
 from .codec import COLLECTIONS
-from .ports import EpistemicGraphPort
+from .ports import GraphReader
 from . import links
 from .links import CONDITIONED, RESTING_ON
 from .reviews import TARGETS, objections
@@ -51,7 +51,7 @@ _GROUPED = "~hypothesis_ids"
 """From a hypothesis to the predictions that bear on it."""
 
 
-def separated(graph: EpistemicGraphPort, a: str, b: str) -> bool:
+def separated(graph: GraphReader, a: str, b: str) -> bool:
     """Whether a pairwise separation says why groups ``a`` and ``b`` are independent."""
     return any(
         {a, b} <= separation.groups
@@ -62,7 +62,7 @@ def separated(graph: EpistemicGraphPort, a: str, b: str) -> bool:
     )
 
 
-def _observations_in(graph: EpistemicGraphPort, group: str) -> set[ObservationId]:
+def _observations_in(graph: GraphReader, group: str) -> set[ObservationId]:
     """The observations bearing on the predictions of an independence group."""
     return {
         oid
@@ -71,7 +71,7 @@ def _observations_in(graph: EpistemicGraphPort, group: str) -> set[ObservationId
     }
 
 
-def _retracted(graph: EpistemicGraphPort, hypotheses: set[HypothesisId]) -> set[HypothesisId]:
+def _retracted(graph: GraphReader, hypotheses: set[HypothesisId]) -> set[HypothesisId]:
     """Those of ``hypotheses`` that have been retracted."""
     return {
         hid for hid in hypotheses
@@ -83,7 +83,7 @@ def _retracted(graph: EpistemicGraphPort, hypotheses: set[HypothesisId]) -> set[
 _IN_DOUBT = frozenset({AssumptionStatus.FALSIFIED, AssumptionStatus.QUESTIONED})
 
 
-def _compromised(graph: EpistemicGraphPort, assumptions: set[AssumptionId]) -> list:
+def _compromised(graph: GraphReader, assumptions: set[AssumptionId]) -> list:
     """Those of ``assumptions`` that are falsified or questioned, with each."""
     return [
         (aid, assumption) for aid in sorted(assumptions)
@@ -98,7 +98,7 @@ def _impact(assumption) -> Severity:
 
 
 @reads(prediction=())
-def validate_tier_constraints(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_tier_constraints(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Validate confidence tier and measurement regime constraints across predictions.
 
     Enforces the following rules for each prediction in the graph:
@@ -174,7 +174,7 @@ def validate_tier_constraints(graph: EpistemicGraphPort, only: Scope | None = No
         f"{_GROUPED}.independence_group.~others:group_a,group_b,others",
     ),
 )
-def validate_independence_semantics(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_independence_semantics(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Validate independence group membership and that separations are justified.
 
     Checks two distinct properties:
@@ -233,7 +233,7 @@ def validate_independence_semantics(graph: EpistemicGraphPort, only: Scope | Non
 @reads(pairwise_separation=tuple(
     f"{group}.~independence_group:observations" for group in ("group_a", "group_b", "others")
 ))
-def validate_separated_evidence(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_separated_evidence(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Check that groups said to be independent do not rest on the same data.
 
     Args:
@@ -261,7 +261,7 @@ def validate_separated_evidence(graph: EpistemicGraphPort, only: Scope | None = 
 
 
 @reads(hypothesis=("~hypothesis_ids:analyses",), assumption=(), prediction=())
-def validate_coverage(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_coverage(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Check for analysis and prediction coverage gaps across the graph.
 
     Reports advisory findings for structural blind spots:
@@ -317,7 +317,7 @@ def validate_coverage(graph: EpistemicGraphPort, only: Scope | None = None) -> l
     ":status,criticality,tested_by,falsifiable_consequence",
     f"{RESTING_ON}:status", f"{CONDITIONED}:status",
 ))
-def validate_untested_assumptions(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_untested_assumptions(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag assumptions that need a test and have none.
 
     One finding per assumption, for the most serious of these reasons:
@@ -382,7 +382,7 @@ def validate_untested_assumptions(graph: EpistemicGraphPort, only: Scope | None 
 
 
 @reads(prediction=("hypothesis_ids:status",), hypothesis=("depends_on:status",))
-def validate_retracted_hypothesis_citations(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_retracted_hypothesis_citations(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag predictions or hypotheses that still cite a retracted hypothesis.
 
     Retracted hypotheses are invalidated assertions that should not be relied
@@ -435,7 +435,7 @@ def validate_retracted_hypothesis_citations(graph: EpistemicGraphPort, only: Sco
 
 
 @reads(prediction=())
-def validate_tests_conditional_overlap(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_tests_conditional_overlap(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag predictions that both test and condition on the same assumption.
 
     ``tests_assumptions`` means 'this outcome bears on whether the assumption
@@ -466,7 +466,7 @@ def validate_tests_conditional_overlap(graph: EpistemicGraphPort, only: Scope | 
 
 
 @reads(hypothesis=())
-def validate_foundational_hypothesis_deps(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_foundational_hypothesis_deps(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag foundational hypotheses that have dependencies on other hypotheses.
 
     Foundational hypotheses are axioms. By definition they should not depend
@@ -494,7 +494,7 @@ def validate_foundational_hypothesis_deps(graph: EpistemicGraphPort, only: Scope
 
 
 @reads(prediction=())
-def validate_evidence_consistency(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_evidence_consistency(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag logically inconsistent evidence_kind/tier combinations.
 
     ``FIT_CHECK`` means the model was tuned/calibrated to match this data.
@@ -537,7 +537,7 @@ def validate_evidence_consistency(graph: EpistemicGraphPort, only: Scope | None 
 
 
 @reads(prediction=("conditional_on:status", "conditional_on.~tests_assumptions:status"))
-def validate_conditional_assumption_pressure(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_conditional_assumption_pressure(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag confirmed/stressed predictions conditional on assumptions under pressure.
 
     If prediction P is conditional on assumption A (A in ``P.conditional_on``),
@@ -589,7 +589,7 @@ def validate_conditional_assumption_pressure(graph: EpistemicGraphPort, only: Sc
 
 
 @reads(prediction=())
-def validate_stress_criteria(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_stress_criteria(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag STRESSED predictions without explicit stress criteria.
 
     The boundary between CONFIRMED and STRESSED is philosophically
@@ -619,7 +619,7 @@ def validate_stress_criteria(graph: EpistemicGraphPort, only: Scope | None = Non
 
 
 @reads(observation=("related_hypotheses:status", "predictions:status"))
-def validate_retracted_observation_citations(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_retracted_observation_citations(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag observations that still link to retracted hypotheses or retracted observations linked to predictions.
 
     If an observation's ``related_hypotheses`` includes hypotheses that have been
@@ -672,7 +672,7 @@ def validate_retracted_observation_citations(graph: EpistemicGraphPort, only: Sc
 
 
 @reads(hypothesis=("objectives:status",))
-def validate_objective_abandonment_impact(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_objective_abandonment_impact(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag hypotheses whose only theoretical motivation comes from terminal objectives.
 
     If all objectives referenced by a hypothesis have been abandoned, superseded,
@@ -714,7 +714,7 @@ def validate_objective_abandonment_impact(graph: EpistemicGraphPort, only: Scope
 
 
 @reads(prediction=())
-def validate_testability_regime_consistency(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_testability_regime_consistency(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag NOT_YET_TESTABLE predictions whose measurement regime contradicts their status.
 
     A ``NOT_YET_TESTABLE`` prediction that declares ``MEASURED`` or
@@ -746,7 +746,7 @@ def validate_testability_regime_consistency(graph: EpistemicGraphPort, only: Sco
 
 
 @reads(objective=())
-def validate_goal_objective_criteria(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_goal_objective_criteria(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag GOAL objectives without success criteria.
 
     GOAL objectives represent concrete target outcomes. Without
@@ -774,7 +774,7 @@ def validate_goal_objective_criteria(graph: EpistemicGraphPort, only: Scope | No
 
 
 @reads(hypothesis=("superseded_by:",), objective=("superseded_by:",), prediction=("supersedes:",))
-def validate_supersession_chains(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_supersession_chains(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Validate supersession provenance chains across hypotheses, predictions, and objectives.
 
     Checks four properties:
@@ -845,7 +845,7 @@ def validate_supersession_chains(graph: EpistemicGraphPort, only: Scope | None =
 
 
 @reads(prediction=("observations:status",))
-def validate_compromised_observation_basis(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_compromised_observation_basis(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag active predictions whose supporting observations are disputed or retracted.
 
     If a CONFIRMED or STRESSED prediction has observations that have been
@@ -889,7 +889,7 @@ def validate_compromised_observation_basis(graph: EpistemicGraphPort, only: Scop
 
 
 @reads(prediction=("~supersedes:",))
-def validate_supersession_status_consistency(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_supersession_status_consistency(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag predictions with inconsistent supersession link/status pairing.
 
     Two checks:
@@ -932,7 +932,7 @@ def validate_supersession_status_consistency(graph: EpistemicGraphPort, only: Sc
 
 
 @reads(prediction=())
-def validate_refutation_criteria(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_refutation_criteria(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag REFUTED predictions without explicit refutation criteria.
 
     If a prediction has been adjudicated as REFUTED but never declared
@@ -965,7 +965,7 @@ def validate_refutation_criteria(graph: EpistemicGraphPort, only: Scope | None =
 
 
 @reads(prediction=())
-def validate_observed_but_pending(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_observed_but_pending(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag predictions with recorded evidence that have not been adjudicated.
 
     If a prediction has ``observed`` or ``observed_bound`` set but status
@@ -997,7 +997,7 @@ def validate_observed_but_pending(graph: EpistemicGraphPort, only: Scope | None 
 
 
 @reads(hypothesis=("~hypothesis_ids:status",))
-def validate_deferred_hypothesis_active_predictions(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_deferred_hypothesis_active_predictions(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag DEFERRED hypotheses that still have active predictions.
 
     If a hypothesis has status ``DEFERRED`` (investigation paused) but
@@ -1037,7 +1037,7 @@ def validate_deferred_hypothesis_active_predictions(graph: EpistemicGraphPort, o
 
 
 @reads(prediction=())
-def validate_orphaned_predictions(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_orphaned_predictions(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag predictions with no hypothesis derivation chain.
 
     A prediction with empty ``hypothesis_ids`` has no logical root. It
@@ -1065,7 +1065,7 @@ def validate_orphaned_predictions(graph: EpistemicGraphPort, only: Scope | None 
 
 
 def validate_prediction_transition(
-    graph: EpistemicGraphPort,
+    graph: GraphReader,
     pid: str,
     new_status: PredictionStatus,
 ) -> list[Finding]:
@@ -1132,7 +1132,7 @@ def validate_prediction_transition(
 
 
 @reads(hypothesis=("assumptions:status",), prediction=("conditional_on:status",))
-def validate_falsified_assumption_impact(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_falsified_assumption_impact(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag active entities that depend on FALSIFIED or QUESTIONED assumptions.
 
     When an assumption's status is FALSIFIED, all entities that depend on it
@@ -1191,7 +1191,7 @@ def validate_falsified_assumption_impact(graph: EpistemicGraphPort, only: Scope 
 
 
 @reads(prediction=())
-def validate_adjudication_has_observations(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_adjudication_has_observations(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag adjudicated predictions with no linked observations.
 
     When a prediction is CONFIRMED, STRESSED, or REFUTED, its adjudication
@@ -1229,7 +1229,7 @@ def validate_adjudication_has_observations(graph: EpistemicGraphPort, only: Scop
 
 
 @reads(prediction=("evidence_refs",))
-def validate_adjudication_rationale(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_adjudication_rationale(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag adjudicated predictions without an adjudication rationale.
 
     When a prediction is CONFIRMED, STRESSED, or REFUTED, the researcher
@@ -1285,7 +1285,7 @@ def validate_adjudication_rationale(graph: EpistemicGraphPort, only: Scope | Non
     prediction=("~prediction",), hypothesis=("~hypothesis",), assumption=("~assumption",),
     discovery=("~discovery",),
 )
-def validate_open_objections(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_open_objections(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag verdicts, hypotheses, assumptions and discoveries that someone objects to.
 
     The finding stays until whoever objected withdraws it, or what they object
@@ -1318,7 +1318,7 @@ def validate_open_objections(graph: EpistemicGraphPort, only: Scope | None = Non
     "uses_parameters:value,unit,uncertainty,last_modified",
     "~analyses:", "hypotheses_covered.~depends_on*.~hypothesis_ids:",
 ))
-def validate_stale_analyses(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_stale_analyses(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag analyses whose recorded result predates a change in their parameters.
 
     Severity: WARNING, naming the predictions downstream.
@@ -1350,7 +1350,7 @@ def validate_stale_analyses(graph: EpistemicGraphPort, only: Scope | None = None
 
 
 @reads(hypothesis=("~hypothesis_ids:",))
-def validate_hypothesis_refutation_criteria(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_hypothesis_refutation_criteria(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag active hypotheses with predictions but no refutation criteria.
 
     Popper's falsifiability principle requires that a hypothesis declare
@@ -1387,7 +1387,7 @@ def validate_hypothesis_refutation_criteria(graph: EpistemicGraphPort, only: Sco
 
 
 @reads(discovery=())
-def validate_discovery_integration_consistency(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_discovery_integration_consistency(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag INTEGRATED discoveries with no structural links to the graph.
 
     A discovery with status ``INTEGRATED`` claims it has been incorporated
@@ -1421,7 +1421,7 @@ def validate_discovery_integration_consistency(graph: EpistemicGraphPort, only: 
 
 
 @reads(prediction=("supersedes*:",), hypothesis=("superseded_by*:",), objective=("superseded_by*:",))
-def validate_supersession_cycles(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_supersession_cycles(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Detect cycles in supersession chains across predictions, hypotheses, and objectives.
 
     Supersession is inherently a DAG: "A was replaced by B which was
@@ -1501,7 +1501,7 @@ def validate_supersession_cycles(graph: EpistemicGraphPort, only: Scope | None =
 
 
 @reads(hypothesis=("~hypothesis_ids:",))
-def validate_hypothesis_empirical_interface(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_hypothesis_empirical_interface(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag active hypotheses with no predictions in the graph.
 
     Popper's falsifiability principle: a scientific hypothesis must
@@ -1541,7 +1541,7 @@ def validate_hypothesis_empirical_interface(graph: EpistemicGraphPort, only: Sco
 
 
 @reads(dead_end=())
-def validate_disconnected_dead_ends(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_disconnected_dead_ends(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag dead ends with no structural links to the reasoning graph.
 
     A dead end records what was tried and why it failed. Without links
@@ -1573,7 +1573,7 @@ def validate_disconnected_dead_ends(graph: EpistemicGraphPort, only: Scope | Non
 
 
 @reads(experiment=("predictions_tested:status",))
-def validate_experiment_coverage(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_experiment_coverage(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Validate structural completeness of experiment records.
 
     Enforces the following rules:
@@ -1628,7 +1628,7 @@ def validate_experiment_coverage(graph: EpistemicGraphPort, only: Scope | None =
     "replicate_of:status,predictions_tested", "predictions_tested:hypothesis_ids",
     "replicate_of.predictions_tested:hypothesis_ids",
 ))
-def validate_replicate_coherence(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_replicate_coherence(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag replication relationships that are structurally incoherent.
 
     - A replicate that points to an ``ABANDONED`` parent experiment is
@@ -1676,7 +1676,7 @@ def validate_replicate_coherence(graph: EpistemicGraphPort, only: Scope | None =
     return findings
 
 
-def _behind(graph: EpistemicGraphPort, experiment: Experiment) -> set[HypothesisId]:
+def _behind(graph: GraphReader, experiment: Experiment) -> set[HypothesisId]:
     """The hypotheses that an experiment's predictions follow from."""
     return {
         hid for pid in experiment.predictions_tested if pid in graph.predictions
@@ -1724,7 +1724,7 @@ VALIDATORS = (
 """Every rule ``validate_all`` applies, in the order findings are reported."""
 
 
-def validate_all(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_all(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Run all domain invariant validators and return the combined findings.
 
     Structural invariants (refs exist, no cycles, bidirectional links) are
@@ -1745,12 +1745,12 @@ _WHOLE = 16
 """A change to more than one record in this many is checked as a whole."""
 
 
-def _size(graph: EpistemicGraphPort) -> int:
+def _size(graph: GraphReader) -> int:
     return sum(len(getattr(graph, attr)) for attr in COLLECTIONS.values())
 
 
 def check_change(
-    before: EpistemicGraphPort, after: EpistemicGraphPort
+    before: GraphReader, after: GraphReader
 ) -> tuple[list[Finding], list[Finding]]:
     """Return the findings a change may alter, as they were and as they are.
 
@@ -1768,7 +1768,7 @@ def check_change(
 
 
 def compare(
-    checks: Iterable[Check], before: EpistemicGraphPort, after: EpistemicGraphPort
+    checks: Iterable[Check], before: GraphReader, after: GraphReader
 ) -> tuple[list, list]:
     """Return what checks find that a change may alter, as it was and as it is.
 

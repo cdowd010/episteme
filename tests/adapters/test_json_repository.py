@@ -39,7 +39,7 @@ from episteme.epistemic.types import Criticality
 def _minimal_graph() -> EpistemicGraph:
     """EpistemicGraph with a single assumption and hypothesis."""
     g = EpistemicGraph()
-    g = g.register_assumption(
+    g = g.register(
         Assumption(
             id=AssumptionId("A-001"),
             statement="Detector calibrated",
@@ -48,7 +48,7 @@ def _minimal_graph() -> EpistemicGraph:
             criticality=Criticality.LOAD_BEARING,
         )
     )
-    g = g.register_hypothesis(
+    g = g.register(
         Hypothesis(
             id=HypothesisId("H-001"),
             statement="Catalyst X increases yield",
@@ -97,7 +97,7 @@ def test_round_trip_preserves_version(tmp_path):
 def test_round_trip_preserves_hypothesis_scalar_fields(tmp_path):
     path = tmp_path / "graph.json"
     g = EpistemicGraph()
-    g = g.register_hypothesis(
+    g = g.register(
         Hypothesis(
             id=HypothesisId("H-001"),
             statement="Yield baseline",

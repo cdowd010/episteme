@@ -38,10 +38,10 @@ from ...controlplane.gateway import RESOURCE_SPECS, GatewayResult
 from ...controlplane.prose import sync_prose, verify_prose_sync
 from ...controlplane.render import render_all
 from ...controlplane.validate import ProjectValidator
-from ...epistemic.codec import reference_fields, serialize_value
+from ...epistemic.codec import COLLECTIONS, reference_fields, serialize_value
 from ...epistemic.criteria import describe_predicted
 from ...epistemic.overview import overview_of
-from ...epistemic.ports import EpistemicGraphPort
+from ...epistemic.ports import GraphReader
 from ...epistemic.types import Finding
 from ...views.brief import Brief, Line, format_brief, local_time
 from ...views.evidence import describe_evidence, evidence_summary
@@ -251,7 +251,7 @@ def status(
 
 _KINDS = {
     **{resource: resource for resource in RESOURCE_SPECS},
-    **{spec.collection_attr: resource for resource, spec in RESOURCE_SPECS.items()},
+    **{COLLECTIONS[resource]: resource for resource in RESOURCE_SPECS},
 }
 
 
@@ -262,7 +262,7 @@ def _kind(context: click.Context, parameter: click.Parameter, value: str | None)
     try:
         return _KINDS[value.lower().replace("-", "_")]
     except KeyError:
-        known = ", ".join(spec.collection_attr for spec in RESOURCE_SPECS.values())
+        known = ", ".join(COLLECTIONS[resource] for resource in RESOURCE_SPECS)
         raise click.BadParameter(f"{value!r} is not one of {known}") from None
 
 
@@ -310,15 +310,15 @@ def show(identifier: str, workspace: Path, as_json: bool) -> None:
     with _session(workspace) as client:
         graph = client.gateway.graph
         found = [
-            resource for resource, spec in RESOURCE_SPECS.items()
-            if identifier in getattr(graph, spec.collection_attr)
+            resource for resource in RESOURCE_SPECS
+            if identifier in getattr(graph, COLLECTIONS[resource])
         ]
         if not found:
             raise ValueError(f"There is nothing with the ID {identifier!r}")
         findings = client.validate(include_accepted=True)
         shown = []
         for resource in found:
-            source = f"{RESOURCE_SPECS[resource].collection_attr}/{identifier}"
+            source = f"{COLLECTIONS[resource]}/{identifier}"
             shown.append({
                 "resource": resource,
                 "fields": with_state(
@@ -954,7 +954,7 @@ _LEFT_OUT = {"id", "sequence", "terms_at_evidence"}
 """Fields that ``show`` has in its heading, or that only the checks need."""
 
 
-def _print_entity(console: Console, graph: EpistemicGraphPort, item: Mapping[str, Any]) -> None:
+def _print_entity(console: Console, graph: GraphReader, item: Mapping[str, Any]) -> None:
     resource, fields = item["resource"], item["fields"]
     links = reference_fields(resource)
     console.print(Text(f"{resource.replace('_', ' ')} {fields['id']}", "bold"))
@@ -974,10 +974,10 @@ def _print_entity(console: Console, graph: EpistemicGraphPort, item: Mapping[str
             console.print(Text(f"  {label}: {_shown(value)}"))
             continue
         console.print(Text(f"  {label}:"))
-        spec = RESOURCE_SPECS[links[name]]
+        kind = links[name]
         for identifier in [value] if isinstance(value, str) else value:
-            linked = getattr(graph, spec.collection_attr).get(identifier)
-            about = _shown(getattr(linked, spec.brief[0])) if linked else "(missing)"
+            linked = getattr(graph, COLLECTIONS[kind]).get(identifier)
+            about = _shown(getattr(linked, RESOURCE_SPECS[kind].brief[0])) if linked else "(missing)"
             console.print(Text(f"    {identifier}  {about}"))
     if item["evidence"]:
         console.print(Text("Evidence", "bold"))
@@ -1103,8 +1103,8 @@ def _print_status(console: Console, summary: dict) -> None:
     table.add_column(justify="right")
     table.add_column(overflow="fold")
     by_status = ", ".join(f"{n} {name}" for name, n in sorted(predictions["by_status"].items()))
-    for resource, spec in RESOURCE_SPECS.items():
-        label = spec.collection_attr.replace("_", " ").capitalize()
+    for resource in RESOURCE_SPECS:
+        label = COLLECTIONS[resource].replace("_", " ").capitalize()
         if resource == "prediction":
             table.add_row(label, str(predictions["total"]), by_status)
         else:

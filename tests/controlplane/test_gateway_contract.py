@@ -13,7 +13,7 @@ from episteme.epistemic.codec import ENTITY_TYPES
 from episteme.epistemic.evidence import evidence_ref
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.model import Hypothesis, Prediction
-from episteme.epistemic.types import HypothesisStatus, Severity
+from episteme.epistemic.types import TRANSITIONS, HypothesisStatus, Severity
 
 
 def make(graph: EpistemicGraph | None = None, **options) -> Gateway:
@@ -81,11 +81,11 @@ def test_set_status_obeys_the_transition_table(gw):
 
 def broken_graph() -> EpistemicGraph:
     """Two predictions citing a retracted hypothesis: two CRITICAL findings."""
-    graph = EpistemicGraph().register_hypothesis(Hypothesis("H-1", "x"))
-    graph = graph.register_hypothesis(Hypothesis("H-2", "y"))
+    graph = EpistemicGraph().register(Hypothesis("H-1", "x"))
+    graph = graph.register(Hypothesis("H-2", "y"))
     for pid in ("P-1", "P-2"):
-        graph = graph.register_prediction(Prediction(pid, "y", 1, hypothesis_ids={"H-1"}))
-    return graph.transition_hypothesis("H-1", HypothesisStatus.RETRACTED)
+        graph = graph.register(Prediction(pid, "y", 1, hypothesis_ids={"H-1"}))
+    return graph.transition("hypothesis", "H-1", HypothesisStatus.RETRACTED)
 
 
 def test_existing_problems_do_not_freeze_the_graph():
@@ -181,10 +181,8 @@ def test_remove_is_refused_while_depended_on(gw):
     assert "P-1" in result.message
 
 
-def test_every_resource_can_be_removed():
+def test_every_resource_is_in_the_catalog():
     assert set(RESOURCE_SPECS) == set(ENTITY_TYPES)
-    for spec in RESOURCE_SPECS.values():
-        assert callable(getattr(EpistemicGraph, spec.remove_method))
 
 
 # ── apply, results, runs ──────────────────────────────────────────
@@ -414,7 +412,7 @@ def test_described_choices_are_accepted(gw):
 def test_statuses_named_in_the_catalog_exist():
     from episteme.epistemic.codec import status_enum_type
     for resource, spec in RESOURCE_SPECS.items():
-        assert (spec.transition_method is not None) == (status_enum_type(resource) is not None)
+        assert (resource in TRANSITIONS) == (status_enum_type(resource) is not None)
         for status in spec.invalidating_statuses:
             assert isinstance(status_enum_type(resource)(status), Enum)
 

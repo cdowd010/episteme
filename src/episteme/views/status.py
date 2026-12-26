@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from ..epistemic.ports import EpistemicGraphPort
+from ..epistemic.ports import GraphReader
 from .metrics import GraphMetrics, compute_metrics
 
 
@@ -42,7 +42,7 @@ class ProjectStatus:
 
 
 def get_status(
-    graph: EpistemicGraphPort,
+    graph: GraphReader,
     *,
     project_name: str = "",
     location: str = "",

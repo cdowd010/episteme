@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from ._gateway_catalog import RESOURCE_SPECS
 from ._gateway_results import Mutation
 from ..epistemic import links
+from ..epistemic.codec import COLLECTIONS
 from ..epistemic.criteria import (
     checkable, describe_predicted, divided, observed_conflict, outcome,
 )
@@ -27,7 +28,7 @@ from ..epistemic.evidence import (
     tests_decided,
 )
 from ..epistemic.model import Analysis, Hypothesis, Observation, Prediction, Review
-from ..epistemic.ports import EpistemicGraphPort
+from ..epistemic.ports import GraphReader
 from ..epistemic.reviews import TARGETS, objections
 from ..epistemic.types import MeasurementRegime, ObservationStatus, PredictionStatus
 
@@ -39,8 +40,8 @@ HAS_TO_SAY = {"prediction": frozenset({"evidence_kind"})}
 
 
 def objection(
-    before: EpistemicGraphPort,
-    after: EpistemicGraphPort,
+    before: GraphReader,
+    after: GraphReader,
     mutation: Mutation,
     identifier: str,
     agent: str | None,
@@ -76,7 +77,7 @@ def objection(
     judge = _JUDGES.get(mutation.resource)
     if judge is None:
         return None
-    collection = RESOURCE_SPECS[mutation.resource].collection_attr
+    collection = COLLECTIONS[mutation.resource]
     return judge(
         after,
         getattr(before, collection).get(identifier),
@@ -97,7 +98,7 @@ def _claims_authorship(mutation: Mutation) -> str | None:
 
 
 def _judge_prediction(
-    graph: EpistemicGraphPort,
+    graph: GraphReader,
     old: Prediction | None,
     new: Prediction | None,
     payload: Mapping[str, object],
@@ -139,7 +140,7 @@ def _judge_prediction(
 
 
 def _judge_hypothesis(
-    graph: EpistemicGraphPort,
+    graph: GraphReader,
     old: Hypothesis | None,
     new: Hypothesis | None,
     payload: Mapping[str, object],
@@ -166,7 +167,7 @@ def _judge_hypothesis(
 
 
 def _judge_adjudication(
-    graph: EpistemicGraphPort, old: Prediction | None, new: Prediction
+    graph: GraphReader, old: Prediction | None, new: Prediction
 ) -> str | None:
     """Object to a verdict without a reason or evidence, or against the outcome."""
     decided = old is None or old.status != new.status
@@ -206,7 +207,7 @@ def _judge_adjudication(
     return _against_outcome(graph, new)
 
 
-def _against_outcome(graph: EpistemicGraphPort, prediction: Prediction) -> str | None:
+def _against_outcome(graph: GraphReader, prediction: Prediction) -> str | None:
     """Object to a verdict that the prediction's own terms speak against, or cannot check.
 
     A prediction that failed may be called stressed only if it said beforehand
@@ -271,7 +272,7 @@ def _judge_review(old: Review, new: Review | None, agent: str | None) -> str | N
 
 
 def _judge_observation(
-    graph: EpistemicGraphPort,
+    graph: GraphReader,
     old: Observation | None,
     new: Observation | None,
     payload: Mapping[str, object],
@@ -301,7 +302,7 @@ def _judge_observation(
 
 
 def _judge_analysis(
-    graph: EpistemicGraphPort,
+    graph: GraphReader,
     old: Analysis | None,
     new: Analysis | None,
     payload: Mapping[str, object],
@@ -315,7 +316,7 @@ def _judge_analysis(
     return None
 
 
-def _standing(graph: EpistemicGraphPort, prediction: Prediction) -> set[str]:
+def _standing(graph: GraphReader, prediction: Prediction) -> set[str]:
     """Return the observations on a prediction that have not been retracted."""
     return {
         oid for oid in prediction.observations

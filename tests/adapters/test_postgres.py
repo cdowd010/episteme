@@ -163,7 +163,7 @@ def test_a_full_server_is_waited_for(workspace, connections, monkeypatch):
 def test_a_connection_lost_while_saving_is_reported_and_leaves_nothing_behind(workspace, admin):
     repo = Workspace(workspace).repo
     graph = repo.load()
-    changed = graph.update_hypothesis(graph.hypotheses["H-1"])
+    changed = graph.update(graph.hypotheses["H-1"])
     changed.hypotheses["H-1"].notes = "lost"
     from episteme.adapters.postgres import _PostgresWriter
     finish = _PostgresWriter.finish

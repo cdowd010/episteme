@@ -31,7 +31,7 @@ from .codec import (
     serialize_value,
 )
 from .graph import EpistemicGraph
-from .ports import EpistemicGraphPort
+from .ports import GraphReader
 
 Fields = dict[str, object]
 State = dict[str, Fields]
@@ -49,7 +49,7 @@ GENESIS = "0" * 64
 # ── Describing changes ────────────────────────────────────────────
 
 
-def graph_state(graph: EpistemicGraphPort) -> State:
+def graph_state(graph: GraphReader) -> State:
     """Return a graph as plain data.
 
     Args:
@@ -87,7 +87,7 @@ def build_graph(state: State, version: int = 0) -> EpistemicGraph:
     return EpistemicGraph(version=version, **collections)
 
 
-def changes_between(before: EpistemicGraphPort, after: EpistemicGraphPort) -> Changes:
+def changes_between(before: GraphReader, after: GraphReader) -> Changes:
     """Describe what turns one graph into another.
 
     Args:

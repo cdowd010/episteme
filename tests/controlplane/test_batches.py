@@ -114,11 +114,20 @@ def test_entries_that_are_only_valid_together_are_saved_together(gw):
 # ── What nobody has seen ──────────────────────────────────────────
 
 
+def test_what_takes_the_place_of_something_may_come_later(gw):
+    ok = gw.apply([idea(), {"verb": "set", "resource": "hypothesis", "identifier": "H-1",
+                            "status": "revised", "superseded_by": "H-2"}, idea("H-2")])
+    assert ok.status == "ok", ok.message
+    alone = gw.apply([{"verb": "set", "resource": "hypothesis", "identifier": "H-1",
+                       "superseded_by": "H-9"}])
+    assert alone.status == "BLOCKED" and "H-9" in alone.message
+
+
 def test_a_conflict_costs_one_entry_and_shows_what_is_there():
     seen = Seen()
     gw = make(agent_id="ann", agent_rules=True, seen=seen)
     gw.apply([idea("H-1", notes="mine"), idea("H-2")])
-    gw.adopt(gw.graph.update_hypothesis(_noted(gw.graph.hypotheses["H-1"], "by someone else")))
+    gw.adopt(gw.graph.update(_noted(gw.graph.hypotheses["H-1"], "by someone else")))
     change = {"verb": "set", "resource": "hypothesis", "id": "H-1", "fields": {"notes": "later"}}
     result = gw.apply([change, idea("H-3")], together=False)
     assert result.status == "partial" and "H-3" in gw.graph.hypotheses
@@ -129,7 +138,7 @@ def test_a_conflict_costs_one_entry_and_shows_what_is_there():
 
 def test_alone_or_together_a_conflict_is_called_one():
     gw = make(agent_id="ann", agent_rules=True, seen=Seen())
-    gw.adopt(EpistemicGraph().register_hypothesis(_noted(_hypothesis(), "someone else's")))
+    gw.adopt(EpistemicGraph().register(_noted(_hypothesis(), "someone else's")))
     change = {"verb": "set", "resource": "hypothesis", "id": "H-1", "fields": {"notes": "later"}}
     result = gw.apply([change, idea("H-3")])
     assert result.status == "conflict" and "H-3" not in gw.graph.hypotheses

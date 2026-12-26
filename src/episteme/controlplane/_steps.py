@@ -17,6 +17,7 @@ from ._reading import require_entity
 from .agent_rules import RESULT_ALONE, objection
 from .scripts import versioned
 from ..epistemic.codec import (
+    COLLECTIONS,
     build_entity,
     entity_to_dict,
     get_entity_class,
@@ -31,9 +32,9 @@ from ..epistemic.evidence import ADJUDICATED
 from ..epistemic.links import outgoing
 from ..epistemic.model import Prediction, Review
 from ..epistemic.naming import new_id
-from ..epistemic.ports import EpistemicGraphPort, FileVersions, PayloadValidator
+from ..epistemic.ports import EpistemicGraphPort, FileVersions, GraphReader, PayloadValidator
 from ..epistemic.reviews import TARGETS, awaiting_review, parties, reviews_of
-from ..epistemic.types import MeasurementRegime, PredictionStatus, Severity
+from ..epistemic.types import MeasurementRegime, PredictionStatus, Severity, TRANSITIONS
 
 _NO_FIELD = object()
 
@@ -190,7 +191,7 @@ class Stepper:
         if mutation.payload.get("id") is None:
             named = new_id(
                 spec.id_prefix, _telling(resource, spec, mutation.payload),
-                getattr(graph, spec.collection_attr).__contains__,
+                getattr(graph, COLLECTIONS[resource]).__contains__,
             )
             mutation = replace(mutation, payload={**mutation.payload, "id": named})
             self._named.add(f"{resource}/{named}")
@@ -210,7 +211,7 @@ class Stepper:
         if getattr(entity, "created", _NO_FIELD) is None:
             entity.created = date.today()
         graph.expect((kind, other) for _, kind, other in outgoing(resource, entity))
-        registered = getattr(graph, spec.register_method)(entity)
+        registered = graph.register(entity)
         return self._made_step(
             graph, mutation, _without_acceptances(registered, resource, entity.id),
             operation=f"register_{resource}",
@@ -257,7 +258,7 @@ class Stepper:
         self._stamp_author(updated, spec, changes, registering=False)
         if resource == "review" and changes.get("reply") != current["reply"] and "reply" in changes:
             updated.replied_by = self._agent_id if changes["reply"] else None
-        after = getattr(graph, spec.update_method)(updated)
+        after = graph.update(updated)
         if resource == "prediction" and entity.status != updated.status:
             notes.extend(_after_deciding(after, updated))
         return self._made_step(
@@ -273,7 +274,7 @@ class Stepper:
         self, graph: EpistemicGraphPort, mutation: Mutation, spec: ResourceSpec
     ) -> Step:
         resource, identifier = mutation.resource, mutation.identifier
-        if spec.transition_method is None:
+        if resource not in TRANSITIONS:
             raise Rejected(f"{resource!r} does not support status transitions")
         entity = require_entity(graph, resource, identifier)
         new_status = mutation.payload.get("status")
@@ -293,7 +294,7 @@ class Stepper:
                 message=f"{resource.capitalize()} {identifier!r} is {target.value!r} already",
             )
         return self._made_step(
-            graph, mutation, getattr(graph, spec.transition_method)(entity.id, target),
+            graph, mutation, graph.transition(resource, entity.id, target),
             operation=f"transition_{resource}",
             identifier=identifier,
             message=f"Transitioned {resource} {identifier!r} to {target.value!r}",
@@ -310,9 +311,7 @@ class Stepper:
             mutation=mutation,
             before=removed,
             previous=graph,
-            graph=_without_acceptances(
-                getattr(graph, spec.remove_method)(entity.id), resource, entity.id
-            ),
+            graph=_without_acceptances(graph.remove(resource, entity.id), resource, entity.id),
             operation=f"remove_{resource}",
             identifier=identifier,
             entity=removed,
@@ -388,7 +387,7 @@ class Stepper:
             reply=mine and mine.reply, replied_by=mine and mine.replied_by,
             **{resource: entity.id},
         )
-        reviewed = (graph.remove_review(rid) if mine else graph).register_review(review)
+        reviewed = (graph.remove("review", rid) if mine else graph).register(review)
         if resource == "prediction" and self._agent_id in parties(graph, entity):
             raise Rejected(
                 f"{self._agent_id!r} decided {identifier} or recorded evidence it rests on: "
@@ -489,14 +488,14 @@ class Stepper:
             setattr(target, leaf, self._agent_id)
 
 
-def reviewable(graph: EpistemicGraphPort, identifier: str) -> str:
+def reviewable(graph: GraphReader, identifier: str) -> str:
     """Return which kind of thing that can be reviewed an ID is of.
 
     ``"prediction"`` if there is no such thing.
     """
     return next((
         kind for kind in TARGETS
-        if identifier in getattr(graph, RESOURCE_SPECS[kind].collection_attr)
+        if identifier in getattr(graph, COLLECTIONS[kind])
     ), "prediction")
 
 
@@ -588,7 +587,7 @@ def _read_prediction(
     return read, reading.note if "predicted" in payload else None
 
 
-def _observed_in(graph: EpistemicGraphPort, prediction: Prediction) -> dict[str, object]:
+def _observed_in(graph: GraphReader, prediction: Prediction) -> dict[str, object]:
     """Return what a verdict leaves out that the evidence it cites says."""
     if (
         prediction.status not in ADJUDICATED
@@ -600,7 +599,7 @@ def _observed_in(graph: EpistemicGraphPort, prediction: Prediction) -> dict[str,
     }
 
 
-def _after_deciding(graph: EpistemicGraphPort, prediction: Prediction) -> list[str]:
+def _after_deciding(graph: GraphReader, prediction: Prediction) -> list[str]:
     """Say what a verdict asks for.
 
     That is a review by someone else and, if it is a refutation, a look at
@@ -633,7 +632,7 @@ def _without_acceptances(
     """
     for owner, owner_id, _ in sorted(graph.referrers(resource, identifier)):
         if owner == "acceptance":
-            graph = graph.remove_acceptance(owner_id)
+            graph = graph.remove("acceptance", owner_id)
     return graph
 
 
@@ -659,7 +658,7 @@ def _settled(mutation: Mutation, entity: Mapping[str, object]) -> Mutation:
     return replace(mutation, payload=payload)
 
 
-def _replaced(before: EpistemicGraphPort, after: EpistemicGraphPort, pid: str) -> str:
+def _replaced(before: GraphReader, after: GraphReader, pid: str) -> str:
     """Say what became of a prediction that another one supersedes."""
     was, now = (graph.predictions[pid].status.value for graph in (before, after))
     if was == now:

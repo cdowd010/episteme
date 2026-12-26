@@ -8,18 +8,17 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from ..epistemic.codec import ENTITY_TYPES, reference_fields
+from ..epistemic.codec import COLLECTIONS, ENTITY_TYPES, reference_fields
 from ..epistemic.invariants import validate_stale_analyses
 from ..epistemic.links import BACKLINKS
-from ..epistemic.ports import EpistemicGraphPort
+from ..epistemic.ports import GraphReader
 from ..epistemic.types import Finding, Severity
-from ._gateway_catalog import RESOURCE_SPECS
 
 
 # ── Diagnostics ──────────────────────────────────────────────────
 
 
-def check_refs(graph: EpistemicGraphPort) -> list[Finding]:
+def check_refs(graph: GraphReader) -> list[Finding]:
     """Verify all cross-references in the epistemic graph are consistent.
 
     Checks that every ID reference points to an existing entity, and that
@@ -37,9 +36,9 @@ def check_refs(graph: EpistemicGraphPort) -> list[Finding]:
     findings: list[Finding] = []
 
     for resource in ENTITY_TYPES:
-        collection = RESOURCE_SPECS[resource].collection_attr
+        collection = COLLECTIONS[resource]
         for field, target in reference_fields(resource).items():
-            known = getattr(graph, RESOURCE_SPECS[target].collection_attr)
+            known = getattr(graph, COLLECTIONS[target])
             for identifier, entity in getattr(graph, collection).items():
                 for ref in sorted(_ids(getattr(entity, field)) - known.keys()):
                     findings.append(Finding(
@@ -49,8 +48,8 @@ def check_refs(graph: EpistemicGraphPort) -> list[Finding]:
                     ))
 
     for owner, forward, target, backward in BACKLINKS:
-        owner_attr = RESOURCE_SPECS[owner].collection_attr
-        target_attr = RESOURCE_SPECS[target].collection_attr
+        owner_attr = COLLECTIONS[owner]
+        target_attr = COLLECTIONS[target]
         owners, targets = getattr(graph, owner_attr), getattr(graph, target_attr)
         forward_links = {
             (oid, tid) for oid, entity in owners.items()
@@ -74,7 +73,7 @@ def check_refs(graph: EpistemicGraphPort) -> list[Finding]:
             ))
 
     for resource in ("hypothesis", "assumption"):
-        collection = RESOURCE_SPECS[resource].collection_attr
+        collection = COLLECTIONS[resource]
         for identifier in _in_a_circle(getattr(graph, collection)):
             findings.append(Finding(
                 Severity.CRITICAL,
@@ -85,7 +84,7 @@ def check_refs(graph: EpistemicGraphPort) -> list[Finding]:
     return findings
 
 
-def check_stale(graph: EpistemicGraphPort) -> list[Finding]:
+def check_stale(graph: GraphReader) -> list[Finding]:
     """Identify analyses that should be reviewed after parameter changes.
 
     Reports every analysis whose recorded result predates a change in a

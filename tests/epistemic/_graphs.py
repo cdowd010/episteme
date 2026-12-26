@@ -54,44 +54,47 @@ class _Maker:
     def maybe(self, value, chance: float = 0.5):
         return value if self.chance.random() < chance else None
 
-    def add(self, method: str, entity) -> None:
+    def add(self, entity) -> None:
+        self.apply("register", entity)
+
+    def apply(self, method: str, *args) -> None:
         try:
-            self.graph = getattr(self.graph, method)(entity)
+            self.graph = getattr(self.graph, method)(*args)
         except (EpistemicError, ValueError, TypeError, KeyError):
             pass
 
     # ── Records ───────────────────────────────────────────────────
 
     def parameter(self, i: int | str) -> None:
-        self.add("register_parameter", Parameter(
+        self.add(Parameter(
             id=f"PAR-{i}", name=f"p{i}", value=self.chance.random(),
             last_modified=self.maybe(date(2026, 1, self.chance.randint(1, 28))),
         ))
 
     def analysis(self, i: int | str) -> None:
         result = self.maybe(self.chance.random())
-        self.add("register_analysis", Analysis(
+        self.add(Analysis(
             id=f"AN-{i}", uses_parameters=self.some("parameters", 2),
             last_result=result, last_result_sha=self.maybe("abc123") if result is not None else None,
             last_result_date=date(2026, 1, self.chance.randint(1, 28)) if result is not None else None,
         ))
 
     def assumption(self, i: int | str) -> None:
-        self.add("register_assumption", Assumption(
+        self.add(Assumption(
             id=f"A-{i}", statement="a", type=self.pick(AssumptionType),
             criticality=self.pick(Criticality), status=self.pick(AssumptionStatus),
             falsifiable_consequence=self.maybe("would show"), depends_on=self.some("assumptions", 2),
         ))
 
     def objective(self, i: int | str) -> None:
-        self.add("register_objective", Objective(
+        self.add(Objective(
             id=f"OB-{i}", title="o", kind=self.pick(ObjectiveKind), status=self.pick(ObjectiveStatus),
             success_criteria=self.maybe("done when"),
             superseded_by=self.maybe(f"OB-{self.chance.randint(0, self.size)}", 0.2),
         ))
 
     def hypothesis(self, i: int | str) -> None:
-        self.add("register_hypothesis", Hypothesis(
+        self.add(Hypothesis(
             id=f"H-{i}", statement="h", type=self.pick(HypothesisType),
             status=self.pick(HypothesisStatus), category=self.pick(HypothesisCategory),
             assumptions=self.some("assumptions"), depends_on=self.some("hypotheses", 2),
@@ -101,20 +104,20 @@ class _Maker:
         ))
 
     def group(self, i: int | str) -> None:
-        self.add("register_independence_group", IndependenceGroup(id=f"IG-{i}", label="g"))
+        self.add(IndependenceGroup(id=f"IG-{i}", label="g"))
 
     def separation(self, i: int | str) -> None:
         groups = list(self.graph.independence_groups)
         if len(groups) >= 2:
             a, b = self.chance.sample(groups, 2)
-            self.add("add_pairwise_separation", PairwiseSeparation(
+            self.add(PairwiseSeparation(
                 id=f"PS-{i}", group_a=a, group_b=b, basis="different data",
                 others=set(random.Random(f"others {i}").choices(groups, k=2)) if self.calm else set(),
             ))
 
     def prediction(self, i: int | str) -> None:
         predicted = self.chance.choice([1.0, "< 0.03", True, "between 0.1 and 0.2", 0.5])
-        self.add("register_prediction", Prediction(
+        self.add(Prediction(
             id=f"P-{i}", observable="o", predicted=predicted,
             tier=self.pick(ConfidenceTier), evidence_kind=self.pick(EvidenceKind),
             measurement_regime=self.pick(MeasurementRegime),
@@ -129,7 +132,7 @@ class _Maker:
         ))
 
     def observation(self, i: int | str) -> None:
-        self.add("register_observation", Observation(
+        self.add(Observation(
             id=f"O-{i}", description="d", value=self.chance.choice([0.02, 0.5, 1.0, True]),
             date=date(2026, 1, self.chance.randint(1, 28)), status=self.pick(ObservationStatus),
             predictions=self.some("predictions", 2), related_hypotheses=self.some("hypotheses", 1),
@@ -138,21 +141,21 @@ class _Maker:
         ))
 
     def experiment(self, i: int | str) -> None:
-        self.add("register_experiment", Experiment(
+        self.add(Experiment(
             id=f"EX-{i}", title="e", status=self.pick(ExperimentStatus),
             predictions_tested=self.some("predictions", 2),
             replicate_of=self.one("experiments", 0.6),
         ))
 
     def discovery(self, i: int | str) -> None:
-        self.add("register_discovery", Discovery(
+        self.add(Discovery(
             id=f"D-{i}", title="d", date=date(2026, 1, 2), summary="s", impact="i",
             status=self.pick(DiscoveryStatus), related_hypotheses=self.some("hypotheses", 1),
             related_predictions=self.some("predictions", 1),
         ))
 
     def dead_end(self, i: int | str) -> None:
-        self.add("register_dead_end", DeadEnd(
+        self.add(DeadEnd(
             id=f"DE-{i}", title="t", description="d", status=self.pick(DeadEndStatus),
             related_hypotheses=self.some("hypotheses", 1), related_predictions=self.some("predictions", 1),
         ))
@@ -160,16 +163,16 @@ class _Maker:
     def scene(self, i: int | str) -> None:
         """Refute a prediction while all it rests on still stands, and lean on what it tested."""
         aid, hid = f"A-s{i}", f"H-s{i}"
-        self.add("register_assumption", Assumption(
+        self.add(Assumption(
             id=aid, statement="a", type=AssumptionType.EMPIRICAL, criticality=Criticality.HIGH,
             status=AssumptionStatus.ACTIVE, falsifiable_consequence="would show",
         ))
-        self.add("register_hypothesis", Hypothesis(
+        self.add(Hypothesis(
             id=hid, statement="h", type=HypothesisType.FOUNDATIONAL, status=HypothesisStatus.ACTIVE,
             category=HypothesisCategory.QUANTITATIVE, assumptions={aid}, refutation_criteria="refuted if",
         ))
         for suffix, depends in (("d", set()), ("c", {f"A-s{i}d"})):
-            self.add("register_assumption", Assumption(
+            self.add(Assumption(
                 id=f"A-s{i}{suffix}", statement="a", type=AssumptionType.EMPIRICAL,
                 criticality=Criticality.LOAD_BEARING, status=AssumptionStatus.ACTIVE, depends_on=depends,
             ))
@@ -177,7 +180,7 @@ class _Maker:
                  "c": {"conditional_on": {aid}, "hypothesis_ids": {hid}},
                  "k": {"conditional_on": {f"A-s{i}c"}, "hypothesis_ids": {hid}}}
         for role, links in roles.items():
-            self.add("register_prediction", Prediction(
+            self.add(Prediction(
                 id=f"P-s{i}{role}", observable="o", predicted=1.0, tier=ConfidenceTier.CONDITIONAL,
                 evidence_kind=EvidenceKind.NOVEL_PREDICTION, measurement_regime=MeasurementRegime.MEASURED,
                 refutation_criteria="refuted if", **links,
@@ -186,7 +189,7 @@ class _Maker:
                              ("c", PredictionStatus.CONFIRMED), ("k", PredictionStatus.REFUTED)):
             pid = f"P-s{i}{role}"
             if pid in self.graph.predictions:
-                self.add("update_prediction", replace(self.graph.predictions[pid], status=status, observed=0.5))
+                self.apply("update", replace(self.graph.predictions[pid], status=status, observed=0.5))
 
     def verdict(self, pid: str) -> None:
         """Judge a prediction, as someone might, citing some of its evidence."""
@@ -206,7 +209,7 @@ class _Maker:
             observed_uncertainty=self.maybe(0.05),
             adjudication_rationale=pin_evidence(self.graph, rationale),
         )
-        self.add("update_prediction", judged)
+        self.apply("update", judged)
         if self.chance.random() < 0.4:
             self.review(self.chance.randint(0, 99), prediction=pid)
 
@@ -219,7 +222,7 @@ class _Maker:
             ])
             about = {name: self.one(attr, 0)}
         found = self.maybe(self.chance.choice([0.02, 0.5]), 0.5) if "prediction" in about else None
-        self.add("register_review", Review(
+        self.add(Review(
             f"R-{i}", agrees="prediction" in about and self.chance.random() < 0.5, note="looked",
             by=self.chance.choice(PEOPLE), date=date(2026, 2, 1), reply=self.maybe("no", 0.3),
             found=found, **about,
@@ -263,14 +266,14 @@ def random_graph(seed: int, size: int = 6) -> EpistemicGraph:
     for pid in maker.chance.sample(sorted(maker.graph.predictions), len(maker.graph.predictions) // 5):
         pred = maker.graph.predictions[pid]
         if pred.status == PredictionStatus.PENDING and maker.chance.random() < 0.5:
-            maker.add("update_prediction", replace(pred, observed=0.5))
+            maker.apply("update", replace(pred, observed=0.5))
         else:
-            maker.add("update_prediction", replace(pred, predicted=2.0, refutation_criteria="moved"))
+            maker.apply("update", replace(pred, predicted=2.0, refutation_criteria="moved"))
     for oid in maker.chance.sample(sorted(maker.graph.observations), len(maker.graph.observations) // 8):
-        maker.add("remove_observation", oid)
+        maker.apply("remove", "observation", oid)
     for hid in maker.chance.sample(sorted(maker.graph.hypotheses), len(maker.graph.hypotheses) // 4):
         held = maker.graph.hypotheses[hid]
-        maker.add("update_hypothesis", replace(held, statement="moved", assumptions=set()))
+        maker.apply("update", replace(held, statement="moved", assumptions=set()))
     return hand_edited(maker.graph, maker.chance) if maker.chance.random() < 0.5 else maker.graph
 
 
@@ -356,7 +359,7 @@ def random_change(graph: EpistemicGraph, seed: int) -> EpistemicGraph:
         elif move < 0.25 and getattr(graph, attr):
             identifier = chance.choice(list(getattr(graph, attr)))
             try:
-                maker.graph = getattr(graph, f"remove_{resource}")(identifier)
+                maker.graph = graph.remove(resource, identifier)
             except (EpistemicError, ValueError, KeyError, AttributeError, TypeError):
                 pass
         elif move < 0.4 and graph.predictions:
@@ -424,11 +427,8 @@ def _with(maker: _Maker, resource: str, entity, *, force: bool = False) -> Epist
     If the update is refused, the graph as it is; or, with ``force``, now and
     then the record anyway, as editing the stored file could leave it.
     """
-    method = getattr(maker.graph, f"update_{resource}", None)
-    if method is None:
-        return maker.graph
     try:
-        return method(entity)
+        return maker.graph.update(entity)
     except (EpistemicError, ValueError, TypeError, KeyError, AttributeError):
         if not force or maker.chance.random() < 0.5:
             return maker.graph
@@ -496,7 +496,7 @@ def changes_to(graph: EpistemicGraph, ref: tuple[str, str], chance: random.Rando
         for value in options:
             changed = replace(entity, **{f.name: value})
             try:
-                yield getattr(graph, f"update_{resource}")(changed)
+                yield graph.update(changed)
             except (EpistemicError, ValueError, TypeError, KeyError, AttributeError):
                 if f.name in targets and (resource, f.name) in _MIRRORED_FORWARD:
                     continue
@@ -504,7 +504,7 @@ def changes_to(graph: EpistemicGraph, ref: tuple[str, str], chance: random.Rando
                 getattr(forced, attr)[identifier] = changed
                 yield forced
     try:
-        yield getattr(graph, f"remove_{resource}")(identifier)
+        yield graph.remove(resource, identifier)
     except (EpistemicError, ValueError, TypeError, KeyError, AttributeError):
         cut = graph._copy()
         _cut(cut, resource, identifier)

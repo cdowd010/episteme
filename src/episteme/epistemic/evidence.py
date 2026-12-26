@@ -25,7 +25,7 @@ from .types import (
 )
 
 if TYPE_CHECKING:
-    from .ports import EpistemicGraphPort
+    from .ports import GraphReader
 
 _PIN = "@sha256:"
 
@@ -113,7 +113,7 @@ def evidence_ref(entity: Observation | Analysis) -> str:
 
 
 def pin_evidence(
-    graph: EpistemicGraphPort,
+    graph: GraphReader,
     rationale: AdjudicationRationale | None,
 ) -> AdjudicationRationale | None:
     """Pin any bare entity IDs in a rationale to their current content.
@@ -149,7 +149,7 @@ def pin_evidence(
 
 
 def evidence_drift(
-    graph: EpistemicGraphPort,
+    graph: GraphReader,
     rationale: AdjudicationRationale,
 ) -> list[str]:
     """Describe cited evidence that no longer matches what was cited.
@@ -279,7 +279,7 @@ def changed_terms(prediction: Prediction) -> dict[str, tuple[object, object]]:
     }
 
 
-def current_grounds(graph: EpistemicGraphPort, prediction: Prediction) -> dict[str, object]:
+def current_grounds(graph: GraphReader, prediction: Prediction) -> dict[str, object]:
     """Return what a prediction's hypotheses say and assume at present.
 
     Args:
@@ -300,7 +300,7 @@ def current_grounds(graph: EpistemicGraphPort, prediction: Prediction) -> dict[s
     }
 
 
-def tests_decided(graph: EpistemicGraphPort, hid: str, predictions: Iterable[str]) -> list[str]:
+def tests_decided(graph: GraphReader, hid: str, predictions: Iterable[str]) -> list[str]:
     """Return the predictions that were decided on what a hypothesis said then.
 
     Args:
@@ -319,7 +319,7 @@ def tests_decided(graph: EpistemicGraphPort, hid: str, predictions: Iterable[str
 
 
 def standing_observations(
-    graph: EpistemicGraphPort, prediction: Prediction
+    graph: GraphReader, prediction: Prediction
 ) -> list[Observation]:
     """Return the observations that bear on a prediction and are not retracted.
 
@@ -356,7 +356,7 @@ def as_number(value: object) -> float | None:
 
 
 def parameter_snapshot(
-    graph: EpistemicGraphPort, analysis: Analysis
+    graph: GraphReader, analysis: Analysis
 ) -> dict[ParameterId, object]:
     """Record the parameter state an analysis's current result was built on.
 
@@ -379,7 +379,7 @@ def parameter_snapshot(
     }
 
 
-def stale_parameters(graph: EpistemicGraphPort, analysis: Analysis) -> set[str]:
+def stale_parameters(graph: GraphReader, analysis: Analysis) -> set[str]:
     """Return the parameters that make an analysis's last result out of date.
 
     A parameter counts when its state differs from the one recorded with the
@@ -436,7 +436,7 @@ def _modified_after_result(parameter: Parameter, analysis: Analysis) -> bool:
 
 
 def _find_evidence(
-    graph: EpistemicGraphPort, identifier: str
+    graph: GraphReader, identifier: str
 ) -> Observation | Analysis | None:
     return graph.observations.get(identifier) or graph.analyses.get(identifier)
 

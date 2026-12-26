@@ -16,7 +16,7 @@ from ..epistemic.evidence import (
 )
 from ..epistemic.model import Prediction, Review
 from ..epistemic.overview import overview_of
-from ..epistemic.ports import EpistemicGraphPort
+from ..epistemic.ports import GraphReader
 from ..epistemic.reviews import counts, decided_by, is_open, parties, reviews_of
 from ..epistemic.types import PredictionId
 
@@ -85,7 +85,7 @@ class Verdict:
 
 
 def review_queue(
-    graph: EpistemicGraphPort, *, everything: bool = False, reviewer: str | None = None,
+    graph: GraphReader, *, everything: bool = False, reviewer: str | None = None,
 ) -> list[Verdict]:
     """Return the verdicts that are waiting for a review.
 
@@ -118,7 +118,7 @@ def review_queue(
     ]
 
 
-def lay_out(graph: EpistemicGraphPort, prediction: Prediction) -> Verdict:
+def lay_out(graph: GraphReader, prediction: Prediction) -> Verdict:
     """Gather what a reviewer needs to judge one verdict.
 
     Args:

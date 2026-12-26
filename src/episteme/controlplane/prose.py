@@ -10,12 +10,12 @@ carry a filesystem collaborator and have a write path (``sync_prose``).
 """
 from __future__ import annotations
 
-from ..epistemic.ports import EpistemicGraphPort, ProseSync
+from ..epistemic.ports import GraphReader, ProseSync
 from ..epistemic.types import Finding
 
 
 def sync_prose(
-    graph: EpistemicGraphPort,
+    graph: GraphReader,
     syncer: ProseSync,
     *,
     dry_run: bool = False,
@@ -38,7 +38,7 @@ def sync_prose(
 
 
 def verify_prose_sync(
-    graph: EpistemicGraphPort,
+    graph: GraphReader,
     syncer: ProseSync,
 ) -> list[Finding]:
     """Assert that all managed prose blocks match canonical state.

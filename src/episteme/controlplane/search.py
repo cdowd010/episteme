@@ -5,8 +5,8 @@ from collections.abc import Callable, Iterator
 import re
 
 from ._gateway_catalog import RESOURCE_SPECS
-from ..epistemic.codec import entity_to_dict, written
-from ..epistemic.ports import EpistemicGraphPort
+from ..epistemic.codec import COLLECTIONS, entity_to_dict, written
+from ..epistemic.ports import GraphReader
 
 _AROUND = 60
 """How many characters to show on either side of what was found."""
@@ -19,7 +19,7 @@ That is for the Latin alphabet: in Chinese, two characters say a lot.
 
 
 def search(
-    graph: EpistemicGraphPort, text: str, resource: str | None = None
+    graph: GraphReader, text: str, resource: str | None = None
 ) -> Iterator[dict[str, object]]:
     """Find the entities that contain every word of a text.
 
@@ -41,7 +41,7 @@ def search(
     words = text.lower().split()
     found_in = [_finder(word) for word in words]
     for kind in RESOURCE_SPECS if resource is None else (resource,):
-        entities = getattr(graph, RESOURCE_SPECS[kind].collection_attr)
+        entities = getattr(graph, COLLECTIONS[kind])
         for identifier in entities.saying(words) if words else ():
             item = entity_to_dict(entities[identifier])
             texts = written(kind, item)

@@ -19,29 +19,7 @@ from ._gateway_catalog import QUERY_SPECS, RESOURCE_SPECS
 from ..epistemic.codec import (
     get_entity_class, has_no_default, reference_fields, serialize_value,
 )
-from ..epistemic.types import (
-    ASSUMPTION_TRANSITIONS,
-    DEAD_END_TRANSITIONS,
-    DISCOVERY_TRANSITIONS,
-    EXPERIMENT_TRANSITIONS,
-    HYPOTHESIS_TRANSITIONS,
-    OBJECTIVE_TRANSITIONS,
-    OBSERVATION_TRANSITIONS,
-    PREDICTION_TRANSITIONS,
-    REVIEW_TRANSITIONS,
-)
-
-_TRANSITIONS = {
-    "hypothesis": HYPOTHESIS_TRANSITIONS,
-    "assumption": ASSUMPTION_TRANSITIONS,
-    "prediction": PREDICTION_TRANSITIONS,
-    "observation": OBSERVATION_TRANSITIONS,
-    "objective": OBJECTIVE_TRANSITIONS,
-    "discovery": DISCOVERY_TRANSITIONS,
-    "dead_end": DEAD_END_TRANSITIONS,
-    "experiment": EXPERIMENT_TRANSITIONS,
-    "review": REVIEW_TRANSITIONS,
-}
+from ..epistemic.types import TRANSITIONS
 
 
 _ATTRIBUTE = re.compile(r" {4}(\w+): +(.*)")
@@ -81,10 +59,10 @@ def describe_resource(
                 del described[name]
             if names:
                 description[title] = names
-    if resource in _TRANSITIONS:
+    if resource in TRANSITIONS:
         description["transitions"] = {
             status.value: sorted(target.value for target in targets)
-            for status, targets in _TRANSITIONS[resource].items()
+            for status, targets in TRANSITIONS[resource].items()
         }
     return description
 

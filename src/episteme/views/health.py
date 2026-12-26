@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from ..epistemic.ports import EpistemicGraphPort, GraphValidator
+from ..epistemic.ports import GraphReader, GraphValidator
 from ..epistemic.types import Finding, Severity
 
 
@@ -42,7 +42,7 @@ class HealthReport:
 
 
 def run_health_check(
-    graph: EpistemicGraphPort,
+    graph: GraphReader,
     validator: GraphValidator,
 ) -> HealthReport:
     """Run domain invariant validation and return a structured report.

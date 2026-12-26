@@ -19,7 +19,7 @@ from .types import (
 )
 
 if TYPE_CHECKING:
-    from .ports import EpistemicGraphPort
+    from .ports import GraphReader
 
 TARGETS = ("prediction", "hypothesis", "assumption", "discovery")
 """What a review can be about. Each is also the field that names it."""
@@ -71,7 +71,7 @@ def target_of(review: Review) -> tuple[str, str] | None:
     ), None)
 
 
-def reviews_of(graph: EpistemicGraphPort, resource: str, identifier: str) -> list[Review]:
+def reviews_of(graph: GraphReader, resource: str, identifier: str) -> list[Review]:
     """Return the reviews of a record that still stand, the oldest first.
 
     Args:
@@ -106,7 +106,7 @@ def counts(prediction: Prediction, review: Review) -> bool:
     return review.verdict == verdict_hash(prediction)
 
 
-def is_open(graph: EpistemicGraphPort, review: Review) -> bool:
+def is_open(graph: GraphReader, review: Review) -> bool:
     """Whether a review is an objection that still has to be dealt with.
 
     Args:
@@ -128,7 +128,7 @@ def is_open(graph: EpistemicGraphPort, review: Review) -> bool:
     return entity is not None and entity.status not in _GAVE_WAY[resource]
 
 
-def state_of(graph: EpistemicGraphPort, review: Review) -> str | None:
+def state_of(graph: GraphReader, review: Review) -> str | None:
     """Say in one word where a review stands, if there is anything to say.
 
     Args:
@@ -150,7 +150,7 @@ def state_of(graph: EpistemicGraphPort, review: Review) -> str | None:
     return "answered" if review.reply else "open"
 
 
-def objections(graph: EpistemicGraphPort, resource: str, identifier: str) -> list[Review]:
+def objections(graph: GraphReader, resource: str, identifier: str) -> list[Review]:
     """Return the open objections to a record, the oldest first.
 
     Args:
@@ -169,7 +169,7 @@ def decided_by(prediction: Prediction) -> str | None:
     return rationale.authored_by if rationale else None
 
 
-def parties(graph: EpistemicGraphPort, prediction: Prediction) -> set[str | None]:
+def parties(graph: GraphReader, prediction: Prediction) -> set[str | None]:
     """Return who decided a prediction and who recorded the evidence it was decided on.
 
     Args:
@@ -189,7 +189,7 @@ def parties(graph: EpistemicGraphPort, prediction: Prediction) -> set[str | None
     }
 
 
-def awaiting_review(graph: EpistemicGraphPort, prediction: Prediction) -> str | None:
+def awaiting_review(graph: GraphReader, prediction: Prediction) -> str | None:
     """Say who decided a prediction, if nobody else has looked at the verdict yet.
 
     Nothing is reported for a verdict without a name on it, so work done
@@ -214,7 +214,7 @@ def awaiting_review(graph: EpistemicGraphPort, prediction: Prediction) -> str | 
     return None if reviewed else author
 
 
-def decided_alone(graph: EpistemicGraphPort, prediction: Prediction) -> bool:
+def decided_alone(graph: GraphReader, prediction: Prediction) -> bool:
     """Whether whoever decided a prediction also recorded all the evidence for it."""
     return parties(graph, prediction) == {decided_by(prediction)}
 

@@ -18,7 +18,7 @@ from .evidence import (
     ADJUDICATED, SETTLED, changed_terms, cited_ids, standing_observations, tests_decided,
 )
 from .model import Observation, Prediction
-from .ports import EpistemicGraphPort
+from .ports import GraphReader
 from .reviews import counts, reviews_of
 from .scope import Scope, each, reads
 from .types import (
@@ -37,7 +37,7 @@ _PREMISES = "hypothesis_ids.depends_on*.assumptions.depends_on*"
 
 
 @reads(prediction=("observations",))
-def validate_verdict_against_numbers(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_verdict_against_numbers(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag verdicts that what was observed speaks against, or does not settle.
 
     A range is compared with the observed value, and so are true and false.
@@ -76,7 +76,7 @@ def validate_verdict_against_numbers(graph: EpistemicGraphPort, only: Scope | No
 
 
 @reads(prediction=("observations",))
-def validate_observed_against_observations(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_observed_against_observations(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag an ``observed`` value, or its uncertainty, that is not what the evidence says.
 
     Severity: WARNING.
@@ -97,7 +97,7 @@ def validate_observed_against_observations(graph: EpistemicGraphPort, only: Scop
 
 
 @reads(prediction=("~prediction",))
-def validate_what_reviewers_found(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_what_reviewers_found(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag reviews that agree with a verdict, but not with the value it goes by.
 
     A reviewer who gets another number and agrees all the same has found
@@ -135,7 +135,7 @@ def validate_what_reviewers_found(graph: EpistemicGraphPort, only: Scope | None 
     "tests_assumptions:status", "hypothesis_ids.depends_on*:status", f"{_PREMISES}:status",
     "conditional_on.depends_on*:status",
 ))
-def validate_refutation_consequences(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_refutation_consequences(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag refuted predictions after which everything they rest on still stands.
 
     A prediction follows from its premises taken together. If it is refuted,
@@ -193,7 +193,7 @@ def validate_refutation_consequences(graph: EpistemicGraphPort, only: Scope | No
     f"{links.EARLIER}:", f"{links.EARLIER}.~hypothesis_ids:id,status,sequence,grounds",
     "~hypothesis_ids:status,evidence_kind",
 ))
-def validate_reworded_hypotheses(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_reworded_hypotheses(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag hypotheses that replaced one that was tested, and have not been tested themselves.
 
     Whoever words a hypothesis anew once a test is decided knows what it has
@@ -239,7 +239,7 @@ def validate_reworded_hypotheses(graph: EpistemicGraphPort, only: Scope | None =
 
 
 @reads(assumption=("tested_by:status",))
-def validate_refuted_assumption_tests(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_refuted_assumption_tests(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag assumptions that are still upheld although a test of them failed.
 
     Severity: WARNING.
@@ -272,7 +272,7 @@ def validate_refuted_assumption_tests(graph: EpistemicGraphPort, only: Scope | N
 
 
 @reads(prediction=())
-def validate_terms_after_evidence(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_terms_after_evidence(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag predictions reworded after there was evidence to judge them by.
 
     Covers what is claimed (such as ``predicted``), by what standard it is
@@ -306,7 +306,7 @@ def validate_terms_after_evidence(graph: EpistemicGraphPort, only: Scope | None 
 
 
 @reads(hypothesis=("~hypothesis_ids:id,sequence,grounds",))
-def validate_hypothesis_after_verdicts(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_hypothesis_after_verdicts(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag hypotheses that say something else than when a prediction of theirs was decided.
 
     A verdict says something about the hypothesis as it was. Rewording it with
@@ -368,7 +368,7 @@ def validate_hypothesis_after_verdicts(graph: EpistemicGraphPort, only: Scope | 
 
 
 @reads(prediction=("observations",))
-def validate_prediction_novelty(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_prediction_novelty(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag novel predictions made after the observations they are judged by.
 
     The dates decide where they differ (``Prediction.created`` and
@@ -402,7 +402,7 @@ def validate_prediction_novelty(graph: EpistemicGraphPort, only: Scope | None = 
 
 
 @reads(prediction=("observations",))
-def validate_uncited_observations(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_uncited_observations(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag decisions that leave out some of the evidence on record.
 
     Applies to predictions whose rationale cites something. Observations
@@ -437,7 +437,7 @@ def validate_uncited_observations(graph: EpistemicGraphPort, only: Scope | None 
 
 
 @reads(prediction=())
-def validate_withdrawn_observations(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_withdrawn_observations(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag predictions that observations have been taken away from.
 
     An observation that turns out to be wrong should be ``retracted``, which
@@ -465,7 +465,7 @@ def validate_withdrawn_observations(graph: EpistemicGraphPort, only: Scope | Non
 
 
 @reads(analysis=())
-def validate_result_provenance(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+def validate_result_provenance(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Flag analysis results that do not say which code produced them.
 
     Severity: INFO.
@@ -507,7 +507,7 @@ def _unchecked(pred: Prediction) -> str | None:
     return None
 
 
-def _spoken_against(graph: EpistemicGraphPort, pred: Prediction) -> str | None:
+def _spoken_against(graph: GraphReader, pred: Prediction) -> str | None:
     """Say what speaks against a verdict: the value it gives, or else an observation."""
     result = outcome(pred)
     refuted = pred.status == PredictionStatus.REFUTED
@@ -525,7 +525,7 @@ def _spoken_against(graph: EpistemicGraphPort, pred: Prediction) -> str | None:
     return None
 
 
-def _holds(graph: EpistemicGraphPort, aid: str) -> bool:
+def _holds(graph: GraphReader, aid: str) -> bool:
     """Whether an assumption is still upheld."""
     assumption = graph.assumptions.get(aid)
     return assumption is not None and assumption.status not in {

@@ -23,7 +23,7 @@ from ..epistemic.criteria import Outcome, describe_predicted, outcome
 from ..epistemic.evidence import on_trust, stale_parameters
 from ..epistemic.invariants import separated
 from ..epistemic.model import Prediction
-from ..epistemic.ports import EpistemicGraphPort
+from ..epistemic.ports import GraphReader
 from ..epistemic.types import (
     AnalysisId,
     AssumptionId,
@@ -256,7 +256,7 @@ _PLACE = {
 
 
 def evidence_summary(
-    graph: EpistemicGraphPort,
+    graph: GraphReader,
     hid: HypothesisId,
 ) -> EvidenceSummary:
     """Assemble a complete evidence picture for a hypothesis.
@@ -275,7 +275,7 @@ def evidence_summary(
     Raises:
         KeyError: If the hypothesis does not exist in the graph.
     """
-    hypothesis = graph.get_hypothesis(hid)
+    hypothesis = graph.hypotheses.get(hid)
     if hypothesis is None:
         raise KeyError(hid)
 
@@ -313,7 +313,7 @@ def evidence_summary(
 
     assumption_details: list[AssumptionDetail] = []
     for aid in sorted(all_aids):
-        assumption = graph.get_assumption(aid)
+        assumption = graph.assumptions.get(aid)
         if assumption is None:
             continue
         assumption_details.append(
@@ -436,7 +436,7 @@ def _standing(predictions: Iterable[Prediction]) -> Standing:
 
 
 def _independent_lines(
-    graph: EpistemicGraphPort, confirmed: Iterable[PredictionId]
+    graph: GraphReader, confirmed: Iterable[PredictionId]
 ) -> list[list[PredictionId]]:
     """Divide predictions into groups that nothing connects.
 

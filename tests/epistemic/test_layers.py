@@ -52,18 +52,18 @@ def _graph(seed: int) -> EpistemicGraph:
     chance = random.Random(seed)
     graph = EpistemicGraph()
     for i in range(8):
-        graph = graph.register_assumption(Assumption(
+        graph = graph.register(Assumption(
             id=f"A-{i}", statement="a", type=AssumptionType.EMPIRICAL,
             depends_on={f"A-{j}" for j in range(i) if chance.random() < 0.2},
         ))
     for i in range(12):
-        graph = graph.register_hypothesis(Hypothesis(
+        graph = graph.register(Hypothesis(
             id=f"H-{i}", statement="h",
             assumptions={f"A-{j}" for j in range(8) if chance.random() < 0.2},
             depends_on={f"H-{j}" for j in range(i) if chance.random() < 0.2},
         ))
     for i in range(30):
-        graph = graph.register_prediction(Prediction(
+        graph = graph.register(Prediction(
             id=f"P-{i}", observable="o", predicted=1,
             hypothesis_ids={f"H-{j}" for j in range(12) if chance.random() < 0.15},
             conditional_on={f"A-{j}" for j in range(8) if chance.random() < 0.1},
@@ -93,13 +93,13 @@ def test_referrers_are_the_records_that_link_here(seed):
     chance = random.Random(seed)
     _assert_referrers(graph)
     for i in chance.sample(range(30), 10):
-        graph = graph.update_prediction(Prediction(
+        graph = graph.update(Prediction(
             id=f"P-{i}", observable="o", predicted=2,
             hypothesis_ids={f"H-{chance.randrange(12)}"},
         ))
         _assert_referrers(graph)
     for i in chance.sample(range(30), 3):
-        graph = graph.remove_prediction(f"P-{i}")
+        graph = graph.remove("prediction", f"P-{i}")
         _assert_referrers(graph)
 
 
@@ -115,16 +115,16 @@ def test_a_path_is_traced_back_to_where_it_started():
 def test_records_are_numbered_in_the_order_they_were_registered():
     graph = EpistemicGraph()
     for i in range(1, 4):
-        graph = graph.register_prediction(Prediction(id=f"P-{i}", observable="o", predicted=1))
-    graph = graph.register_observation(Observation(
+        graph = graph.register(Prediction(id=f"P-{i}", observable="o", predicted=1))
+    graph = graph.register(Observation(
         id="O-1", description="d", value=1, date=date(2026, 1, 1), predictions={"P-1"},
     ))
     assert [graph.predictions[f"P-{i}"].sequence for i in range(1, 4)] == [1, 2, 3]
     assert graph.observations["O-1"].sequence == 4
 
-    graph = graph.remove_observation("O-1").register_prediction(Prediction(id="P-4", observable="o", predicted=1))
+    graph = graph.remove("observation", "O-1").register(Prediction(id="P-4", observable="o", predicted=1))
     rebuilt = EpistemicGraph(**{attr: dict(getattr(graph, attr)) for attr in COLLECTIONS.values()})
-    after = rebuilt.register_prediction(Prediction(id="P-5", observable="o", predicted=1))
+    after = rebuilt.register(Prediction(id="P-5", observable="o", predicted=1))
 
     # The place of a record that was removed is not given out again.
     assert graph.predictions["P-4"].sequence == 5
@@ -138,15 +138,15 @@ def test_referrers_stay_right_as_changes_pile_up():
     for step in range(120):
         i = chance.randrange(60)
         if f"P-{i}" in graph.predictions and chance.random() < 0.2:
-            graph = graph.remove_prediction(f"P-{i}")
+            graph = graph.remove("prediction", f"P-{i}")
         elif f"P-{i}" in graph.predictions:
-            graph = graph.update_prediction(Prediction(
+            graph = graph.update(Prediction(
                 id=f"P-{i}", observable="o", predicted=2,
                 hypothesis_ids={f"H-{chance.randrange(12)}"},
                 conditional_on={f"A-{chance.randrange(8)}"} if chance.random() < 0.5 else set(),
             ))
         else:
-            graph = graph.register_prediction(Prediction(
+            graph = graph.register(Prediction(
                 id=f"P-{i}", observable="o", predicted=1, hypothesis_ids={f"H-{chance.randrange(12)}"},
             ))
         if step % 7 == 0:
@@ -180,14 +180,14 @@ def test_a_change_costs_the_same_after_many_others(monkeypatch, before):
 
     looked_at = []
     monkeypatch.setattr(_layers, "outgoing", lambda *link: looked_at.append(link) or outgoing(*link))
-    graph = EpistemicGraph(predictions=Stored()).register_hypothesis(Hypothesis(id="H-1", statement="h"))
+    graph = EpistemicGraph(predictions=Stored()).register(Hypothesis(id="H-1", statement="h"))
     for i in range(before):
-        graph = graph.register_prediction(
+        graph = graph.register(
             Prediction(id=f"P-{i}", observable="o", predicted=1, hypothesis_ids={"H-1"})
         )
         assert len(graph.referrers("hypothesis", "H-1")) == i + 1
     looked_at.clear()
-    after = graph.update_prediction(
+    after = graph.update(
         Prediction(id="P-3", observable="o", predicted=2, hypothesis_ids={"H-1"})
     )
     assert len(after.referrers("hypothesis", "H-1")) == before

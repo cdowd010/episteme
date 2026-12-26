@@ -4,14 +4,14 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 
 from ..epistemic.history import BASELINE, State, graph_state, read_history, state_changes
-from ..epistemic.ports import EpistemicGraphPort
+from ..epistemic.ports import GraphReader
 from ..epistemic.types import Finding, Severity
 
 _SHOWN = 20
 """How many differences between the graph and the log to list one by one."""
 
 
-def baseline(graph: EpistemicGraphPort, first: Mapping[str, object]) -> dict[str, object]:
+def baseline(graph: GraphReader, first: Mapping[str, object]) -> dict[str, object]:
     """Return an entry with the whole graph, for a log that does not lead there.
 
     Args:

@@ -169,7 +169,7 @@ class TestLifecycle:
 
         def save_too(repo):
             theirs = Parameter(ParameterId("PAR-002"), "theirs", 2)
-            repo.stored = repo.stored.register_parameter(theirs)
+            repo.stored = repo.stored.register(theirs)
             raise TransactionConflictError
 
         repo.before_saving = [get_in_the_way, save_too]

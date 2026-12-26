@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 from .json_repository import JsonRepository
-from ..epistemic.ports import EpistemicGraphPort
+from ..epistemic.ports import EpistemicGraphPort, GraphReader
 
 _LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
@@ -22,7 +22,7 @@ class JsonSnapshotStore:
     def __init__(self, directory: Path | str) -> None:
         self._directory = Path(directory)
 
-    def save(self, label: str, graph: EpistemicGraphPort, *, overwrite: bool = False) -> None:
+    def save(self, label: str, graph: GraphReader, *, overwrite: bool = False) -> None:
         """Store a graph under a label.
 
         Args:

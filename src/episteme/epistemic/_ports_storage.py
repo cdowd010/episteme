@@ -5,7 +5,7 @@ from collections.abc import Iterable, Mapping
 from contextlib import AbstractContextManager
 from typing import Protocol
 
-from ._ports_graph import EpistemicGraphPort
+from ._ports_graph import EpistemicGraphPort, GraphReader
 from ._ports_services import TransactionLog
 from .types import Finding
 
@@ -20,7 +20,7 @@ class RepositoryTransaction(Protocol):
         ...
 
     def write(
-        self, graph: EpistemicGraphPort, entries: Iterable[Mapping[str, object]] = ()
+        self, graph: GraphReader, entries: Iterable[Mapping[str, object]] = ()
     ) -> None:
         """Say what to store when the transaction ends.
 
@@ -50,7 +50,7 @@ class GraphRepository(Protocol):
         """Return the graph as it is stored now."""
         ...
 
-    def save(self, graph: EpistemicGraphPort) -> None:
+    def save(self, graph: GraphReader) -> None:
         """Store a graph, whatever is there now, and log nothing.
 
         For putting a graph there in the first place, or back in order.
@@ -62,7 +62,7 @@ class GraphRepository(Protocol):
         ...
 
     def transaction(
-        self, since: EpistemicGraphPort | None = None
+        self, since: GraphReader | None = None
     ) -> AbstractContextManager[RepositoryTransaction]:
         """Change what is stored, in one step that nothing comes between.
 
@@ -89,7 +89,7 @@ class GraphRepository(Protocol):
         """Return the graph and the lines of its log, as of the same moment."""
         ...
 
-    def fill(self, graph: EpistemicGraphPort, lines: Iterable[str]) -> None:
+    def fill(self, graph: GraphReader, lines: Iterable[str]) -> None:
         """Take over the ``contents`` of another repository, as they are.
 
         Args:
@@ -114,7 +114,7 @@ class GraphRepository(Protocol):
 class SnapshotStore(Protocol):
     """Storage for named copies of a graph, separate from the live one."""
 
-    def save(self, label: str, graph: EpistemicGraphPort, *, overwrite: bool = False) -> None:
+    def save(self, label: str, graph: GraphReader, *, overwrite: bool = False) -> None:
         """Store a graph under a label.
 
         Raises:

@@ -42,11 +42,14 @@ from .schema import describe_queries, describe_resource, describe_resources
 from .search import search
 from .seen import Seen
 from .validate import validate_project
-from ..epistemic.codec import content_hash, entity_to_dict, normalize_payload, serialize_value
+from ..epistemic.codec import (
+    COLLECTIONS, content_hash, entity_to_dict, normalize_payload, serialize_value,
+)
 from ..epistemic.history import Changes, changes_between
 from ..epistemic.ports import (
     EpistemicGraphPort,
     FileVersions,
+    GraphReader,
     GraphValidator,
     PayloadValidator,
     TransactionLog,
@@ -510,7 +513,7 @@ class Gateway:
                 there are more than ``data["count"]``.
         """
         try:
-            collection = getattr(self._graph, spec_of(resource).collection_attr)
+            collection = getattr(self._graph, COLLECTIONS[resource])
             require_fields(resource, filters or {}, "filter")
             among = on_list(self._graph, resource, section) if section is not None else None
         except (KeyError, Rejected) as exc:
@@ -733,7 +736,7 @@ class Gateway:
                 if (
                     mutation.verb in ("register", "review")
                     and self._stepper.named(made, name)
-                    and name in getattr(graph, RESOURCE_SPECS[made].collection_attr)
+                    and name in getattr(graph, COLLECTIONS[made])
                 ):
                     refused.data = {"name_taken": name}
                 return refused
@@ -973,7 +976,7 @@ class Gateway:
         ]
         return introduced, blocking
 
-    def _introduced(self, before: EpistemicGraphPort, after: EpistemicGraphPort) -> list[Finding]:
+    def _introduced(self, before: GraphReader, after: GraphReader) -> list[Finding]:
         """Return the findings that ``after`` has and ``before`` does not.
 
         Checks only what the change can reach when the validator can (see

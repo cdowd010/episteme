@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ..client import EpistemeClient
-from ..epistemic.ports import EpistemicGraphPort
+from ..epistemic.ports import GraphReader
 from ..epistemic.reviews import state_of
 from ..views.brief import Brief, Reader, brief
 
@@ -34,7 +34,7 @@ def where_it_stands(client: EpistemeClient, since: str | None = None) -> Brief:
 
 
 def with_state(
-    graph: EpistemicGraphPort, resource: str, items: list[Mapping[str, object]]
+    graph: GraphReader, resource: str, items: list[Mapping[str, object]]
 ) -> list[Mapping[str, object]]:
     """Add to serialized reviews where each stands, as ``state`` (see ``state_of``).
 
