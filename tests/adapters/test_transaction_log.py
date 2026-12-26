@@ -14,10 +14,8 @@ Coverage:
 from __future__ import annotations
 
 import json
-import re
 import uuid
 
-import pytest
 
 from episteme.adapters.transaction_log import JsonlTransactionLog
 
@@ -146,6 +144,6 @@ def test_timestamp_is_iso8601_utc(tmp_path):
     # Must end with +00:00 (UTC) per datetime.isoformat() with utc timezone
     assert ts.endswith("+00:00")
     # Must be parseable as ISO 8601
-    from datetime import datetime, timezone
+    from datetime import datetime
     parsed = datetime.fromisoformat(ts)
     assert parsed.tzinfo is not None

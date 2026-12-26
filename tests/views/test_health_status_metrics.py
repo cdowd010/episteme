@@ -8,7 +8,6 @@ Coverage:
 """
 from __future__ import annotations
 
-import pytest
 
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.model import (

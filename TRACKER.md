@@ -43,7 +43,7 @@ These are execution constraints. Work that violates them should be rejected.
 - [x] `model.py` -- 14 entity dataclasses: Hypothesis, Assumption, Prediction, Observation, Experiment, Analysis, Parameter, Objective, Discovery, DeadEnd, IndependenceGroup, PairwiseSeparation, Review, Acceptance
 - [x] `graph.py` -- EpistemicGraph aggregate root, copy-on-write, queries, and the same `register`, `update`, `transition` and `remove` for every kind of record, bidirectional backlink maintenance included
 - [x] `_rules.py` -- what holds for one kind of record only, when it is registered or changed
-- [x] `invariants.py`, `_invariants_adjudication.py` -- 46 pure validator functions + validate_all + validate_prediction_transition
+- [x] `invariants.py`, `_invariants_adjudication.py` -- 46 pure validator functions + validate_all
 - [x] `errors.py` -- EpistemicError, DuplicateIdError, BrokenReferenceError, CycleError, InvariantViolation, TransactionConflictError
 - [x] `codec.py` -- introspection-based serialization, strict about unknown fields and wrong values
 - [x] `evidence.py` -- content hashes of cited evidence, parameter values a result was computed with
@@ -58,7 +58,6 @@ These are execution constraints. Work that violates them should be rejected.
 - [x] `tests/epistemic/test_graph.py` -- register/update/remove round-trips for all entity types, transitions, backlinks, cycle detection, broken refs, duplicate IDs
 - [x] `tests/epistemic/test_invariants.py` -- one or more tests for each validator
 - [x] `tests/epistemic/test_codec.py`, `test_evidence.py`, `test_graph_integrity.py`
-- [x] `tests/controlplane/test_check.py`
 
 ---
 
@@ -88,7 +87,7 @@ These are execution constraints. Work that violates them should be rejected.
 - [x] `Gateway.get / list / query / describe / validate`
 - [x] `Gateway.adopt / rebase / restore` -- for the persistence layer
 - [x] `controlplane/schema.py` -- descriptions of resources, derived from the model
-- [x] `controlplane/check.py` -- `check_refs()` and `check_stale()`
+- [x] `controlplane/check.py` -- `check_refs()`: every link leads somewhere, both ends of it are on record, and nothing rests on itself
 - [x] `validate_project()` -- link integrity, all invariants, and any extra validators
 - [x] `build_gateway(graph, *, payload_validator, transaction_log, agent_id)` -- instantiate `DomainValidator`, construct and return `Gateway`
 

@@ -186,7 +186,7 @@ def test_transition_rejects_confirmed_without_observed_measured(base_graph):
     """MEASURED regime requires observed value before adjudication."""
     # P-001 is MEASURED with observed=None
     with pytest.raises(InvariantViolation, match="MEASURED"):
-        base_graph.transition("prediction", 
+        base_graph.transition("prediction",
             PredictionId("P-001"), PredictionStatus.CONFIRMED
         )
 
@@ -194,7 +194,7 @@ def test_transition_rejects_confirmed_without_observed_measured(base_graph):
 def test_transition_rejects_stressed_without_observed_measured(base_graph):
     """MEASURED regime requires observed value before STRESSED too."""
     with pytest.raises(InvariantViolation, match="MEASURED"):
-        base_graph.transition("prediction", 
+        base_graph.transition("prediction",
             PredictionId("P-001"), PredictionStatus.STRESSED
         )
 
@@ -202,7 +202,7 @@ def test_transition_rejects_stressed_without_observed_measured(base_graph):
 def test_transition_rejects_refuted_without_observed_measured(base_graph):
     """MEASURED regime requires observed value before REFUTED too."""
     with pytest.raises(InvariantViolation, match="MEASURED"):
-        base_graph.transition("prediction", 
+        base_graph.transition("prediction",
             PredictionId("P-001"), PredictionStatus.REFUTED
         )
 
@@ -218,7 +218,7 @@ def test_transition_rejects_confirmed_without_observed_bound(base_graph):
     )
     graph = base_graph.register(bound_pred)
     with pytest.raises(InvariantViolation, match="BOUND_ONLY"):
-        graph.transition("prediction", 
+        graph.transition("prediction",
             PredictionId("P-BOUND"), PredictionStatus.CONFIRMED
         )
 
@@ -234,7 +234,7 @@ def test_transition_allows_confirmed_with_observed(base_graph):
         hypothesis_ids={HypothesisId("C-001")},
     )
     graph = base_graph.register(observed_pred)
-    graph = graph.transition("prediction", 
+    graph = graph.transition("prediction",
         PredictionId("P-OBS"), PredictionStatus.CONFIRMED
     )
     assert graph.predictions[PredictionId("P-OBS")].status == PredictionStatus.CONFIRMED
@@ -242,7 +242,7 @@ def test_transition_allows_confirmed_with_observed(base_graph):
 
 def test_transition_allows_pending_without_observed(base_graph):
     """Non-adjudicated transitions should not require observed values."""
-    graph = base_graph.transition("prediction", 
+    graph = base_graph.transition("prediction",
         PredictionId("P-001"), PredictionStatus.NOT_YET_TESTABLE
     )
     assert graph.predictions[PredictionId("P-001")].status == PredictionStatus.NOT_YET_TESTABLE
@@ -258,7 +258,7 @@ def test_transition_allows_unmeasured_adjudication(base_graph):
         hypothesis_ids={HypothesisId("C-001")},
     )
     graph = base_graph.register(unmeasured)
-    graph = graph.transition("prediction", 
+    graph = graph.transition("prediction",
         PredictionId("P-UNM"), PredictionStatus.CONFIRMED
     )
     assert graph.predictions[PredictionId("P-UNM")].status == PredictionStatus.CONFIRMED
@@ -269,32 +269,32 @@ def test_transition_allows_unmeasured_adjudication(base_graph):
 
 def test_prediction_superseded_is_terminal(base_graph):
     """SUPERSEDED predictions cannot be re-transitioned."""
-    graph = base_graph.transition("prediction", 
+    graph = base_graph.transition("prediction",
         PredictionId("P-001"), PredictionStatus.SUPERSEDED
     )
     with pytest.raises(InvariantViolation, match="Cannot transition"):
-        graph.transition("prediction", 
+        graph.transition("prediction",
             PredictionId("P-001"), PredictionStatus.PENDING
         )
 
 
 def test_hypothesis_retracted_is_terminal(base_graph):
     """RETRACTED hypotheses cannot be re-transitioned."""
-    graph = base_graph.transition("hypothesis", 
+    graph = base_graph.transition("hypothesis",
         HypothesisId("C-001"), HypothesisStatus.RETRACTED
     )
     with pytest.raises(InvariantViolation, match="Cannot transition"):
-        graph.transition("hypothesis", 
+        graph.transition("hypothesis",
             HypothesisId("C-001"), HypothesisStatus.ACTIVE
         )
 
 
 def test_hypothesis_deferred_can_resume(base_graph):
     """DEFERRED hypotheses can transition back to ACTIVE."""
-    graph = base_graph.transition("hypothesis", 
+    graph = base_graph.transition("hypothesis",
         HypothesisId("C-001"), HypothesisStatus.DEFERRED
     )
-    graph = graph.transition("hypothesis", 
+    graph = graph.transition("hypothesis",
         HypothesisId("C-001"), HypothesisStatus.ACTIVE
     )
     assert graph.hypotheses[HypothesisId("C-001")].status == HypothesisStatus.ACTIVE
@@ -302,11 +302,11 @@ def test_hypothesis_deferred_can_resume(base_graph):
 
 def test_objective_achieved_is_terminal(base_graph):
     """ACHIEVED objectives cannot be re-transitioned."""
-    graph = base_graph.transition("objective", 
+    graph = base_graph.transition("objective",
         ObjectiveId("T-001"), ObjectiveStatus.ACHIEVED
     )
     with pytest.raises(InvariantViolation, match="Cannot transition"):
-        graph.transition("objective", 
+        graph.transition("objective",
             ObjectiveId("T-001"), ObjectiveStatus.ACTIVE
         )
 
@@ -322,10 +322,10 @@ def test_refuted_can_retest(base_graph):
         hypothesis_ids={HypothesisId("C-001")},
     )
     graph = base_graph.register(observed_pred)
-    graph = graph.transition("prediction", 
+    graph = graph.transition("prediction",
         PredictionId("P-OBS2"), PredictionStatus.REFUTED
     )
-    graph = graph.transition("prediction", 
+    graph = graph.transition("prediction",
         PredictionId("P-OBS2"), PredictionStatus.PENDING
     )
     assert graph.predictions[PredictionId("P-OBS2")].status == PredictionStatus.PENDING
@@ -364,7 +364,7 @@ def test_register_with_supersedes_validates_ref(base_graph):
 
 def test_supersedes_already_superseded_is_noop(base_graph):
     """If predecessor is already SUPERSEDED, auto-transition doesn't fail."""
-    graph = base_graph.transition("prediction", 
+    graph = base_graph.transition("prediction",
         PredictionId("P-001"), PredictionStatus.SUPERSEDED
     )
     successor = Prediction(
@@ -388,7 +388,7 @@ def test_assumption_default_status_is_active(base_graph):
 
 def test_transition_assumption_active_to_questioned(base_graph):
     """Assumptions can be questioned."""
-    graph = base_graph.transition("assumption", 
+    graph = base_graph.transition("assumption",
         AssumptionId("A-001"), AssumptionStatus.QUESTIONED
     )
     assert graph.assumptions[AssumptionId("A-001")].status == AssumptionStatus.QUESTIONED
@@ -396,10 +396,10 @@ def test_transition_assumption_active_to_questioned(base_graph):
 
 def test_transition_assumption_questioned_to_falsified(base_graph):
     """Questioned assumptions can be falsified."""
-    graph = base_graph.transition("assumption", 
+    graph = base_graph.transition("assumption",
         AssumptionId("A-001"), AssumptionStatus.QUESTIONED
     )
-    graph = graph.transition("assumption", 
+    graph = graph.transition("assumption",
         AssumptionId("A-001"), AssumptionStatus.FALSIFIED
     )
     assert graph.assumptions[AssumptionId("A-001")].status == AssumptionStatus.FALSIFIED
@@ -407,21 +407,21 @@ def test_transition_assumption_questioned_to_falsified(base_graph):
 
 def test_transition_assumption_falsified_is_terminal(base_graph):
     """FALSIFIED assumptions cannot be re-transitioned."""
-    graph = base_graph.transition("assumption", 
+    graph = base_graph.transition("assumption",
         AssumptionId("A-001"), AssumptionStatus.FALSIFIED
     )
     with pytest.raises(InvariantViolation, match="Cannot transition"):
-        graph.transition("assumption", 
+        graph.transition("assumption",
             AssumptionId("A-001"), AssumptionStatus.ACTIVE
         )
 
 
 def test_transition_assumption_questioned_can_resolve(base_graph):
     """A questioned assumption can return to ACTIVE if doubt is resolved."""
-    graph = base_graph.transition("assumption", 
+    graph = base_graph.transition("assumption",
         AssumptionId("A-001"), AssumptionStatus.QUESTIONED
     )
-    graph = graph.transition("assumption", 
+    graph = graph.transition("assumption",
         AssumptionId("A-001"), AssumptionStatus.ACTIVE
     )
     assert graph.assumptions[AssumptionId("A-001")].status == AssumptionStatus.ACTIVE
@@ -454,18 +454,18 @@ def test_adjudication_rationale_stored(base_graph):
 
 def test_observation_retracted_is_terminal(base_graph):
     """RETRACTED observations cannot be re-transitioned."""
-    graph = base_graph.transition("observation", 
+    graph = base_graph.transition("observation",
         ObservationId("OBS-001"), ObservationStatus.RETRACTED
     )
     with pytest.raises(InvariantViolation, match="Cannot transition"):
-        graph.transition("observation", 
+        graph.transition("observation",
             ObservationId("OBS-001"), ObservationStatus.PRELIMINARY
         )
 
 
 def test_observation_validated_to_disputed(base_graph):
     """VALIDATED observations can transition to DISPUTED."""
-    graph = base_graph.transition("observation", 
+    graph = base_graph.transition("observation",
         ObservationId("OBS-002"), ObservationStatus.DISPUTED
     )
     assert graph.observations[ObservationId("OBS-002")].status == ObservationStatus.DISPUTED
@@ -473,10 +473,10 @@ def test_observation_validated_to_disputed(base_graph):
 
 def test_observation_disputed_to_validated(base_graph):
     """DISPUTED observations can transition back to VALIDATED (dispute resolved)."""
-    graph = base_graph.transition("observation", 
+    graph = base_graph.transition("observation",
         ObservationId("OBS-001"), ObservationStatus.DISPUTED
     )
-    graph = graph.transition("observation", 
+    graph = graph.transition("observation",
         ObservationId("OBS-001"), ObservationStatus.VALIDATED
     )
     assert graph.observations[ObservationId("OBS-001")].status == ObservationStatus.VALIDATED
@@ -598,7 +598,7 @@ def test_objective_related_observations_rejects_missing_ref(base_graph):
 def test_update_objective_validates_related_observations(base_graph):
     """Updating an objective validates related_observations refs."""
     from episteme.epistemic.errors import BrokenReferenceError
-    from episteme.epistemic.model import Objective, ObjectiveId, ObjectiveKind
+    from episteme.epistemic.model import Objective, ObjectiveId
 
     obj = base_graph.objectives[ObjectiveId("T-001")]
     updated = Objective(
@@ -651,7 +651,6 @@ def test_register_experiment_rejects_duplicate(base_graph):
     """Registering an experiment with a duplicate ID raises DuplicateIdError."""
     from episteme.epistemic.errors import DuplicateIdError
     from episteme.epistemic.model import Experiment, ExperimentId
-    from episteme.epistemic.types import ExperimentStatus
 
     exp = Experiment(id=ExperimentId("EXP-001"), title="First")
     graph = base_graph.register(exp)
@@ -693,7 +692,6 @@ def test_register_experiment_rejects_broken_assumption_ref(base_graph):
 def test_register_experiment_observations_backlink_starts_empty(base_graph):
     """Experiment.observations backlink is always reset to empty on registration."""
     from episteme.epistemic.model import Experiment, ExperimentId
-    from episteme.epistemic.types import ExperimentStatus
 
     exp = Experiment(
         id=ExperimentId("EXP-001"),
@@ -709,7 +707,6 @@ def test_observation_with_experiment_populates_backlink(base_graph):
     """Registering an Observation with experiment= populates Experiment.observations."""
     from datetime import date
     from episteme.epistemic.model import Experiment, ExperimentId
-    from episteme.epistemic.types import ExperimentStatus
 
     graph = base_graph.register(
         Experiment(id=ExperimentId("EXP-001"), title="Yield run")

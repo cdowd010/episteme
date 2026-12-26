@@ -1,15 +1,13 @@
-"""Read-only structural diagnostics.
+"""Whether every link in the graph holds, at both ends.
 
 Pure functions that inspect the epistemic graph and return findings without
-mutating state or performing I/O. Managed-prose operations (which carry
-a filesystem collaborator) live in ``prose.py``.
+mutating state or performing I/O.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 
 from ..epistemic.codec import COLLECTIONS, ENTITY_TYPES, reference_fields
-from ..epistemic.invariants import validate_stale_analyses
 from ..epistemic.links import BACKLINKS
 from ..epistemic.ports import GraphReader
 from ..epistemic.types import Finding, Severity
@@ -33,20 +31,26 @@ def check_refs(graph: GraphReader) -> list[Finding]:
     Returns:
         list[Finding]: One CRITICAL finding per broken link.
     """
-    findings: list[Finding] = []
+    return [*_leading_nowhere(graph), *_one_way(graph), *_circular(graph)]
 
+
+def _leading_nowhere(graph: GraphReader) -> Iterator[Finding]:
+    """Yield a finding for each link to something that does not exist."""
     for resource in ENTITY_TYPES:
         collection = COLLECTIONS[resource]
         for field, target in reference_fields(resource).items():
             known = getattr(graph, COLLECTIONS[target])
             for identifier, entity in getattr(graph, collection).items():
                 for ref in sorted(_ids(getattr(entity, field)) - known.keys()):
-                    findings.append(Finding(
+                    yield Finding(
                         Severity.CRITICAL,
                         f"{collection}/{identifier}",
                         f"{field} references {target} {ref!r}, which does not exist",
-                    ))
+                    )
 
+
+def _one_way(graph: GraphReader) -> Iterator[Finding]:
+    """Yield a finding for each two-way link that is on record at one end only."""
     for owner, forward, target, backward in BACKLINKS:
         owner_attr = COLLECTIONS[owner]
         target_attr = COLLECTIONS[target]
@@ -60,63 +64,29 @@ def check_refs(graph: GraphReader) -> list[Finding]:
             for oid in _ids(getattr(entity, backward)) if oid in owners
         }
         for oid, tid in sorted(forward_links - backward_links):
-            findings.append(Finding(
+            yield Finding(
                 Severity.CRITICAL,
                 f"{target_attr}/{tid}",
                 f"{backward} is missing {oid!r}, whose {forward} links here",
-            ))
+            )
         for oid, tid in sorted(backward_links - forward_links):
-            findings.append(Finding(
+            yield Finding(
                 Severity.CRITICAL,
                 f"{target_attr}/{tid}",
                 f"{backward} lists {oid!r}, whose {forward} does not link here",
-            ))
+            )
 
+
+def _circular(graph: GraphReader) -> Iterator[Finding]:
+    """Yield a finding for everything that rests on itself."""
     for resource in ("hypothesis", "assumption"):
         collection = COLLECTIONS[resource]
         for identifier in _in_a_circle(getattr(graph, collection)):
-            findings.append(Finding(
+            yield Finding(
                 Severity.CRITICAL,
                 f"{collection}/{identifier}",
                 "depends_on leads back to itself: circular reasoning",
-            ))
-
-    return findings
-
-
-def check_stale(graph: GraphReader) -> list[Finding]:
-    """Identify analyses that should be reviewed after parameter changes.
-
-    Reports every analysis whose recorded result predates a change in a
-    parameter it uses, naming the downstream predictions. These findings are
-    also part of full validation.
-
-    Additionally reports analyses that have never been run but depend on a
-    parameter with a recorded modification date.
-
-    Args:
-        graph: The epistemic graph to check.
-
-    Returns:
-        list[Finding]: WARNING findings for stale analyses and their
-            downstream predictions.
-    """
-    findings = validate_stale_analyses(graph)
-    for anid, analysis in graph.analyses.items():
-        if analysis.last_result is not None or analysis.last_result_date is not None:
-            continue
-        modified = sorted(
-            pid for pid in analysis.uses_parameters
-            if pid in graph.parameters and graph.parameters[pid].last_modified is not None
-        )
-        if modified:
-            findings.append(Finding(
-                Severity.WARNING,
-                f"analyses/{anid}",
-                f"Analysis {anid} has never been run but depends on "
-                f"parameter(s) {modified} with recorded modifications",
-            ))
-    return findings
+            )
 
 
 def _in_a_circle(entities: Mapping[str, object]) -> list[str]:
@@ -145,4 +115,4 @@ def _ids(value: object) -> set[str]:
     return set(value)
 
 
-__all__ = ["BACKLINKS", "check_refs", "check_stale"]
+__all__ = ["check_refs"]

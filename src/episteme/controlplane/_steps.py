@@ -11,7 +11,8 @@ from dataclasses import dataclass, fields, replace
 from datetime import date
 from pathlib import PurePosixPath
 
-from ._gateway_catalog import RESOURCE_SPECS, ResourceSpec, spec_of
+from ._claims import asked_by_verdict, became_of, read_claim, read_off_evidence
+from ._gateway_catalog import ResourceSpec, spec_of
 from ._gateway_results import Mutation, Rejected
 from ._reading import require_entity
 from .agent_rules import RESULT_ALONE, objection
@@ -26,15 +27,14 @@ from ..epistemic.codec import (
     status_enum_type,
     wrap_lone_items,
 )
-from ..epistemic.criteria import describe_predicted, observed_in, read_predicted
+from ..epistemic.criteria import describe_predicted
 from ..epistemic.errors import EpistemicError
-from ..epistemic.evidence import ADJUDICATED
 from ..epistemic.links import outgoing
-from ..epistemic.model import Prediction, Review
+from ..epistemic.model import Review
 from ..epistemic.naming import new_id
 from ..epistemic.ports import EpistemicGraphPort, FileVersions, GraphReader, PayloadValidator
-from ..epistemic.reviews import TARGETS, awaiting_review, parties, reviews_of
-from ..epistemic.types import MeasurementRegime, PredictionStatus, Severity, TRANSITIONS
+from ..epistemic.reviews import TARGETS, parties, reviews_of
+from ..epistemic.types import Severity, TRANSITIONS
 
 _NO_FIELD = object()
 
@@ -203,7 +203,7 @@ class Stepper:
             mutation = replace(mutation, payload={**mutation.payload, **today})
         note = None
         if resource == "prediction":
-            read, note = _read_prediction(mutation.payload, {})
+            read, note = read_claim(mutation.payload, {})
             mutation = replace(mutation, payload=read)
         self._require_valid_payload(resource, mutation.payload)
         entity = self._build(resource, mutation.payload)
@@ -234,7 +234,7 @@ class Stepper:
         current = entity_to_dict(entity)
         notes: list[str | None] = []
         if resource == "prediction":
-            changes, read = _read_prediction(changes, current)
+            changes, read = read_claim(changes, current)
             notes.append(read)
             mutation = replace(mutation, payload=changes)
         self._require_valid_payload(resource, changes, partial=True)
@@ -248,7 +248,7 @@ class Stepper:
                 changes[date_field] = date.today().isoformat()
         updated = self._build(resource, {**current, **changes})
         if resource == "prediction" and "adjudication_rationale" in changes:
-            found = _observed_in(graph, updated)
+            found = read_off_evidence(graph, updated)
             if found:
                 changes.update(found)
                 mutation = replace(mutation, payload=changes)
@@ -260,7 +260,7 @@ class Stepper:
             updated.replied_by = self._agent_id if changes["reply"] else None
         after = graph.update(updated)
         if resource == "prediction" and entity.status != updated.status:
-            notes.extend(_after_deciding(after, updated))
+            notes.extend(asked_by_verdict(after, updated))
         return self._made_step(
             graph, mutation, after,
             operation=f"update_{resource}",
@@ -360,34 +360,20 @@ class Stepper:
                 f"can be reviewed, not {resource!r}"
             )
         entity = require_entity(graph, resource, identifier)
-        agrees = mutation.payload.get("agrees")
-        if not isinstance(agrees, bool):
-            raise Rejected("Say whether you agree: 'agrees' is true or false")
-        if not self._agent_id:
-            raise Rejected("A review needs the name of whoever gives it (--by NAME, or agent_id)")
-        note = str(mutation.payload.get("note") or "").strip() or None
-        if note is None and self._agent_rules:
-            raise Rejected(f"Say why you {'agree' if agrees else 'disagree'}: give a note")
-
+        agrees, note = self._read_review(mutation)
         # Someone's review of what they reviewed before takes the place of the earlier one.
-        mine = next((
+        earlier = next((
             review for review in reviews_of(graph, resource, identifier)
             if review.id and review.by == self._agent_id
             and (resource != "prediction" or review.verdict_status == entity.status.value)
         ), None)
-        rid = mine.id if mine else mutation.payload.get("id")
-        if rid is None:
-            rid = f"{RESOURCE_SPECS['review'].id_prefix}-{identifier}"
-            if rid in graph.reviews:
-                rid = new_id(rid, "", graph.reviews.__contains__)
-            self._named.add(f"review/{rid}")
-        review = Review(
+        rid = earlier.id if earlier else self._review_id(graph, mutation)
+        reviewed = (graph.remove("review", rid) if earlier else graph).register(Review(
             id=rid, agrees=agrees, note=note, found=mutation.payload.get("found"),
             by=self._agent_id, date=date.today(),
-            reply=mine and mine.reply, replied_by=mine and mine.replied_by,
+            reply=earlier and earlier.reply, replied_by=earlier and earlier.replied_by,
             **{resource: entity.id},
-        )
-        reviewed = (graph.remove("review", rid) if mine else graph).register(review)
+        ))
         if resource == "prediction" and self._agent_id in parties(graph, entity):
             raise Rejected(
                 f"{self._agent_id!r} decided {identifier} or recorded evidence it rests on: "
@@ -409,6 +395,33 @@ class Stepper:
             message=f"{'Agreed with' if agrees else 'Objected to'} {what}",
         )
 
+    def _read_review(self, mutation: Mutation) -> tuple[bool, str | None]:
+        """Return whether a review agrees, and why.
+
+        Raises:
+            Rejected: If it leaves out something that it has to say.
+        """
+        agrees = mutation.payload.get("agrees")
+        if not isinstance(agrees, bool):
+            raise Rejected("Say whether you agree: 'agrees' is true or false")
+        if not self._agent_id:
+            raise Rejected("A review needs the name of whoever gives it (--by NAME, or agent_id)")
+        note = str(mutation.payload.get("note") or "").strip() or None
+        if note is None and self._agent_rules:
+            raise Rejected(f"Say why you {'agree' if agrees else 'disagree'}: give a note")
+        return agrees, note
+
+    def _review_id(self, graph: GraphReader, mutation: Mutation) -> str:
+        """Return the ID for a new review: the one given, or one that tells what it is of."""
+        given = mutation.payload.get("id")
+        if given is not None:
+            return given
+        rid = f"{spec_of('review').id_prefix}-{mutation.identifier}"
+        if rid in graph.reviews:
+            rid = new_id(rid, "", graph.reviews.__contains__)
+        self._named.add(f"review/{rid}")
+        return rid
+
     def _made_step(
         self,
         previous: EpistemicGraphPort,
@@ -424,10 +437,10 @@ class Stepper:
         """Assemble a step whose entity is still in the graph afterwards."""
         entity = entity_to_dict(require_entity(graph, mutation.resource, identifier))
         if mutation.resource == "prediction" and mutation.payload.get("supersedes"):
-            note = "; ".join(filter(None, (note, _replaced(previous, graph, entity["supersedes"]))))
+            note = "; ".join(filter(None, (note, became_of(previous, graph, entity["supersedes"]))))
         before = before or {}
         status = entity.get("status")
-        invalidating = RESOURCE_SPECS[mutation.resource].invalidating_statuses
+        invalidating = spec_of(mutation.resource).invalidating_statuses
         return Step(
             mutation=_settled(mutation, entity),
             before=before,
@@ -553,76 +566,6 @@ def _telling(resource: str, spec: ResourceSpec, payload: Mapping[str, object]) -
     return str(payload.get(spec.brief[0]) or "")
 
 
-def _read_prediction(
-    payload: Mapping[str, object], current: Mapping[str, object]
-) -> tuple[dict[str, object], str | None]:
-    """Put what a prediction claims into the form in which it is stored.
-
-    Text such as ``"< 0.03"`` becomes a range, and ``"0.15 ± 0.01"`` a number
-    with its uncertainty (see ``criteria.read_predicted``).
-
-    Returns:
-        tuple: The payload as it is to be applied, and a note on how the
-            claim was read, if there is anything to say.
-
-    Raises:
-        Rejected: If the claim is malformed, such as an empty range.
-    """
-    if "predicted" not in payload and "predicted_uncertainty" not in payload:
-        return dict(payload), None
-    value = payload["predicted"] if "predicted" in payload else current.get("predicted")
-    uncertainty = (
-        payload["predicted_uncertainty"] if "predicted_uncertainty" in payload
-        else current.get("predicted_uncertainty")
-    )
-    try:
-        reading = read_predicted(value, uncertainty)
-    except ValueError as exc:
-        raise Rejected(str(exc)) from exc
-    read = dict(payload)
-    if "predicted" in payload or reading.predicted != value:
-        read["predicted"] = reading.predicted
-    if "predicted_uncertainty" in payload or reading.uncertainty != uncertainty:
-        read["predicted_uncertainty"] = reading.uncertainty
-    return read, reading.note if "predicted" in payload else None
-
-
-def _observed_in(graph: GraphReader, prediction: Prediction) -> dict[str, object]:
-    """Return what a verdict leaves out that the evidence it cites says."""
-    if (
-        prediction.status not in ADJUDICATED
-        or prediction.measurement_regime != MeasurementRegime.MEASURED
-    ):
-        return {}
-    return {
-        name: serialize_value(value) for name, value in observed_in(graph, prediction).items()
-    }
-
-
-def _after_deciding(graph: GraphReader, prediction: Prediction) -> list[str]:
-    """Say what a verdict asks for.
-
-    That is a review by someone else and, if it is a refutation, a look at
-    what its hypotheses said would refute them.
-    """
-    asked = []
-    if prediction.status == PredictionStatus.REFUTED and prediction.hypothesis_ids:
-        found = (graph.hypotheses.get(hid) for hid in sorted(prediction.hypothesis_ids))
-        asked += [
-            f"{hypothesis.id} said this would refute it: {hypothesis.refutation_criteria!r}"
-            for hypothesis in found if hypothesis is not None and hypothesis.refutation_criteria
-        ]
-        rationale = prediction.adjudication_rationale
-        if not (rationale and rationale.fault):
-            asked.append(
-                "if what failed is not the hypothesis but the derivation or the test, say so with "
-                "`fault` in the adjudication_rationale"
-            )
-    if awaiting_review(graph, prediction) is not None:
-        asked.append("it awaits review by someone else")
-    return asked
-
-
 def _without_acceptances(
     graph: EpistemicGraphPort, resource: str, identifier: str
 ) -> EpistemicGraphPort:
@@ -656,14 +599,6 @@ def _settled(mutation: Mutation, entity: Mapping[str, object]) -> Mutation:
     else:
         return mutation
     return replace(mutation, payload=payload)
-
-
-def _replaced(before: GraphReader, after: GraphReader, pid: str) -> str:
-    """Say what became of a prediction that another one supersedes."""
-    was, now = (graph.predictions[pid].status.value for graph in (before, after))
-    if was == now:
-        return f"{pid} stays {now}: that verdict is final"
-    return f"{pid} was {was} and is {now} now"
 
 
 __all__ = ["Step", "Stepper", "result_mutation", "reviewable"]

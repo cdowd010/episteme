@@ -21,9 +21,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from episteme.client._client import EpistemeClient, connect
-from episteme.client._types import ClientResult, SaveConflictError
+from episteme.client._types import SaveConflictError
 from episteme.controlplane.factory import build_gateway
-from episteme.controlplane.gateway import GatewayResult
 from episteme.epistemic.errors import TransactionConflictError
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.model import (
@@ -44,10 +43,8 @@ from episteme.epistemic.model import (
     ObjectiveKind,
     ObjectiveStatus,
     Observation,
-    ObservationId,
     ObservationStatus,
     PairwiseSeparation,
-    PairwiseSeparationId,
     Parameter,
     ParameterId,
     Prediction,

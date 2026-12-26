@@ -8,7 +8,6 @@ import pytest
 
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.model import (
-    Analysis,
     AnalysisId,
     Assumption,
     AssumptionId,
@@ -21,14 +20,10 @@ from episteme.epistemic.model import (
     Observation,
     ObservationId,
     ObservationStatus,
-    Parameter,
-    ParameterId,
     Prediction,
     PredictionId,
     PredictionStatus,
-    Objective,
     ObjectiveId,
-    ObjectiveStatus,
 )
 from episteme.epistemic.types import (
     AssumptionStatus,
