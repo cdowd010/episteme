@@ -427,6 +427,8 @@ kernel and architecture already support this; these are additive extensions.
 - [x] `Review.found` -- what a reviewer got on checking for themselves. It is pointed out if the verdict goes by another value
 - [x] A verdict that awaits review is counted and listed, no longer a warning
 - [x] A storage setting that was changed by hand is refused if it leaves a record behind, instead of showing an empty project
+- [x] Everyone's Claude can have a name of its own, so that one can review the work of another
+- [x] What a newer version wrote is refused with a hint to update. An unknown kind of entry used to be lost on the next save
 
 ### Less to Read
 
@@ -435,6 +437,9 @@ kernel and architecture already support this; these are additive extensions.
 - [x] `describe` takes several kinds, and only names the fields that few entities need
 - [x] `evidence` lays out verdicts for a reviewer over MCP, several at once, as `episteme review` does for a person
 - [x] A reply to a batch says what several entries have in common once. What a record holds is never cut
+- [x] What `describe` says of each field is written for whoever fills it in, with values spelled the way they are accepted
+- [x] Over MCP, long replies come in parts that fit any client, `offset` goes on from there, and a misspelled parameter is refused
+- [x] A read-only server explains only what it offers
 - [x] Lists and search results fit a terminal of 80 columns
 - [x] `tests/test_architecture.py` -- who may import whom, as a test. `tests/stored/` -- a record written by 0.4, which has to open unchanged
 
@@ -503,8 +508,8 @@ Made in the December 2026 review, and since carried over to the architecture boo
 - **A prediction's claim can be checked**, and an agent's verdict has to agree with it.
   Text is read into a range or a number with its uncertainty, and the reply says how.
 - **A verdict decided alone waits for a review**, instead of only being flagged. Anyone
-  but whoever decided it or recorded its evidence may give one. People may review
-  several at once; agents one at a time, always with a reason.
+  but whoever decided it or recorded its evidence may give one. An agent always has
+  to say why.
 - **Outside a `with` block, every change is saved at once.** A forgotten `save()` used
   to lose work without a word.
 - **The MCP server does nothing in a folder without a project.** It used to start one

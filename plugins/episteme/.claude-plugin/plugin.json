@@ -6,5 +6,20 @@
   "homepage": "https://github.com/cdowd010/episteme",
   "repository": "https://github.com/cdowd010/episteme",
   "license": "Apache-2.0",
-  "keywords": ["research", "science", "hypotheses", "predictions", "reproducibility", "mcp"]
+  "keywords": [
+    "research",
+    "science",
+    "hypotheses",
+    "predictions",
+    "reproducibility",
+    "mcp"
+  ],
+  "userConfig": {
+    "agent_id": {
+      "type": "string",
+      "title": "Claude's name in the record",
+      "description": "Signs what Claude writes. If others work on the same record with their own Claude, give each its own name, such as claude-lab-2: only then can one review the work of another. Keep it once you have started, since a new name counts as someone else.",
+      "default": "claude"
+    }
+  }
 }

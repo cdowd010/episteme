@@ -4,7 +4,7 @@
       "command": "uvx",
       "args": [
         "--from", "episteme-research[mcp,postgres]",
-        "episteme-mcp", "--workspace", "${CLAUDE_PROJECT_DIR}", "--agent-id", "claude"
+        "episteme-mcp", "--workspace", "${CLAUDE_PROJECT_DIR}", "--agent-id", "${user_config.agent_id}"
       ]
     }
   }

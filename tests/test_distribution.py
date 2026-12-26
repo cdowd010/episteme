@@ -50,8 +50,14 @@ def test_the_plugin_runs_the_published_server_in_the_project():
     assert (name, server["command"]) == ("episteme", "uvx")
     assert server["args"] == [
         "--from", f"{PROJECT['name']}[mcp,postgres]",
-        "episteme-mcp", "--workspace", "${CLAUDE_PROJECT_DIR}", "--agent-id", "claude",
+        "episteme-mcp", "--workspace", "${CLAUDE_PROJECT_DIR}",
+        "--agent-id", "${user_config.agent_id}",
     ]
+
+
+def test_claude_has_a_name_in_the_record_that_everyone_can_choose():
+    asked = load(PLUGIN / ".claude-plugin" / "plugin.json")["userConfig"]
+    assert set(asked) == {"agent_id"} and asked["agent_id"]["default"] == "claude"
 
 
 def test_the_skill_says_when_it_applies_and_names_only_what_exists(tmp_path):

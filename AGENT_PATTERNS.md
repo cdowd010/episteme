@@ -15,6 +15,8 @@ claude plugin marketplace add cdowd010/episteme
 claude plugin install episteme@episteme
 ```
 
+Use one of the two: with both, Claude has every tool twice. Either way, what Claude writes is signed `claude`. If others work on the same record with their own Claude, give each its own name, because nobody can review their own work, and the same name counts as the same agent. The plugin takes the name when you install it (`--config agent_id=claude-lab-2`) or later with `/plugin configure episteme@episteme`. With a shared `.mcp.json`, set up your own with `claude mcp add --scope local episteme -- ...`, which takes its place on your computer. Keep a name once you have started: a new one counts as someone else.
+
 Any other client starts the server itself:
 
 ```bash
@@ -39,13 +41,13 @@ episteme-mcp --workspace path/to/project --agent-id researcher-1
 |---|---|
 | `describe`, `get`, `list`, `search`, `query`, `evidence`, `history`, `status`, `validate` | `register`, `record_run`, `review`, `set`, `transition`, `remove`, `apply` |
 
-An agent should start each session with `status`. First comes what concerns the agent itself (`for_you`): objections to its work, replies to its own, and what others did to what it has worked on since its last change. Then come what was found, the hypotheses and how their evidence stands, those that were dropped and why, open objections, what awaits evidence, a verdict or a review, the problems and the latest changes. `list` with that `section` has all of a list that `status` cuts short, and `since` tells everything that changed from a date or time on. In a folder without a project, every tool but `describe` says so, and nothing is written. Whether to start one there is for a person to decide, and `episteme init` does it.
+An agent should start each session with `status`. First comes what concerns the agent itself (`for_you`): objections to its work, replies to its own, and what others did to what it has worked on since its last change. Then come what was found, the hypotheses and how their evidence stands, those that were dropped and why, open objections, what awaits evidence, a verdict or a review, the problems and the latest changes. `list` with that `section` has all of a list that `status` cuts short, and `since` tells everything that changed from a date or time on. A call that was refused is marked as an error, and so is one with a parameter that the tool does not have. In a folder without a project, every tool but `describe` says so, and nothing is written. Whether to start one there is for a person to decide, and `episteme init` does it.
 
 Each call opens the graph, does one thing, and saves. Agents and people can work on the same project at the same time: changes to different things are combined, and changes to the same thing come back as a `conflict`, with nothing saved. So does a change that would replace something the agent has not seen, such as a note that a colleague wrote in the meantime. The reply shows what is there now, and the agent can decide again.
 
 `apply` takes several changes in one call. It saves those that are sound and says in `left_out` what was not, and why, so that one mistake does not hold up the rest: what an agent expects should be on record before it sees the result. With `together`, it saves all of them or none.
 
-Replies are kept short, because an agent has to read all of them. Fields without a value are left out, `list` says in short what each entity is about, and long lists come in parts. Nothing is out of reach: `get` has all that a record holds, word for word. `describe` takes several kinds at once, and only names the fields that few entities need.
+Replies are kept short, because an agent has to read all of them. Fields without a value are left out, `list` says in short what each entity is about, and long lists come in parts. A reply also ends before it gets too long for a client to show, and says which `offset` goes on from there. Nothing is out of reach: `get` has all that a record holds, word for word. `describe` takes several kinds at once, and only names the fields that few entities need.
 
 ### IDs
 
