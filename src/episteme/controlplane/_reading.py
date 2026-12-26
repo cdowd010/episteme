@@ -248,12 +248,11 @@ def news(
     if not known:
         return
     for entry in islice(log.latest(), _CAUGHT_UP):
-        if since is not None and str(entry["timestamp"]) < since:
+        own = entry.get("agent_id") == someone
+        if own and since is None:
             return
-        if entry.get("agent_id") == someone:
-            if since is None:
-                return
-            continue
+        if own or since is not None and str(entry["timestamp"]) < since:
+            continue    # one saved late is older than what it comes after
         resource, identifier = entry["resource_type"], entry["identifier"]
         entity = (
             getattr(graph, COLLECTIONS[resource]).get(identifier) if resource in COLLECTIONS else None

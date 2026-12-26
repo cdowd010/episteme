@@ -621,7 +621,8 @@ class Gateway:
         """Show what was changed, when, and by whom.
 
         Changes that were made before the log kept old and new values are
-        listed without them.
+        listed without them. They come in the order they were saved in, which
+        need not be the order they were made in.
 
         Args:
             identifier: Only changes that affected the entity with this ID.

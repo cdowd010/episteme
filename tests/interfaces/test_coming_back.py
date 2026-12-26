@@ -62,6 +62,17 @@ def test_it_starts_from_your_own_last_change_or_from_when_you_say(project):
         for_you(project, since="last week")
 
 
+def test_what_was_saved_late_does_not_hide_what_was_made_after_it(project):
+    with as_(project, "cy") as slow:
+        slow.register_hypothesis("H-9", "Made first, saved last")
+        before = datetime.now(timezone.utc).isoformat()
+        with as_(project, "ben") as ben:
+            ben.set_prediction("P-1", notes="Sampled weekly")
+    with as_(project, "ann") as ann:
+        assert [entry["id"] for entry in ann.gateway.history().data["items"]][:2] == ["H-9", "P-1"]
+    assert [line.id for line in for_you(project, since=before)] == ["P-1"]
+
+
 def test_an_objection_is_there_until_it_is_answered_and_the_answer_too(project):
     with as_(project, "ben") as ben:
         ben.review("H-1", agree=False, note="Says nothing about winter")
