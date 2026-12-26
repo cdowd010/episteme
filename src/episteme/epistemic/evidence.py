@@ -15,7 +15,7 @@ from math import isfinite
 from typing import TYPE_CHECKING
 
 from .codec import content_hash, serialize_value
-from .errors import BrokenReferenceError
+from .errors import BrokenReferenceError, InvariantViolation
 from .model import (
     AdjudicationRationale, Analysis, Assumption, Hypothesis, Observation, Parameter, Prediction,
 )
@@ -202,6 +202,24 @@ def evidence_changes(before: Observation, after: Observation) -> list[str]:
         name for name in _EVIDENTIAL_FIELDS[Observation]
         if content_hash(getattr(before, name)) != content_hash(getattr(after, name))
     ]
+
+
+def require_a_value(observation: Observation) -> None:
+    """Refuse an observation without a value, unless it is what a source says.
+
+    Raises:
+        InvariantViolation: Saying what is missing.
+    """
+    if observation.source_read is not None and not (observation.source or "").strip():
+        raise InvariantViolation(
+            f"{observation.id} says how far its source was read, but not what that is: "
+            f"give the source"
+        )
+    if observation.value is None and observation.source_read is None:
+        raise InvariantViolation(
+            f"{observation.id} needs a value. Only what someone else's work says can do without "
+            f"one: give that as source, and in source_read how far you read it"
+        )
 
 
 def prediction_terms(prediction: Prediction) -> dict[str, object]:

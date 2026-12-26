@@ -200,6 +200,13 @@ def describe_predicted(value: object, uncertainty: object = None) -> str:
     return shown if uncertainty is None else f"{shown} ± {_show(uncertainty)}"
 
 
+def describe_observed(observation: Observation) -> str:
+    """Say what an observation found, in the way people write it."""
+    if observation.value is None:
+        return "no value given"
+    return describe_predicted(observation.value, observation.uncertainty)
+
+
 def outcome(prediction: Prediction) -> Outcome | None:
     """Compare what a prediction says was observed with what it claimed (see ``compare``)."""
     return compare(prediction, prediction.observed, prediction.observed_uncertainty)
@@ -586,6 +593,7 @@ __all__ = [
     "as_range",
     "checkable",
     "compare",
+    "describe_observed",
     "describe_predicted",
     "divided",
     "found_again",

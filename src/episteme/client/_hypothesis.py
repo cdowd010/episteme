@@ -27,6 +27,7 @@ from ..epistemic.types import (
     MeasurementRegime,
     ObservationStatus,
     PredictionStatus,
+    SourceRead,
 )
 
 
@@ -315,7 +316,7 @@ class _EpistemeClientHypothesisHelpers:
         self,
         id: str | None,
         description: str,
-        value: object,
+        value: object = None,
         date: date | str | None = None,
         *,
         status: ObservationStatus | str = ObservationStatus.PRELIMINARY,
@@ -327,12 +328,17 @@ class _EpistemeClientHypothesisHelpers:
         related_hypotheses: Iterable[str] | None = None,
         related_assumptions: Iterable[str] | None = None,
         source: str | None = None,
+        source_read: SourceRead | str | None = None,
         notes: str | None = None,
         tags: Iterable[str] | None = None,
         recorded_by: str | None = None,
         dry_run: bool = False,
     ) -> ClientResult[Observation]:
-        """Register an empirical observation or measurement, made today unless dated."""
+        """Register an empirical observation or measurement, made today unless dated.
+
+        Something a paper says goes here too, with the paper as ``source`` and how
+        far you read it in ``source_read``. It needs no ``value`` if the paper gives none.
+        """
         return self.register(
             "observation",
             dry_run=dry_run,
@@ -349,6 +355,7 @@ class _EpistemeClientHypothesisHelpers:
             related_hypotheses=listed(related_hypotheses),
             related_assumptions=listed(related_assumptions),
             source=source,
+            source_read=source_read,
             notes=notes,
             tags=listed(tags),
             recorded_by=recorded_by,

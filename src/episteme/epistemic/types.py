@@ -437,6 +437,25 @@ class Fault(Enum):
     TEST = "test"
 
 
+class SourceRead(Enum):
+    """How far whoever recorded what a source says has read it.
+
+    FULL:
+        All of it.
+    PART:
+        The parts that matter here.
+    ABSTRACT:
+        No more than its abstract or a summary.
+    SECONDHAND:
+        Nothing of it, only what others say about it.
+    """
+
+    FULL = "full"
+    PART = "part"
+    ABSTRACT = "abstract"
+    SECONDHAND = "secondhand"
+
+
 class ReviewStatus(Enum):
     """Whether a review still says what the one who gave it thinks.
 

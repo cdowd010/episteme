@@ -16,7 +16,9 @@ from types import UnionType
 from typing import Any, Union, get_args, get_origin, get_type_hints
 
 from ._gateway_catalog import QUERY_SPECS, RESOURCE_SPECS
-from ..epistemic.codec import get_entity_class, reference_fields, serialize_value
+from ..epistemic.codec import (
+    get_entity_class, has_no_default, reference_fields, serialize_value,
+)
 from ..epistemic.types import (
     ASSUMPTION_TRANSITIONS,
     DEAD_END_TRANSITIONS,
@@ -109,7 +111,7 @@ def _describe_fields(
             info["default"] = "made from what it says. A short, telling one is better"
         elif "defaults_to" in f.metadata:
             info["default"] = f.metadata["defaults_to"]
-        elif f.name in required or (f.default is MISSING and f.default_factory is MISSING):
+        elif f.name in required or has_no_default(f):
             info["required"] = True
         elif f.default not in (MISSING, None):
             info["default"] = serialize_value(f.default)

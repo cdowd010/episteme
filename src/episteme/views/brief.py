@@ -13,7 +13,7 @@ from datetime import datetime
 import re
 
 from ..epistemic.codec import COLLECTIONS
-from ..epistemic.criteria import describe_predicted, outcome, outcomes
+from ..epistemic.criteria import describe_observed, describe_predicted, outcome, outcomes
 from ..epistemic.evidence import standing_observations
 from ..epistemic.model import Discovery, Hypothesis, Objective, Prediction
 from ..epistemic.overview import SETTLED, Overview, overview_of
@@ -293,7 +293,7 @@ def _awaiting_verdict(graph: EpistemicGraphPort, prediction: Prediction) -> Line
     """Say what the evidence on a pending prediction seems to say."""
     evidence = standing_observations(graph, prediction)
     seen = ", ".join(
-        f"{obs.id} {describe_predicted(obs.value, obs.uncertainty)}" for obs in evidence
+        f"{obs.id} {describe_observed(obs)}" for obs in evidence
     )
     detail = f"observed {seen}"
     if len(evidence) == 1:

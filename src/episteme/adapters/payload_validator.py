@@ -10,11 +10,12 @@ are the ``DomainValidator``'s responsibility.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import MISSING, fields
+from dataclasses import fields
 from difflib import get_close_matches
 
 from ..epistemic.codec import (
     get_entity_class,
+    has_no_default,
     is_transportable,
     managed_fields,
     serialize_value,
@@ -25,8 +26,8 @@ from ..epistemic.types import Finding, Severity
 class SchemaPayloadValidator:
     """``PayloadValidator`` that inspects dataclass field defaults.
 
-    A field is considered *required* when both ``field.default`` and
-    ``field.default_factory`` are ``MISSING``.  The validator reports one
+    A field is considered *required* when it has no default, unless its
+    metadata says that it may be empty.  The validator reports one
     ``CRITICAL`` finding per problem.
 
     An unknown ``resource`` key also produces a single ``CRITICAL`` finding
@@ -73,13 +74,15 @@ class SchemaPayloadValidator:
         managed = managed_fields(resource)
 
         for name, f in entity_fields.items():
-            if f.default is not MISSING or f.default_factory is not MISSING:  # type: ignore[misc]
+            if not has_no_default(f):
                 continue
+            can_do_without = f.metadata.get("may_be_empty")     # the graph says when
             if name not in payload:
-                if not partial:
+                if not partial and not can_do_without:
                     report(name, f"Required field {name!r} is missing from the payload")
             elif payload[name] is None:
-                report(name, f"Required field {name!r} cannot be empty")
+                if not can_do_without:
+                    report(name, f"Required field {name!r} cannot be empty")
             elif isinstance(payload[name], str) and not payload[name].strip():
                 report(name, f"Required field {name!r} cannot be blank")
 

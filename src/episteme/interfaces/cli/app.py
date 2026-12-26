@@ -499,6 +499,8 @@ def _print_verdict_for_review(console: Console, item: Verdict) -> None:
             + (f", by {line.recorded_by}" if line.recorded_by else "")
             + (", cited" if line.cited else ", NOT cited") + ")"
         )))
+        if line.source_read:
+            rows.append(("", f"from {line.source}, read: {line.source_read}"))
     for identifier, statement in item.hypotheses:
         rows.append(("follows from", f"{identifier}  {statement}"))
     for identifier, statement in item.on_trust:

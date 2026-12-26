@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from ..epistemic.codec import serialize_value
-from ..epistemic.criteria import Outcome, describe_predicted, outcome
+from ..epistemic.criteria import Outcome, describe_observed, describe_predicted, outcome
 from ..epistemic.evidence import (
     ADJUDICATED,
     cited_ids,
@@ -32,6 +32,8 @@ class EvidenceLine:
         status: Its status, e.g. ``"preliminary"``.
         recorded_by: Who recorded it.
         cited: Whether the verdict's rationale cites it.
+        source: Where it comes from.
+        source_read: How far that was read, if it is someone else's work.
     """
 
     id: str
@@ -40,6 +42,8 @@ class EvidenceLine:
     status: str
     recorded_by: str | None
     cited: bool
+    source: str | None = None
+    source_read: str | None = None
 
 
 @dataclass(frozen=True)
@@ -145,10 +149,12 @@ def lay_out(graph: EpistemicGraphPort, prediction: Prediction) -> Verdict:
             EvidenceLine(
                 id=obs.id,
                 description=obs.description,
-                value=describe_predicted(obs.value, obs.uncertainty),
+                value=describe_observed(obs),
                 status=obs.status.value,
                 recorded_by=obs.recorded_by,
                 cited=obs.id in cited,
+                source=obs.source,
+                source_read=obs.source_read.value if obs.source_read else None,
             )
             for oid in sorted(prediction.observations)
             if (obs := graph.observations.get(oid)) is not None

@@ -35,7 +35,7 @@ from ._layers import Layer
 from .codec import COLLECTIONS
 from .evidence import (
     ADJUDICATED, current_grounds, has_evidence, parameter_snapshot, pin_evidence,
-    prediction_terms,
+    prediction_terms, require_a_value,
 )
 from .links import CONDITIONED, RESTING_ON, forward_fields, ids, linkers
 from .reviews import TARGETS, target_of, verdict_hash
@@ -43,7 +43,6 @@ from .errors import (
     BrokenReferenceError,
     CycleError,
     DuplicateIdError,
-    EpistemicError,
     InvariantViolation,
 )
 from .types import (
@@ -1969,9 +1968,11 @@ class EpistemicGraph:
         Raises:
             DuplicateIdError: If ``observation.id`` already exists.
             BrokenReferenceError: If any referenced ID does not exist.
+            InvariantViolation: If it has no value, and is not what a source says.
         """
         if observation.id in self.observations:
             raise DuplicateIdError(f"Observation {observation.id} already exists")
+        require_a_value(observation)
         self._check_refs_exist(observation.predictions, self.predictions, "prediction")
         self._check_refs_exist(observation.related_hypotheses, self.hypotheses, "hypothesis")
         self._check_refs_exist(observation.related_assumptions, self.assumptions, "assumption")
@@ -2012,9 +2013,12 @@ class EpistemicGraph:
         Raises:
             BrokenReferenceError: If the observation does not exist or if
                 any referenced ID does not exist.
+            InvariantViolation: If the transition is not allowed, or it has no
+                value and is not what a source says.
         """
         if new_observation.id not in self.observations:
             raise BrokenReferenceError(f"Observation {new_observation.id} does not exist")
+        require_a_value(new_observation)
         self._check_status_change(self.observations[new_observation.id], new_observation, OBSERVATION_TRANSITIONS, "observation")
         old = self.observations[new_observation.id]
         self._check_refs_exist(new_observation.predictions, self.predictions, "prediction")
@@ -2508,15 +2512,3 @@ def _still_referenced(what: str, **owners: list[str]) -> BrokenReferenceError:
     return BrokenReferenceError(
         f"{what} is still referenced by {held}. Remove these links first, or keep it"
     )
-
-
-# Domain exceptions live in errors.py. Imported at the top of this module.
-# Re-exported here so that ``from episteme.epistemic.graph import <Error>``
-# continues to work for any caller that imports directly from this module.
-__all_errors__ = [
-    "BrokenReferenceError",
-    "CycleError",
-    "DuplicateIdError",
-    "EpistemicError",
-    "InvariantViolation",
-]

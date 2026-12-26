@@ -45,6 +45,7 @@ from .types import (
     ObjectiveStatus,
     ReviewId,
     ReviewStatus,
+    SourceRead,
 )
 
 BACKLINK = {"managed_by": "the graph, from the entities that link here"}
@@ -61,6 +62,11 @@ PAST = {"managed_by": "version 0.3. Reviews are records of their own now", "in_h
 
 TODAY = {"defaults_to": "today"}
 """Metadata of a date that is today's unless one is given."""
+
+UNLESS_READ = {
+    "may_be_empty": True, "defaults_to": "nothing, if `source_read` is given",
+}
+"""Metadata of a value that only what a source says can do without."""
 
 IF_GIVEN = {"if_given": True}
 """Metadata of a field that a record within an entity did not have at first.
@@ -872,7 +878,8 @@ class Observation:
         id: Unique identifier (e.g. ``"OBS-oxygen-august"``).
         description: What was observed, in human-readable prose.
         value: The observed/measured value (numeric, string, or
-            structured).
+            structured). Do not make one up for a source that gives none: say
+            in ``source_read`` how far you read it, and leave this out.
         date: When the observation was made or recorded. Today, unless given.
         status: Lifecycle state ``PRELIMINARY``, ``VALIDATED``,
             ``DISPUTED``, or ``RETRACTED``.
@@ -904,6 +911,9 @@ class Observation:
         recorded_by: Identity of the person or agent who registered this
             observation. Filled in from the session's ``agent_id``.
         source: Provenance string DOI, arXiv ID, URL, lab notebook ref.
+        source_read: How far that source was read, if this is what it says:
+            ``FULL``, ``PART``, ``ABSTRACT``, or ``SECONDHAND`` if it is only
+            known from others.
         notes: Free-form notes for the researcher.
         tags: Free-form labels for filtering, grouping, or cross-cutting
             concerns.
@@ -912,7 +922,7 @@ class Observation:
     """
     id: ObservationId
     description: str
-    value: Any
+    value: Any = field(metadata=UNLESS_READ)
     date: date = field(metadata=TODAY)
     status: ObservationStatus = ObservationStatus.PRELIMINARY
     uncertainty: Any = None
@@ -923,6 +933,7 @@ class Observation:
     related_hypotheses: set[HypothesisId] = field(default_factory=set)
     related_assumptions: set[AssumptionId] = field(default_factory=set)
     source: str | None = None
+    source_read: SourceRead | None = None
     notes: str | None = None
     tags: set[str] = field(default_factory=set)
     recorded_by: str | None = None

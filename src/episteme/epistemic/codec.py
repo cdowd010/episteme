@@ -12,7 +12,7 @@ It contains no I/O and no business rules.
 """
 from __future__ import annotations
 
-from dataclasses import MISSING, fields, is_dataclass
+from dataclasses import MISSING, Field, fields, is_dataclass
 from datetime import date, datetime
 from enum import Enum
 from functools import lru_cache
@@ -242,6 +242,11 @@ def normalize_payload(payload: Mapping[str, object]) -> dict[str, object]:
     return {str(key): serialize_value(value) for key, value in payload.items()}
 
 
+def has_no_default(field: Field) -> bool:
+    """Whether a dataclass field has to be given when making one."""
+    return field.default is MISSING and field.default_factory is MISSING
+
+
 def build_entity(resource: str, payload: Mapping[str, object]) -> object:
     """Construct a typed domain entity from a primitive payload mapping.
 
@@ -283,8 +288,10 @@ def _build_dataclass(cls: type, values: Mapping[str, object]) -> object:
     for name, f in known.items():
         value = values.get(name)
         if value is None:
-            if f.default is MISSING and f.default_factory is MISSING:
-                raise TypeError(f"{name}: a value is required")
+            if has_no_default(f):
+                if not f.metadata.get("may_be_empty"):
+                    raise TypeError(f"{name}: a value is required")
+                kwargs[name] = None
             continue
         try:
             kwargs[name] = _coerce_value(value, type_hints[name])

@@ -51,6 +51,7 @@ from .types import (
     EvidenceKind,
     ExperimentId,
     ExperimentStatus,
+    Fault,
     Finding,
     RefutationImpact,
     AssumptionSupportStatus,
@@ -69,6 +70,7 @@ from .types import (
     ObjectiveStatus,
     ReviewId,
     ReviewStatus,
+    SourceRead,
 )
 from .errors import (
     BrokenReferenceError,
@@ -89,6 +91,7 @@ __all__ = [
     "PredictionStatus", "DeadEndStatus", "HypothesisStatus", "ObjectiveStatus", "ObjectiveKind", "DiscoveryStatus",
     "ObservationStatus", "ExperimentStatus", "Criticality", "AssumptionStatus",
     "AssumptionType", "HypothesisType", "HypothesisCategory", "ReviewStatus",
+    "Fault", "SourceRead",
     "RefutationImpact", "AssumptionSupportStatus", "ParameterImpact",
     # model
     "Hypothesis", "Assumption", "Prediction", "Objective", "IndependenceGroup",
