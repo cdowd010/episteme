@@ -440,19 +440,23 @@ class _EpistemeClientCore:
         *,
         agree: bool,
         note: str | None = None,
+        found: object = None,
         resource: str | None = None,
         dry_run: bool = False,
     ) -> ClientResult[Review]:
-        """Say what you make of someone else's verdict, or object to a hypothesis or assumption.
+        """Say what you make of someone else's verdict, or object to something else.
 
         Needs the session's ``agent_id``, which must not be that of whoever
         decided the verdict or recorded the evidence it cites. A note is
-        required to disagree, and for agents also to agree. A review of a
-        verdict no longer counts once that changes. ``resource`` is only
-        needed if the ID stands for two things.
+        required to disagree, and for agents also to agree. If you checked it
+        yourself, give the value you ``found``. A review of a verdict no longer
+        counts once that changes. Hypotheses, assumptions and discoveries can
+        only be objected to. ``resource`` is only needed if the ID stands for
+        two things.
         """
         result = self._invoke_gateway(
-            self._gateway.review, identifier, agree, note, resource=resource, dry_run=dry_run
+            self._gateway.review, identifier, agree, note, found=found, resource=resource,
+            dry_run=dry_run,
         )
         return self._handle_resource_result("review", result)
 

@@ -244,6 +244,26 @@ def compare(prediction: Prediction, observed: object, uncertainty: object) -> Ou
     )
 
 
+def found_again(prediction: Prediction, found: object) -> bool | None:
+    """Whether someone who checked a prediction got what its verdict goes by.
+
+    Args:
+        prediction: The prediction, with ``observed``.
+        found: What they got. It is taken to be as uncertain as ``observed``.
+
+    Returns:
+        bool | None: Whether the two agree, but for rounding. ``None`` if they
+            cannot be compared.
+    """
+    if isinstance(found, bool) and isinstance(prediction.observed, bool):
+        return found == prediction.observed
+    value, observed = as_number(found), as_number(prediction.observed)
+    if value is None or observed is None:
+        return None
+    spread = as_number(prediction.observed_uncertainty) or 0.0
+    return abs(value - observed) <= max(_slack(found, observed), NEAR * hypot(spread, spread))
+
+
 def outcomes(graph: EpistemicGraphPort, prediction: Prediction) -> dict[str, Outcome]:
     """Return what each observation on a prediction says of it, taken by itself.
 
@@ -568,6 +588,7 @@ __all__ = [
     "compare",
     "describe_predicted",
     "divided",
+    "found_again",
     "observed_conflict",
     "observed_in",
     "outcome",

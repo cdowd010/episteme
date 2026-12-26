@@ -11,13 +11,15 @@ from __future__ import annotations
 
 from . import links
 from .criteria import (
-    FAR, NEAR, checkable, describe_predicted, divided, observed_conflict, outcome, outcomes,
+    FAR, NEAR, checkable, compare, describe_predicted, divided, found_again, observed_conflict,
+    outcome, outcomes,
 )
 from .evidence import (
     ADJUDICATED, SETTLED, changed_terms, cited_ids, standing_observations, tests_decided,
 )
 from .model import Observation, Prediction
 from .ports import EpistemicGraphPort
+from .reviews import counts, reviews_of
 from .scope import Scope, each, reads
 from .types import (
     AssumptionStatus,
@@ -92,6 +94,41 @@ def validate_observed_against_observations(graph: EpistemicGraphPort, only: Scop
         for pid, pred in each(graph, "prediction", only)
         if (conflict := observed_conflict(graph, pred)) is not None
     ]
+
+
+@reads(prediction=("~prediction",))
+def validate_what_reviewers_found(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+    """Flag reviews that agree with a verdict, but not with the value it goes by.
+
+    A reviewer who gets another number and agrees all the same has found
+    something out that is easily lost in the note.
+
+    Severity: WARNING if the verdict would not hold for what they found. INFO
+    if it would.
+
+    Args:
+        graph: The epistemic graph to validate.
+        only: Only these records, or ``None`` for all of them (see ``scope.each``).
+
+    Returns:
+        list[Finding]: One per such review of a verdict as it is now.
+    """
+    findings: list[Finding] = []
+    for pid, pred in each(graph, "prediction", only):
+        for review in reviews_of(graph, "prediction", pid):
+            if not review.agrees or review.found is None or not counts(pred, review):
+                continue
+            theirs = compare(pred, review.found, pred.observed_uncertainty)
+            fails = theirs is not None and theirs.met is (pred.status == PredictionStatus.REFUTED)
+            if fails or found_again(pred, review.found) is False:
+                findings.append(Finding(
+                    Severity.WARNING if fails else Severity.INFO,
+                    f"predictions/{pid}",
+                    f"{review.by or 'Someone'} agrees that it is {pred.status.value}, but found "
+                    f"{_brief(review.found)}, not {_brief(pred.observed)} ({review.id})"
+                    + (f": {theirs.text}" if fails else ""),
+                ))
+    return findings
 
 
 @reads(prediction=(
@@ -517,6 +554,7 @@ def _brief(value: object, longest: int = 60) -> str:
 VALIDATORS = (
     validate_verdict_against_numbers,
     validate_observed_against_observations,
+    validate_what_reviewers_found,
     validate_refutation_consequences,
     validate_reworded_hypotheses,
     validate_refuted_assumption_tests,

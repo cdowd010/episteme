@@ -662,6 +662,22 @@ def test_an_objection_is_answered_and_withdrawn(verdicts):
     assert "objects" not in run("validate", workspace=verdicts).output
 
 
+def test_a_reviewer_says_what_they_got_themselves(verdicts):
+    result = run("review", "P-1", "--agree", "--found", "0.029", "--by", "ben", workspace=verdicts)
+    assert result.exit_code == 0, result.output
+    assert reviews(verdicts)["P-1"].found == 0.029
+    several = run("review", "P-1", "P-2", "--agree", "--found", "1", "--by", "cy", workspace=verdicts)
+    assert several.exit_code == 2 and "--found goes with a single ID" in several.output
+
+
+def test_reviews_are_listed_with_where_they_stand(verdicts):
+    run("review", "P-1", "--disagree", "--note", "No control", "--by", "ben", workspace=verdicts)
+    listed = json.loads(run("list", "reviews", "--json", workspace=verdicts).output)
+    assert [item["state"] for item in listed["items"]] == ["open"]
+    run("review", "R-P-1", "--reply", "There is one", "--by", "ana", workspace=verdicts)
+    assert "state: answered" in run("show", "R-P-1", workspace=verdicts).output
+
+
 def test_review_needs_a_name(verdicts, monkeypatch):
     from episteme.interfaces.cli import app
     monkeypatch.setattr(app, "_git_name", lambda workspace: None)

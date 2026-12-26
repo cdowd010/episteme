@@ -1,7 +1,11 @@
-"""Where a project stands, for whichever interface asks."""
+"""Where a project and its reviews stand, for whichever interface asks."""
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from ..client import EpistemeClient
+from ..epistemic.ports import EpistemicGraphPort
+from ..epistemic.reviews import state_of
 from ..views.brief import Brief, Reader, brief
 
 _RECENT = 5
@@ -29,4 +33,19 @@ def where_it_stands(client: EpistemeClient, since: str | None = None) -> Brief:
     return brief(client.gateway.graph, client.validate(), recent, reader=reader)
 
 
-__all__ = ["where_it_stands"]
+def with_state(
+    graph: EpistemicGraphPort, resource: str, items: list[Mapping[str, object]]
+) -> list[Mapping[str, object]]:
+    """Add to serialized reviews where each stands, as ``state`` (see ``state_of``).
+
+    Args:
+        graph: The graph they are from.
+        resource: What kind of entity they are. Others are returned as they are.
+        items: Their fields, ``id`` included.
+    """
+    if resource != "review":
+        return items
+    return [{**item, "state": state_of(graph, graph.reviews[item["id"]])} for item in items]
+
+
+__all__ = ["where_it_stands", "with_state"]

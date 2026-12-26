@@ -1,9 +1,9 @@
 """What others make of the record: reviews of verdicts, and objections.
 
 A review of a verdict says whether someone else agrees with it. It is of that
-verdict: once the verdict changes, it no longer counts. A hypothesis or an
-assumption can be objected to. An objection stays open until whoever raised it
-withdraws it, or what it is about gives way.
+verdict: once the verdict changes, it no longer counts. A hypothesis, an
+assumption or a discovery can be objected to. An objection stays open until
+whoever raised it withdraws it, or what it is about gives way.
 
 Pure functions. No I/O.
 """
@@ -11,15 +11,17 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .codec import content_hash
+from .codec import COLLECTIONS, content_hash
 from .evidence import SETTLED, cited_ids, prediction_terms
 from .model import EarlierReview, Prediction, Review
-from .types import AssumptionStatus, HypothesisStatus, ReviewId, ReviewStatus
+from .types import (
+    AssumptionStatus, DiscoveryStatus, HypothesisStatus, ReviewId, ReviewStatus,
+)
 
 if TYPE_CHECKING:
     from .ports import EpistemicGraphPort
 
-TARGETS = ("prediction", "hypothesis", "assumption")
+TARGETS = ("prediction", "hypothesis", "assumption", "discovery")
 """What a review can be about. Each is also the field that names it."""
 
 _VERDICT = ("status", "observed", "observed_uncertainty", "observed_bound")
@@ -27,6 +29,7 @@ _VERDICT = ("status", "observed", "observed_uncertainty", "observed_bound")
 _GAVE_WAY = {
     "hypothesis": frozenset({HypothesisStatus.RETRACTED, HypothesisStatus.REVISED}),
     "assumption": frozenset({AssumptionStatus.FALSIFIED, AssumptionStatus.RETIRED}),
+    "discovery": frozenset({DiscoveryStatus.ARCHIVED}),
 }
 """Statuses that say that whoever objected had a point, or that it no longer matters."""
 
@@ -112,7 +115,7 @@ def is_open(graph: EpistemicGraphPort, review: Review) -> bool:
 
     Returns:
         bool: ``False`` if it agrees or was withdrawn, if the verdict is
-            another one now, or if the hypothesis or assumption gave way.
+            another one now, or if what it is about gave way.
     """
     target = target_of(review)
     if review.agrees or review.status != ReviewStatus.STANDING or target is None:
@@ -121,9 +124,30 @@ def is_open(graph: EpistemicGraphPort, review: Review) -> bool:
     if resource == "prediction":
         prediction = graph.predictions.get(identifier)
         return prediction is not None and prediction.status.value == review.verdict_status
-    collection = graph.hypotheses if resource == "hypothesis" else graph.assumptions
-    entity = collection.get(identifier)
+    entity = getattr(graph, COLLECTIONS[resource]).get(identifier)
     return entity is not None and entity.status not in _GAVE_WAY[resource]
+
+
+def state_of(graph: EpistemicGraphPort, review: Review) -> str | None:
+    """Say in one word where a review stands, if there is anything to say.
+
+    Args:
+        graph: The graph holding what it is about.
+        review: The review.
+
+    Returns:
+        str | None: ``"withdrawn"`` by whoever gave it. For an objection,
+            ``"settled"`` if what it is about gave way, or else ``"answered"``
+            or ``"open"``: an answered one is still open. ``None`` for a review
+            that agrees.
+    """
+    if review.status == ReviewStatus.WITHDRAWN:
+        return "withdrawn"
+    if review.agrees:
+        return None
+    if not is_open(graph, review):
+        return "settled"
+    return "answered" if review.reply else "open"
 
 
 def objections(graph: EpistemicGraphPort, resource: str, identifier: str) -> list[Review]:
@@ -224,6 +248,7 @@ __all__ = [
     "objections",
     "parties",
     "reviews_of",
+    "state_of",
     "target_of",
     "verdict_hash",
 ]

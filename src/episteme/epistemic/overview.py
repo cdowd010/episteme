@@ -113,7 +113,9 @@ def _awaiting_review(graph: EpistemicGraphPort, only: Scope | None = None) -> li
 
 
 @reads(
-    review=("", "prediction:status", "hypothesis:status", "assumption:status"),
+    review=(
+        "", "prediction:status", "hypothesis:status", "assumption:status", "discovery:status",
+    ),
     prediction=("", "~prediction"),
 )
 def _objections(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Note]:

@@ -413,8 +413,13 @@ def test_a_verdict_awaits_review_until_a_colleague_gives_one(ran, tmp_path):
     first = Agent(tmp_path, agent_id="bot-1")
     refusal = first.transition(resource="review", id="R-P-1", status="withdrawn")
     assert "Only 'bot-2', who gave it" in refusal["message"]
+    assert first.get(resource="review", id="R-P-1")["data"]["resource"]["state"] == "open"
     answer = first.set(resource="review", id="R-P-1", fields={"reply": "I ran it again"})
     assert answer["status"] == "ok"
+    [listed] = first.list(resource="review")["data"]["items"]
+    assert (listed["state"], listed["reply"]) == ("answered", "I ran it again")
+    [told] = first.evidence(hypothesis_id="H-1")["data"]["objections"]
+    assert (told["about"], told["state"], told["reply"]) == ("P-1", "answered", "I ran it again")
     assert reviewer.transition(resource="review", id="R-P-1", status="withdrawn")["status"] == "ok"
 
 

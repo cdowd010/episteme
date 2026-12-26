@@ -141,7 +141,10 @@ RESOURCE_SPECS: dict[str, ResourceSpec] = {
     ),
     "review": ResourceSpec(
         "R", "reviews", "register_review", "update_review", "remove_review", "transition_review",
-        brief=("note", "agrees", "by", "prediction", "hypothesis", "assumption", "status"),
+        brief=(
+            "note", "found", "agrees", "by", "prediction", "hypothesis", "assumption", "discovery",
+            "reply",
+        ),
     ),
 }
 """Mapping of canonical resource keys to their ``ResourceSpec`` descriptors.

@@ -18,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from ..epistemic import links
+from ..epistemic import links, reviews
 from ..epistemic.criteria import Outcome, describe_predicted, outcome
 from ..epistemic.evidence import on_trust, stale_parameters
 from ..epistemic.invariants import separated
@@ -176,6 +176,28 @@ class ObjectiveDetail:
 
 
 @dataclass
+class ObjectionDetail:
+    """An objection that is still open.
+
+    Attributes:
+        id: ID of the review that raises it, or empty if version 0.3 kept it
+            with the prediction.
+        about: ID of what is objected to.
+        by: Who objects.
+        note: Why.
+        state: ``"open"``, or ``"answered"`` if there is a reply.
+        reply: What was replied.
+    """
+
+    id: str
+    about: str
+    by: str | None
+    note: str | None
+    state: str | None
+    reply: str | None = None
+
+
+@dataclass
 class EvidenceSummary:
     """Complete evidence picture for a single hypothesis.
 
@@ -200,6 +222,8 @@ class EvidenceSummary:
         earlier_wordings: Hypotheses it took the place of.
         earlier: Where the predictions made from those stand. They were tests
             of what those said, not of this one.
+        objections: Those still open to the hypothesis, to the verdicts on its
+            own predictions, and to its assumptions.
     """
 
     hypothesis_id: HypothesisId
@@ -215,6 +239,7 @@ class EvidenceSummary:
     retracted_foundations: list[HypothesisId] = field(default_factory=list)
     earlier_wordings: list[HypothesisId] = field(default_factory=list)
     earlier: Standing = field(default_factory=Standing)
+    objections: list[ObjectionDetail] = field(default_factory=list)
 
 
 # ── Builder ──────────────────────────────────────────────────────
@@ -350,6 +375,17 @@ def evidence_summary(
         ),
         earlier_wordings=sorted(replaced),
         earlier=_standing(graph.predictions[pid] for pid in sorted(tested_before)),
+        objections=[
+            ObjectionDetail(
+                id=review.id, about=about, by=review.by, note=review.note,
+                state=reviews.state_of(graph, review), reply=review.reply,
+            )
+            for resource, about in (
+                ("hypothesis", hid), *(("prediction", pred.id) for pred in own),
+                *(("assumption", detail.id) for detail in assumption_details),
+            )
+            for review in reviews.objections(graph, resource, about)
+        ],
     )
 
 
@@ -362,7 +398,8 @@ def describe_evidence(summary: EvidenceSummary) -> str:
     Returns:
         str: What its own predictions show, then those of derived hypotheses,
             then those of earlier wordings, then what it rests on that no
-            longer holds, or that everything hangs on and nothing tests.
+            longer holds, or that everything hangs on and nothing tests, then
+            what someone objects to.
     """
     text = _in_words(summary.own, _independence_in_words(summary)) or "no predictions"
     text = text[0].upper() + text[1:] + "."
@@ -379,7 +416,10 @@ def describe_evidence(summary: EvidenceSummary) -> str:
         f"{assumption.id} (load-bearing, and untested)" for assumption in summary.assumptions
         if assumption.on_trust and assumption.status == AssumptionStatus.ACTIVE
     ]
-    return f"{text} Rests on {', '.join(shaky)}." if shaky else text
+    if shaky:
+        text += f" Rests on {', '.join(shaky)}."
+    disputed = sorted({objection.about for objection in summary.objections})
+    return f"{text} Someone objects to {', '.join(disputed)}." if disputed else text
 
 
 # ── Private helpers ───────────────────────────────────────────────
@@ -455,6 +495,7 @@ __all__ = [
     "AnalysisDetail",
     "AssumptionDetail",
     "EvidenceSummary",
+    "ObjectionDetail",
     "ObjectiveDetail",
     "ObservationDetail",
     "PredictionDetail",

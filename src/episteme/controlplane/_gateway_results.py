@@ -23,7 +23,7 @@ class Mutation:
             ``"register"``, where it is part of the payload.
         payload: The entity's fields for ``"register"``, the changed ones
             for ``"set"``, ``{"status": ...}`` for ``"transition"``,
-            ``{"agrees", "note"}`` for ``"review"``, and ``{"result",
+            ``{"agrees", "note", "found"}`` for ``"review"``, and ``{"result",
             "git_sha", "result_date"}`` for ``"record_result"``.
             ``"record_run"`` takes ``observations`` with it, or the fields of
             a single one (see ``Gateway.record_run``).

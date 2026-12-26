@@ -54,7 +54,7 @@ from ...views.health import (
 from ...views.markdown import MarkdownRenderer, render_block
 from ...views.review import Verdict, format_verdict, review_queue
 from ...views.status import format_status_dict, get_status
-from ..standing import where_it_stands
+from ..standing import where_it_stands, with_state
 
 _STYLES = {
     "CRITICAL": "bold red",
@@ -273,10 +273,11 @@ def list_(resource: str, status: str | None, workspace: Path, as_json: bool) -> 
     """List what is recorded of one KIND, such as hypotheses or dead-ends."""
     with _session(workspace) as client:
         found = _require(client.gateway.list(resource, **({"status": status} if status else {})))
+        found["items"] = with_state(client.gateway.graph, resource, found["items"])
     if as_json:
         _print_json(found)
         return
-    names = ("id", *RESOURCE_SPECS[resource].brief)
+    names = ("id", *RESOURCE_SPECS[resource].brief, *(["state"] if resource == "review" else []))
     _print_table(_console(), names, ([item[n] for n in names] for item in found["items"]))
 
 
@@ -317,7 +318,9 @@ def show(identifier: str, workspace: Path, as_json: bool) -> None:
             source = f"{RESOURCE_SPECS[resource].collection_attr}/{identifier}"
             shown.append({
                 "resource": resource,
-                "fields": _require(client.gateway.get(resource, identifier))["resource"],
+                "fields": with_state(
+                    graph, resource, [_require(client.gateway.get(resource, identifier))["resource"]]
+                )[0],
                 "findings": [f for f in findings if f.source == source],
                 "evidence": evidence_summary(graph, identifier)
                 if resource == "hypothesis" else None,
@@ -355,20 +358,22 @@ _by = click.option(
 @click.option("--withdraw", "verdict", flag_value="withdraw",
               help="Take back the reviews with these IDs, which closes objections.")
 @click.option("--note", help="Why. Required to disagree.")
+@click.option("--found", metavar="VALUE",
+              help="What you got when you checked it yourself, to compare with what was observed.")
 @click.option("--all", "everything", is_flag=True,
               help="Every verdict without a review, also those without a name on them.")
 @_by
 @_common_options
 def review(
     identifiers: tuple[str, ...], verdict: str | None, reply: str | None, note: str | None,
-    everything: bool, agent_id: str | None, workspace: Path, as_json: bool,
+    found: str | None, everything: bool, agent_id: str | None, workspace: Path, as_json: bool,
 ) -> None:
     """Look at verdicts someone else made, and say whether you agree.
 
     Without IDs, go through the verdicts that await review one at a time, or
     list them when not run at a terminal. With IDs and --agree or --disagree,
-    record that for each of them. You can also object to a hypothesis or an
-    assumption. Your name comes from --by, from EPISTEME_AGENT_ID, or from
+    record that for each of them. You can also object to a hypothesis, an
+    assumption or a discovery. Your name comes from --by, from EPISTEME_AGENT_ID, or from
     git's user.name.
 
     An objection stays open until it is withdrawn, or what it is about gives
@@ -405,9 +410,13 @@ def review(
             decided, notes = _go_through(queue, own)
             if not decided:
                 return
+        if found is not None and len(decided) > 1:
+            raise _CannotRun("--found goes with a single ID")
         if len(decided) == 1:
             [(identifier, agrees)] = decided.items()
-            _require(client.gateway.review(identifier, agrees, notes.get(identifier, note)))
+            _require(client.gateway.review(
+                identifier, agrees, notes.get(identifier, note), found=_read_value(found),
+            ))
         else:
             _require(client.gateway.apply([
                 {"verb": "review", "resource": client.gateway.reviewable(identifier),
@@ -498,12 +507,22 @@ def _print_verdict_for_review(console: Console, item: Verdict) -> None:
         rows.append((
             "agrees" if made.agrees else "objects",
             f"{made.by}: {made.note or '(no reason given)'}"
+            + (f"; found {_shown(made.found)}" if made.found is not None else "")
             + (f" ({made.id})" if made.id else "")
             + (f"; {made.replied_by or 'someone'} replied: {made.reply}" if made.reply else ""),
         ))
     for label, value in rows:
         console.print(Text(f"  {label:<13}", "dim"), Text(value))
     console.print()
+
+
+def _read_value(text: str | None) -> object:
+    """Read a number, or true or false, from the command line. Anything else is text."""
+    try:
+        value = json.loads(text) if text is not None else None
+    except ValueError:
+        return text
+    return value if isinstance(value, (bool, int, float)) else text
 
 
 def _interactive() -> bool:

@@ -9,8 +9,9 @@ from episteme.epistemic.codec import content_hash, entity_to_dict
 from episteme.epistemic.evidence import prediction_terms
 from episteme.epistemic.model import EarlierReview
 from episteme.epistemic.overview import overview_of
-from episteme.epistemic.reviews import awaiting_review, counts, verdict_hash
+from episteme.epistemic.reviews import awaiting_review, counts, state_of, verdict_hash
 from episteme.epistemic.types import PredictionStatus
+from episteme.views.evidence import describe_evidence, evidence_summary
 from episteme.views.review import format_verdict, lay_out, review_queue
 
 DAY = "2026-12-01"
@@ -195,11 +196,14 @@ def test_a_person_can_settle_an_objection(disputed):
         assert not objects(ana)
 
 
-@pytest.mark.parametrize("resource, over", [("hypothesis", "retracted"), ("assumption", "falsified")])
-def test_a_hypothesis_or_an_assumption_can_be_objected_to(decided, resource, over):
-    identifier = {"hypothesis": "H-1", "assumption": "A-1"}[resource]
+@pytest.mark.parametrize("resource, over", [
+    ("hypothesis", "retracted"), ("assumption", "falsified"), ("discovery", "archived"),
+])
+def test_what_is_no_verdict_can_be_objected_to(decided, resource, over):
+    identifier = {"hypothesis": "H-1", "assumption": "A-1", "discovery": "D-1"}[resource]
     with connect(decided, "ana") as ana:
         ana.register_assumption("A-1", "The seeds are representative", type="empirical")
+        ana.register_discovery("D-1", "Smoothing helps", DAY, summary="s", impact="i")
     with connect(decided, "ben") as ben:
         assert "can only be objected to" in ben.review(identifier, agree=True, note="n").message
         result = ben.review(identifier, agree=False, note="Not shown")
@@ -382,3 +386,72 @@ def test_a_reviewed_verdict_leaves_the_queue_but_is_still_laid_out(decided):
         assert prediction(ben).status == PredictionStatus.CONFIRMED
         [review] = lay_out(ben.gateway.graph, prediction(ben)).reviews
         assert review.by == "ben"
+
+
+# ── Where an objection stands ─────────────────────────────────────
+
+
+def state(client, identifier="R-P-1"):
+    return state_of(client.gateway.graph, client.get_review(identifier).data)
+
+
+def test_an_objection_says_where_it_stands(disputed):
+    with connect(disputed, "ana") as ana:
+        assert state(ana) == "open"
+        ana.reply_to_review("R-P-1", "It is within the spread")
+        assert state(ana) == "answered"
+        assert objects(ana)                     # an answer does not settle it
+        ana.transition_prediction("P-1", "stressed")
+        assert state(ana) == "settled"
+    with connect(disputed, "ben") as ben:
+        ben.withdraw_review("R-P-1")
+        assert state(ben) == "withdrawn"
+        ben.review("P-1", agree=True, note="fine")
+        assert [state(ben, review.id) for review in reviews(ben)] == ["withdrawn", None]
+
+
+def test_the_evidence_for_a_hypothesis_shows_what_is_objected_to(disputed):
+    with connect(disputed, "ben") as ben:
+        ben.review("H-1", agree=False, note="Only on images")
+    graph = connect(disputed).gateway.graph
+    summary = evidence_summary(graph, "H-1")
+    assert [(o.about, o.by, o.state) for o in summary.objections] == [
+        ("H-1", "ben", "open"), ("P-1", "ben", "open"),
+    ]
+    assert describe_evidence(summary).endswith("Someone objects to H-1, P-1.")
+
+
+# ── What a reviewer got themselves ────────────────────────────────
+
+
+def about_values(client):
+    return [
+        (f.severity.name, f.message) for f in client.validate() if "agrees that it is" in f.message
+    ]
+
+
+@pytest.mark.parametrize("found, severity", [
+    (0.021, None), (0.0235, None),          # within what 0.021 ± 0.002 leaves open
+    (0.012, "INFO"), (0.05, "WARNING"), ("about the same", None),
+])
+def test_agreeing_with_another_value_in_hand_does_not_go_unnoticed(decided, found, severity):
+    with connect(decided, "ben") as ben:
+        assert ben.review("P-1", agree=True, note="Ran it again", found=found).data.found == found
+        assert [level for level, _ in about_values(ben)] == ([severity] if severity else [])
+
+
+def test_what_the_reviewer_found_is_told_with_the_finding(decided):
+    with connect(decided, "ben") as ben:
+        ben.review("P-1", agree=True, note="Ran it again", found=0.05)
+        [(_, message)] = about_values(ben)
+        assert message.startswith("ben agrees that it is confirmed, but found 0.05, not 0.021 (R-P-1)")
+        assert "outside the predicted < 0.03" in message
+    with connect(decided, "ana") as ana:
+        ana.transition_prediction("P-1", "stressed")
+        assert not about_values(ana)            # that was another verdict
+
+
+def test_only_a_verdict_has_a_value_to_compare_with(decided):
+    with connect(decided, "ben") as ben:
+        refused = ben.review("H-1", agree=False, note="n", found=0.3)
+        assert refused.status != "ok" and "say it in the note" in refused.message

@@ -925,11 +925,11 @@ class EpistemicGraph:
         return new
 
     def register_review(self, review: Review) -> EpistemicGraph:
-        """Record what someone makes of a verdict, a hypothesis or an assumption.
+        """Record what someone makes of a verdict, or their objection to something else.
 
         Args:
             review: The record. Must have a unique ``id``, and name what it is
-                about in ``prediction``, ``hypothesis`` or ``assumption``.
+                about in one of the fields in ``TARGETS``.
 
         Returns:
             EpistemicGraph: A new graph instance containing the review, along
@@ -940,7 +940,8 @@ class EpistemicGraph:
             BrokenReferenceError: If what it is about does not exist.
             InvariantViolation: If it is about nothing or several things, about
                 a prediction without a verdict, agrees with something other
-                than a verdict, or objects without saying why.
+                than a verdict or says what was found for it, or objects
+                without saying why.
         """
         if review.id in self.reviews:
             raise DuplicateIdError(f"Review {review.id} already exists")
@@ -964,9 +965,12 @@ class EpistemicGraph:
             stored.verdict_status = prediction.status.value
         elif review.agrees:
             raise InvariantViolation(
-                f"{identifier} can only be objected to: agreeing with "
-                f"{'a hypothesis' if resource == 'hypothesis' else 'an assumption'} "
-                f"is no evidence for it"
+                f"{identifier} can only be objected to: agreeing with it is no evidence for it"
+            )
+        elif review.found is not None:
+            raise InvariantViolation(
+                f"'found' is a value to compare with a verdict, and {identifier} has none: "
+                f"say it in the note"
             )
         new = self._copy()
         new.reviews[review.id] = stored

@@ -467,13 +467,13 @@ class PairwiseSeparation:
 
 @dataclass
 class Review:
-    """What someone else makes of a verdict, a hypothesis or an assumption.
+    """What someone else makes of a verdict, a hypothesis, an assumption or a discovery.
 
     A verdict can be agreed with or objected to. The review is of the verdict
-    as it was, and no longer counts once that changes. A hypothesis or an
-    assumption can only be objected to, since agreeing with one proves
-    nothing. An objection stays open until whoever raised it withdraws it, the
-    verdict is another one, or the hypothesis or assumption is given up.
+    as it was, and no longer counts once that changes. Anything else can only
+    be objected to, since agreeing with it proves nothing. An objection stays
+    open until whoever raised it withdraws it, the verdict is another one, or
+    what it is about is given up.
 
     Attributes:
         id: Unique identifier (e.g. ``"R-P-oxygen-below-5"``).
@@ -481,8 +481,12 @@ class Review:
         note: Why, in their own words. Required to disagree.
         prediction: ID of the prediction whose verdict it is about.
         hypothesis: ID of the hypothesis it is about.
-        assumption: ID of the assumption it is about. Exactly one of the
-            three is given.
+        assumption: ID of the assumption it is about.
+        discovery: ID of the discovery it is about. Exactly one of these four
+            is given.
+        found: What they got when they checked it themselves, such as by
+            running it again, as a value to compare with ``observed``. Leave it
+            out if they only read it.
         status: ``STANDING``, or ``WITHDRAWN`` by the one who gave it.
         reply: What whoever it concerns has to say to it. Does not close it.
         by: Who gave it. For a verdict, someone other than whoever decided it
@@ -498,6 +502,8 @@ class Review:
     prediction: PredictionId | None = None
     hypothesis: HypothesisId | None = None
     assumption: AssumptionId | None = None
+    discovery: DiscoveryId | None = None
+    found: Any = None
     status: ReviewStatus = ReviewStatus.STANDING
     reply: str | None = None
     by: str | None = field(default=None, metadata=GIVEN)

@@ -211,15 +211,18 @@ class _Maker:
             self.review(self.chance.randint(0, 99), prediction=pid)
 
     def review(self, i: int, **about) -> None:
-        """Say something about a verdict, a hypothesis or an assumption."""
+        """Say something about a verdict, or object to something else."""
         if not about:
             name, attr = self.chance.choice([
                 ("prediction", "predictions"), ("hypothesis", "hypotheses"), ("assumption", "assumptions"),
+                ("discovery", "discoveries"),
             ])
             about = {name: self.one(attr, 0)}
+        found = self.maybe(self.chance.choice([0.02, 0.5]), 0.5) if "prediction" in about else None
         self.add("register_review", Review(
             f"R-{i}", agrees="prediction" in about and self.chance.random() < 0.5, note="looked",
-            by=self.chance.choice(PEOPLE), date=date(2026, 2, 1), reply=self.maybe("no", 0.3), **about,
+            by=self.chance.choice(PEOPLE), date=date(2026, 2, 1), reply=self.maybe("no", 0.3),
+            found=found, **about,
         ))
 
 

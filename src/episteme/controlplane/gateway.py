@@ -373,22 +373,25 @@ class Gateway:
         agrees: bool,
         note: str | None = None,
         *,
+        found: object = None,
         resource: str | None = None,
         dry_run: bool = False,
     ) -> GatewayResult:
-        """Record what someone makes of a verdict, a hypothesis or an assumption.
+        """Record what someone makes of a verdict, or their objection to something else.
 
         A review of a verdict has to come from someone other than whoever
         decided it or recorded the evidence it cites, and no longer counts
-        when the verdict changes. A hypothesis or an assumption can only be
-        objected to. Each review is kept. Giving another one of the same
-        verdict replaces one's own.
+        when the verdict changes. A hypothesis, an assumption or a discovery
+        can only be objected to. Each review is kept. Giving another one of
+        the same verdict replaces one's own.
 
         Args:
-            identifier: ID of a decided prediction, a hypothesis or an
-                assumption.
+            identifier: ID of a decided prediction, a hypothesis, an
+                assumption or a discovery.
             agrees: Whether the reviewer agrees.
             note: Why. Required to disagree, and for agents also to agree.
+            found: What the reviewer got on checking the verdict themselves,
+                to compare with what was observed.
             resource: Which kind of thing the ID is of. Only needed if there
                 are two things by that name, and it is not the prediction.
             dry_run: If ``True``, validate without mutating the graph.
@@ -399,7 +402,10 @@ class Gateway:
                 someone who took part in the verdict.
         """
         return self._apply_one(
-            Mutation("review", resource or "", identifier, {"agrees": agrees, "note": note}),
+            Mutation(
+                "review", resource or "", identifier,
+                {"agrees": agrees, "note": note, "found": found},
+            ),
             dry_run,
         )
 
@@ -407,7 +413,7 @@ class Gateway:
         """Return which kind of thing that can be reviewed an ID is of.
 
         Args:
-            identifier: ID of a prediction, a hypothesis or an assumption.
+            identifier: ID of a prediction, hypothesis, assumption or discovery.
 
         Returns:
             str: Its resource key. ``"prediction"`` if there is no such thing.

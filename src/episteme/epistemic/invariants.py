@@ -1283,9 +1283,10 @@ def validate_adjudication_rationale(graph: EpistemicGraphPort, only: Scope | Non
 
 @reads(
     prediction=("~prediction",), hypothesis=("~hypothesis",), assumption=("~assumption",),
+    discovery=("~discovery",),
 )
 def validate_open_objections(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
-    """Flag verdicts, hypotheses and assumptions that someone objects to.
+    """Flag verdicts, hypotheses, assumptions and discoveries that someone objects to.
 
     The finding stays until whoever objected withdraws it, or what they object
     to gives way (see ``reviews.is_open``). An answer does not close it.

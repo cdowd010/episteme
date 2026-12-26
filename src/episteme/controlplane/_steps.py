@@ -38,7 +38,7 @@ from ..epistemic.types import MeasurementRegime, PredictionStatus, Severity
 _NO_FIELD = object()
 
 _TAKES = {
-    "transition": {"status"}, "remove": set(), "review": {"agrees", "note", "id"},
+    "transition": {"status"}, "remove": set(), "review": {"agrees", "note", "found", "id"},
     "record_result": {"result", "git_sha", "result_date", "parameters"},
 }
 """What goes with verbs that take something else than the fields of an entity."""
@@ -50,6 +50,7 @@ _REVIEWED = {
     ),
     "hypothesis": ("status", "statement"),
     "assumption": ("status", "statement"),
+    "discovery": ("status", "title", "summary"),
 }
 """What a review is of. If another session changed any of it, the review is a conflict."""
 
@@ -356,8 +357,8 @@ class Stepper:
         resource, identifier = mutation.resource, mutation.identifier
         if resource not in TARGETS:
             raise Rejected(
-                f"Only the verdict on a prediction, a hypothesis or an assumption can be "
-                f"reviewed, not {resource!r}"
+                f"Only the verdict on a prediction, a hypothesis, an assumption or a discovery "
+                f"can be reviewed, not {resource!r}"
             )
         entity = require_entity(graph, resource, identifier)
         agrees = mutation.payload.get("agrees")
@@ -382,7 +383,8 @@ class Stepper:
                 rid = new_id(rid, "", graph.reviews.__contains__)
             self._named.add(f"review/{rid}")
         review = Review(
-            id=rid, agrees=agrees, note=note, by=self._agent_id, date=date.today(),
+            id=rid, agrees=agrees, note=note, found=mutation.payload.get("found"),
+            by=self._agent_id, date=date.today(),
             reply=mine and mine.reply, replied_by=mine and mine.replied_by,
             **{resource: entity.id},
         )

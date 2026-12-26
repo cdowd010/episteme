@@ -260,7 +260,7 @@ def _judge_review(old: Review, new: Review | None, agent: str | None) -> str | N
         return None if old.reply == new.reply else (
             "The reply is for whoever your review concerns. Say more in the 'note'"
         )
-    if (old.note, old.status) != (new.note, new.status):
+    if (old.note, old.found, old.status) != (new.note, new.found, new.status):
         return (
             f"Only {old.by!r}, who gave it, or a person can change or withdraw review {old.id}. "
             f"You can answer it: `set` its 'reply'"

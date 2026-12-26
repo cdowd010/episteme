@@ -34,7 +34,7 @@ from ...views.health import (
     format_grouped, format_health_dict, summarize_findings,
 )
 from ...views.brief import format_brief
-from ..standing import where_it_stands
+from ..standing import where_it_stands, with_state
 
 _INSTRUCTIONS = """\
 Episteme keeps a research project's reasoning as a graph: hypotheses rest on \
@@ -79,8 +79,8 @@ for real tension. A verdict takes `observed` from the evidence it cites.
 - Evidence fixes things. Once an observation bears on a prediction, neither its \
 value nor what the prediction claimed can be changed.
 - A verdict awaits review by someone else. With `review` you can agree with \
-the verdicts of others, or object to them, to hypotheses and to assumptions. An \
-objection stays open until whoever raised it withdraws it, so answer those that \
+the verdicts of others, or object to them, to hypotheses, assumptions and \
+discoveries. An objection stays open until whoever raised it withdraws it, so answer those that \
 concern you: `set` the `reply` of the review.\
 """
 
@@ -195,7 +195,8 @@ class _Tools:
             result = gateway.get(resource, id)
             if result.status == "ok":
                 self._seen.note(resource, result.data["resource"])
-                result.data = {"resource": _held(result.data["resource"])}
+                [item] = with_state(gateway.graph, resource, [result.data["resource"]])
+                result.data = {"resource": _held(item)}
             return result
         return self._call(found)
 
@@ -231,8 +232,10 @@ class _Tools:
                 )
             for item in result.data["items"]:
                 self._seen.note(resource, item, names)
+            items = [{name: item[name] for name in names} for item in result.data["items"]]
             result.data["items"] = [
-                _held({name: item[name] for name in names}) for item in result.data["items"]
+                _held(item) for item in
+                (items if only else with_state(gateway.graph, resource, items))
             ]
             return _part(result, offset)
         return self._call(listed)
@@ -437,25 +440,34 @@ class _Tools:
     def review(
         self,
         id: Annotated[str, Field(
-            description="ID of a decided prediction, or of a hypothesis or assumption you object to"
+            description="ID of a decided prediction, or of a hypothesis, assumption or discovery "
+                        "you object to"
         )],
         agrees: Annotated[bool, Field(
-            description="Whether you agree. A hypothesis or assumption can only be objected to."
+            description="Whether you agree. Only a verdict can be agreed with."
         )],
         note: Annotated[str, Field(
             description="Why, having looked at the claim, the outcome and the evidence"
         )],
+        found: Annotated[Any, Field(
+            description="If you checked it yourself, e.g. by running it again: the value you got, "
+                        "to compare with `observed`"
+        )] = None,
         dry_run: DryRun = False,
     ) -> dict[str, Any]:
-        """Say whether you agree with someone else's verdict, or object to a hypothesis or assumption.
+        """Say whether you agree with someone else's verdict, or object to something else.
 
         Not for verdicts you made or whose evidence you recorded. Look at the
-        prediction and its observations with `get` first. An objection stays
-        open until you withdraw it (`transition` the review to "withdrawn"),
-        or what it is about changes. To answer one that concerns you, `set`
-        the review's `reply`.
+        prediction and its observations with `get` first. If something is
+        wrong with it, object, even if the verdict may hold: a doubt in the
+        note of an agreement is easily overlooked. An objection stays open
+        until you withdraw it (`transition` the review to "withdrawn"), or what
+        it is about changes. To answer one that concerns you, `set` the
+        review's `reply`.
         """
-        return self._write(lambda gateway: gateway.review(id, agrees, note, dry_run=dry_run))
+        return self._write(
+            lambda gateway: gateway.review(id, agrees, note, found=found, dry_run=dry_run)
+        )
 
     def transition(
         self, resource: Resource, id: str, status: str, dry_run: DryRun = False
