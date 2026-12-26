@@ -125,7 +125,7 @@ class FileVersions(Protocol):
         """Return what identifies a file as it is now.
 
         Args:
-            path: Where it is, from the project's folder.
+            path: Where it is, seen from the folder that holds ``episteme.toml``.
 
         Returns:
             str | None: ``"sha256:..."``, which is another one once the file

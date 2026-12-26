@@ -530,8 +530,8 @@ class Analysis:
     Attributes:
         id: Its name, such as ``"AN-mean-oxygen"``.
         command: The command that runs it.
-        path: Its file, relative to the project's folder. Which version gave a
-            result is read off it.
+        path: Its file, seen from the folder that holds ``episteme.toml``, such
+            as ``"scripts/fit.py"``. Which version gave a result is read off it.
         hypotheses_covered: IDs of the hypotheses that name it.
         uses_parameters: IDs of the parameters it uses. If one of them changes,
             its result is stale.

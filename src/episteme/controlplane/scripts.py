@@ -34,8 +34,9 @@ def versioned(
     version = files.version_of(analysis.path)
     if version is None:
         return mutation, (
-            f"there is no file at {analysis.path!r} in the project's folder, so the version of "
-            f"the code is not on record. Correct the `path` of {analysis.id}, or give `git_sha`"
+            f"there is no file at {analysis.path!r}, seen from the folder that holds "
+            f"episteme.toml, so the version of the code is not on record. Before the next run, "
+            f"correct the `path` of {analysis.id}, or give `git_sha` with it"
         )
     return replace(mutation, payload={**mutation.payload, "git_sha": version}), None
 

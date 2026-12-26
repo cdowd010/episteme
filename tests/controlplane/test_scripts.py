@@ -49,8 +49,17 @@ def test_a_version_that_is_given_stays(gw):
 def test_a_path_without_a_file_is_pointed_out_when_the_result_comes_in(gw):
     result = gw.record_run("AN-2", 1, {"description": "d"})
     assert result.status == "ok" and "there is no file at 'project/fit.py'" in result.message
+    assert "seen from the folder that holds episteme.toml" in result.message
     assert "no file" in gw.record_analysis_result("AN-2", 2).message
     assert "no file" not in gw.record_run("AN-3", 1, {"description": "e"}).message
+
+
+def test_the_next_run_has_its_version_once_the_path_is_right(gw):
+    gw.record_run("AN-2", 1, {"description": "d"})
+    assert about(gw, "AN-2")
+    gw.set("analysis", "AN-2", {"path": "fit.py"})
+    gw.record_run("AN-2", 2, {"description": "e"})
+    assert gw.graph.analyses["AN-2"].last_result_sha == "sha256:one" and not about(gw, "AN-2")
 
 
 def test_a_script_that_changed_since_it_gave_the_result_is_flagged(gw, files):
