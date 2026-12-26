@@ -526,7 +526,8 @@ class Gateway:
         )
 
     def search(
-        self, text: str, resource: str | None = None, *, limit: int | None = None
+        self, text: str, resource: str | None = None, *,
+        limit: int | None = None, offset: int = 0,
     ) -> GatewayResult:
         """Find entities by the words in them.
 
@@ -534,6 +535,7 @@ class Gateway:
             text: Words that all have to occur, in any order.
             resource: Only this kind of entity.
             limit: At most this many.
+            offset: How many to skip.
 
         Returns:
             GatewayResult: ``data["items"]`` has the ``resource``, ``id`` and
@@ -545,7 +547,7 @@ class Gateway:
             return self._error_result(f"Unknown resource: {resource!r}")
         if not text.strip():
             return self._error_result("Say what to look for")
-        return some(search(self._graph, text, resource), "Found {} match(es)", limit)
+        return some(search(self._graph, text, resource), "Found {} match(es)", limit, offset)
 
     def query(self, query_type: str, **params: object) -> GatewayResult:
         """Run a named read-only query across the epistemic graph.
@@ -617,6 +619,7 @@ class Gateway:
         agent_id: str | None = None,
         since: date | str | None = None,
         limit: int | None = None,
+        offset: int = 0,
     ) -> GatewayResult:
         """Show what was changed, when, and by whom.
 
@@ -630,6 +633,7 @@ class Gateway:
             agent_id: Only changes by this person or agent.
             since: Only changes from this date or time on.
             limit: At most this many, the latest ones.
+            offset: How many of the latest to skip.
 
         Returns:
             GatewayResult: ``data["items"]`` is the changes, latest first, and
@@ -654,7 +658,7 @@ class Gateway:
             and str(entry["timestamp"]) >= start
             for item in reversed(told(entry, resource, identifier))
         )
-        found = some(changes, "Found {} change(s)", limit)
+        found = some(changes, "Found {} change(s)", limit, offset)
         if identifier is not None and not found.data["count"]:
             return self._error_result(f"No change to {identifier!r} is on record")
         return found

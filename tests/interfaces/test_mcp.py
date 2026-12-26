@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -54,8 +55,10 @@ class Agent:
     def __getattr__(self, tool):
         def call(**arguments):
             result = self.raw(tool, **arguments)
-            assert not result.is_error, result.content
-            return result.structured_content
+            reply = result.structured_content
+            assert reply, result.content
+            assert result.is_error is (reply["status"] not in ("ok", "partial"))
+            return reply
         return call
 
 
@@ -91,6 +94,41 @@ def test_read_only_server_has_no_way_to_write(tmp_path):
     reviewer = Agent(tmp_path, read_only=True)
     assert set(reviewer.tools()) == READ_TOOLS
     assert reviewer.raw("register", resource="hypothesis", fields={"id": "H-1"}).is_error
+
+
+@pytest.mark.parametrize("options, offered", [
+    ({"read_only": True}, READ_TOOLS), ({"agent_id": "bot-1"}, READ_TOOLS | WRITE_TOOLS),
+])
+def test_agents_are_told_only_of_tools_they_have_and_in_full(tmp_path, options, offered):
+    agent = Agent(tmp_path, **options)
+    told = agent.server.instructions
+    assert set(re.findall(r"`(\w+)`", told)) & (READ_TOOLS | WRITE_TOOLS) <= offered
+    assert len(told) <= 4_096       # Claude Code cuts off what is longer
+    for tool in agent.tools().values():
+        assert len(tool.description) <= 4_096
+
+
+@pytest.mark.parametrize("tool, arguments, wrong", [
+    ("register", {"resource": "hypothesis", "fields": {"statement": "s"}, "dryrun": True}, "dryrun"),
+    ("list", {"resource": "hypothesis", "filter": {"status": "retracted"}}, "filter"),
+])
+def test_a_misspelled_parameter_is_refused_and_not_ignored(ran, tmp_path, tool, arguments, wrong):
+    result = ran.raw(tool, **arguments)
+    assert result.is_error
+    assert f", not {wrong}. Nothing was done" in result.content[0].text
+    assert ep.connect(workspace=tmp_path).list_hypotheses().data[0].id == "H-1"
+    assert len(ep.connect(workspace=tmp_path).list_hypotheses().data) == 1
+    assert all(
+        offered.input_schema["additionalProperties"] is False for offered in ran.tools().values()
+    )
+
+
+def test_a_refusal_is_marked_as_an_error_and_a_partial_save_is_not(ran):
+    good = {"verb": "register", "resource": "hypothesis", "fields": {"id": "H-2", "statement": "s"}}
+    bad = {"verb": "register", "resource": "hypothesis", "fields": {"id": "H-3"}}
+    assert ran.raw("apply", mutations=[bad]).is_error
+    partial = ran.raw("apply", mutations=[good, bad])
+    assert partial.structured_content["status"] == "partial" and not partial.is_error
 
 
 def test_reading_writes_nothing(agent, tmp_path):
@@ -141,7 +179,7 @@ def test_reads(ran):
     assert ran.get(resource="hypothesis", id="H-1")["data"]["resource"]["statement"] == "h"
     assert ran.list(resource="prediction", filters={"status": "pending"})["data"]["count"] == 1
     assert ran.list(resource="prediction", filters={"status": "refuted"})["data"]["count"] == 0
-    assert ran.query(name="refutation_impact", params={"pid": "P-1"})["data"]["result"][
+    assert ran.query(name="refutation_impact", id="P-1")["data"]["result"][
         "hypothesis_ids"] == ["H-1"]
     assert ran.evidence(id="H-1")["data"]["own"]["open"] == ["P-1"]
     status = ran.status()
@@ -233,8 +271,8 @@ def test_validate_filters_by_severity_but_counts_everything(ran):
 @pytest.mark.parametrize("tool, arguments", [
     ("get", {"resource": "hypothesis", "id": "nope"}),
     ("get", {"resource": "nope", "id": "H-1"}),
-    ("query", {"name": "nope", "params": {}}),
-    ("query", {"name": "refutation_impact", "params": {"cid": "P-1"}}),
+    ("query", {"name": "nope", "id": "P-1"}),
+    ("query", {"name": "refutation_impact", "id": "H-1"}),
     ("evidence", {"id": "nope"}),
     ("describe", {"resource": "nope"}),
     ("list", {"resource": "nope", "only": ["id"]}),
@@ -620,12 +658,50 @@ def test_long_lists_come_in_parts(agent):
     first = agent.list(resource="hypothesis", limit=2)
     assert first["data"]["count"] == 5
     assert first["data"]["items"][0] == {"id": "H-0", "statement": "idea 0", "status": "active"}
-    assert "the next one is number 2" in first["message"]
+    assert "set `offset` to 2" in first["message"]
     last = agent.list(resource="hypothesis", limit=2, offset=4)
-    assert [i["id"] for i in last["data"]["items"]] == ["H-4"] and "next" not in last["message"]
+    assert [i["id"] for i in last["data"]["items"]] == ["H-4"] and "offset" not in last["message"]
     assert "Showing" not in agent.list(resource="hypothesis")["message"]
     found = agent.search(text="IDEA", limit=3)
     assert found["data"]["count"] == 5 and len(found["data"]["items"]) == 3
+
+
+def test_what_is_too_long_for_one_reply_is_reached_part_by_part(agent, tmp_path):
+    names = [f"H-{number:03}" for number in range(120)]
+    with ep.connect(workspace=tmp_path) as client:
+        client.apply([
+            {"verb": "register", "resource": "hypothesis",
+             "payload": {"id": name, "statement": f"{name} matters. " * 60}}
+            for name in names
+        ])
+
+    def everything(tool, limit=1_000, **arguments):
+        found = []
+        while True:
+            reply = getattr(agent, tool)(**arguments, limit=limit, offset=len(found))
+            assert len(json.dumps(reply)) < 50_000      # Claude Code sets aside what is longer
+            assert len(reply["data"]["items"]) < 120
+            found += reply["data"]["items"]
+            if f"set `offset` to {len(found)}" not in reply["message"]:
+                assert len(found) == reply["data"]["count"]
+                return found
+
+    listed = everything("list", resource="hypothesis")
+    assert [item["id"] for item in listed] == names
+    assert all(item["statement"] == f"{item['id']} matters. " * 60 for item in listed)
+    assert [item["id"] for item in everything("history", full=True)] == names[::-1]
+    assert sorted(item["id"] for item in everything("search", text="matters", limit=50)) == names
+
+
+def test_what_was_left_out_of_a_long_list_does_not_count_as_seen(agent, tmp_path):
+    with ep.connect(workspace=tmp_path) as client:
+        for name in ("H-1", "H-2"):
+            client.register_hypothesis(name, "s", notes=name * 15_000)
+    [shown] = agent.list(resource="hypothesis", only=["id", "notes"])["data"]["items"]
+    assert shown["id"] == "H-1"
+    fields = {"notes": "shorter"}
+    assert agent.set(resource="hypothesis", id="H-1", fields=fields)["status"] == "ok"
+    assert agent.set(resource="hypothesis", id="H-2", fields=fields)["status"] == "conflict"
 
 
 def test_findings_can_be_narrowed_down(agent):
@@ -641,6 +717,8 @@ def test_findings_can_be_narrowed_down(agent):
     agent.register(resource="hypothesis", fields={"statement": "h"})
     shortened = agent.validate(limit=1)
     assert len(shortened["data"]["findings"]) == 1 and "Showing 1 of 2" in shortened["message"]
+    [rest] = agent.validate(limit=1, offset=1)["data"]["findings"]
+    assert rest not in shortened["data"]["findings"]
     [finding] = agent.validate(id="A-2")["data"]["findings"]
     assert finding["source"] == "assumptions/A-2" and finding["code"]
     assert "findings" in agent.validate(min_severity="CRITICAL")["data"]
@@ -766,6 +844,11 @@ def test_a_reviewer_gets_all_it_takes_to_judge_several_verdicts_in_one_call(ran,
     assert refused["status"] == "error"
     assert "'P-9'" in refused["message"] and "'nope'" in refused["message"]
 
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("episteme.interfaces.mcp.server._LONGEST", 10)
+        cut = colleague.evidence(id=["P-1", "H-1"])
+    assert cut["data"]["items"] == [sheet] and "ask for H-1 next" in cut["message"]
+
     given = colleague.apply(mutations=[{"verb": "review", "id": "P-1", "agrees": True, "note": "Same"}])
     assert given["status"] == "ok"
     assert [made["by"] for made in colleague.evidence(id="P-1")["data"]["reviews"]] == ["bot-2"]
@@ -776,10 +859,10 @@ def test_a_long_answer_to_a_query_is_cut_and_says_so(ran, tmp_path):
         client.register_assumption("A-9", "a", type="empirical")
         for i in range(10, 140):
             client.register_hypothesis(f"H-{i}", "h", assumptions=["A-9"])
-    answer = ran.query(name="hypotheses_using_assumption", params={"aid": "A-9"})
+    answer = ran.query(name="hypotheses_using_assumption", id="A-9")
     assert len(answer["data"]["result"]) == 100
     assert "shows 100 of 130" in answer["message"]
-    whole = ran.query(name="hypotheses_using_assumption", params={"aid": "A-9"}, limit=200)
+    whole = ran.query(name="hypotheses_using_assumption", id="A-9", limit=200)
     assert len(whole["data"]["result"]) == 130 and "shows" not in whole["message"]
 
 

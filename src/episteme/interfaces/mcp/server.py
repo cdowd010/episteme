@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import MCPServer
-from mcp.types import ToolAnnotations
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import CallToolResult, Tool, ToolAnnotations
 from pydantic import Field
 
 from ... import __version__
@@ -43,19 +44,28 @@ assumptions, predictions follow from hypotheses, and observations bear on \
 predictions. It checks every change and says what is missing or inconsistent. \
 It does not run analyses.
 
-- Start each session with `status`: first what concerns your own work \
-(`for_you`), then what was found, what the project holds and what it has \
-dropped, open objections, what awaits evidence, a verdict or a review, the \
-problems, and what changed lately. Call `search` to find what is \
+- Start each session with `status`: what was found, what the project holds and \
+what it has dropped, open objections, what awaits evidence, a verdict or a \
+review, the problems, and what changed lately. Call `search` to find what is \
 there already.
+- Replies leave out what is empty: a field that is not there has no value, and \
+no `findings` means there are none. Long lists come in parts, and the message \
+says where to go on. `get` has all that an entry holds.
+- `evidence_kind` says whether a prediction was made before anyone knew the \
+outcome (novel_prediction), after (retrodiction), or from what was fitted to it \
+(fit_consistency).
+- `inconclusive` is the verdict when the evidence cannot tell. `stressed` is \
+for real tension.\
+"""
+
+_WRITING_INSTRUCTIONS = """
+- `status` begins with what concerns your own work (`for_you`). Settle that first.
 - Call `describe` with the resources you are going to write, all at once, to \
 learn their fields. \
 Give an `id` that says what it stands for, such as "H-runoff-feeds-algae". \
 Without one, it is made from the text. Never number them.
 - If a reply has `similar` entries, read them. If one says the same, remove \
 yours and go on with that one.
-- Replies leave out what is empty: a field that is not there has no value, and \
-no `findings` means there are none.
 - Every write returns `findings`: what that change newly gave rise to. Treat a \
 WARNING as a question to settle, not as noise. `status` is "ok", "error" (bad \
 input), "BLOCKED" (it would break an invariant) or "conflict" (someone else \
@@ -73,20 +83,13 @@ further on.
 "< 0.03" or "between 0.1 and 0.2", "0.15 ± 0.01", or true or false. Episteme \
 then says whether an outcome meets it, and refuses a verdict that it \
 contradicts. Units belong in `observable`.
-- Say in `evidence_kind` whether you made the prediction before you knew the \
-outcome (novel_prediction), after (retrodiction), or fitted to it \
-(fit_consistency).
-- `inconclusive` is the verdict when the evidence cannot tell. `stressed` is \
-for real tension. A verdict takes `observed` from the evidence it cites.
+- A verdict takes `observed` from the evidence it cites.
 - Evidence fixes things. Once an observation bears on a prediction, neither its \
 value nor what the prediction claimed can be changed.
 - A verdict awaits review by someone else. With `review` you can agree with \
 the verdicts of others, or object to them, to hypotheses, assumptions and \
-discoveries. An objection stays open until whoever raised it withdraws it, so answer those that \
-concern you: `set` the `reply` of the review.\
-"""
-
-_WRITING_INSTRUCTIONS = """
+discoveries. An objection stays open until whoever raised it withdraws it, so \
+answer those that concern you: `set` the `reply` of the review.
 
 A WARNING that is all right as it is can be accepted, but only by a person. \
 Give them its `code` and your reason: `episteme accept CODE --reason "..."`.
@@ -119,6 +122,7 @@ Fields = Annotated[
     dict[str, Any], Field(description="Field values by name. `describe` lists the fields.")
 ]
 Limit = Annotated[int, Field(description="At most this many", ge=1)]
+Offset = Annotated[int, Field(description="How many to skip", ge=0)]
 DryRun = Annotated[bool, Field(description="Check the change and report, without making it")]
 
 
@@ -145,7 +149,7 @@ def build_server(
     """
     if not read_only and not agent_id:
         raise ValueError("A server that can write needs an agent_id")
-    server = MCPServer(
+    server = _Server(
         "episteme",
         version=__version__,
         instructions=_INSTRUCTIONS
@@ -172,6 +176,32 @@ def build_server(
             apply=tools.apply,
         )
     return server
+
+
+class _Server(MCPServer):
+    """An MCP server that fails loudly: on parameters it does not know, and when a tool refuses."""
+
+    async def list_tools(self) -> list[Tool]:
+        """List the tools, saying that they take no other parameters."""
+        return [
+            tool.model_copy(update={
+                "input_schema": {**tool.input_schema, "additionalProperties": False}
+            })
+            for tool in await super().list_tools()
+        ]
+
+    async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+        """Call a tool. Ignoring a misspelled ``dry_run`` would save what was only to be checked."""
+        takes = {tool.name: tool.input_schema["properties"] for tool in await self.list_tools()}
+        unknown = sorted(set(arguments) - set(takes.get(name, arguments)))
+        if unknown:
+            raise ToolError(
+                f"{name} takes {', '.join(takes[name])}, not {', '.join(unknown)}. Nothing was done"
+            )
+        result = await super().call_tool(name, arguments, context)
+        if isinstance(result, CallToolResult):
+            result.is_error = result.structured_content["status"] not in ("ok", "partial")
+        return result
 
 
 class _Tools:
@@ -235,7 +265,7 @@ class _Tools:
                         "in the order it has there"
         )] = None,
         limit: Limit = 50,
-        offset: Annotated[int, Field(description="How many to skip", ge=0)] = 0,
+        offset: Offset = 0,
     ) -> dict[str, Any]:
         """List entities of one kind, in short. `get` has all there is about one."""
         def listed(gateway: Gateway) -> GatewayResult:
@@ -249,14 +279,16 @@ class _Tools:
                 return _refused(
                     f"{resource} has no field(s) {', '.join(unknown)} (it has {', '.join(known)})"
                 )
-            for item in result.data["items"]:
-                self._seen.note(resource, item, names)
-            items = [{name: item[name] for name in names} for item in result.data["items"]]
+            found = result.data["items"]
+            items = [{name: item[name] for name in names} for item in found]
             result.data["items"] = [
                 _held(item) for item in
                 (items if only else with_state(gateway.graph, resource, items))
             ]
-            return _part(result, offset)
+            part = _part(result, offset)
+            for item in found[:len(part.data["items"])]:
+                self._seen.note(resource, item, names)
+            return part
         return self._call(listed)
 
     def search(
@@ -264,18 +296,19 @@ class _Tools:
         text: Annotated[str, Field(description="Words that all have to occur, in any order")],
         resource: Annotated[Resource | None, Field(description="Only this kind of entity")] = None,
         limit: Limit = 20,
+        offset: Offset = 0,
     ) -> dict[str, Any]:
         """Find entities by the words in them, e.g. before registering something similar."""
         def searched(gateway: Gateway) -> GatewayResult:
-            return _part(gateway.search(text, resource, limit=limit))
+            return _part(gateway.search(text, resource, limit=limit, offset=offset), offset)
         return self._call(searched)
 
     def query(
         self,
         name: Query,
-        params: Annotated[dict[str, str], Field(
-            description="The ID it takes, by its resource, e.g. {\"prediction\": \"P-runoff\"}. "
-                        "`describe` without a resource says which that is."
+        id: Annotated[str, Field(
+            description="ID of what it is about. `describe` without a resource says what kind of "
+                        "entity each query takes."
         )],
         limit: Annotated[int, Field(description="At most this many of each list", ge=1)] = 100,
     ) -> dict[str, Any]:
@@ -285,7 +318,8 @@ class _Tools:
         are: a higher `limit` shows all.
         """
         def asked(gateway: Gateway) -> GatewayResult:
-            result = gateway.query(name, **params)
+            spec = QUERY_SPECS.get(name)
+            result = gateway.query(name, **({spec.takes: id} if spec else {}))
             if result.status != "ok":
                 return result
             lengths: dict[str, int] = {}
@@ -322,10 +356,12 @@ class _Tools:
             refused = [result.message for result in results if result.status != "ok"]
             if refused:
                 return _refused("; ".join(refused))
-            return GatewayResult(
-                "ok", False, f"Showed the evidence on {', '.join(id)}",
-                data={"items": [result.data for result in results]},
-            )
+            sheets = [result.data for result in results]
+            fit = _fitting(sheets)
+            message = f"Showed the evidence on {', '.join(id[:fit])}"
+            if id[fit:]:
+                message += f". No room for more: ask for {', '.join(id[fit:])} next"
+            return GatewayResult("ok", False, message, data={"items": sheets[:fit]})
         return self._call(shown)
 
     def status(
@@ -356,6 +392,7 @@ class _Tools:
         min_severity: Literal["INFO", "WARNING", "CRITICAL"] = "INFO",
         id: Annotated[str | None, Field(description="Only findings about this entity")] = None,
         limit: Limit = 30,
+        offset: Offset = 0,
     ) -> dict[str, Any]:
         """Run every check on the graph. Reports all open findings, the worst first.
 
@@ -371,11 +408,15 @@ class _Tools:
                 and (id is None or id == f.source.partition("/")[2])
             ]
             grouped = format_grouped(wanted, named=20)
-            data = {**format_health_dict(report), "findings": grouped[:limit]}
+            shown = grouped[offset:offset + limit]
+            shown = shown[:_fitting(shown)]
             message = f"Project is {report.overall}"
-            if len(grouped) > limit:
-                message += f". Showing {limit} of {len(grouped)} kinds of finding"
-            return GatewayResult("ok", False, message, data=data)
+            if len(shown) < len(grouped):
+                message += f". Showing {len(shown)} of {len(grouped)} kinds of finding"
+                message += _going_on(offset, len(shown), len(grouped))
+            return GatewayResult(
+                "ok", False, message, data={**format_health_dict(report), "findings": shown}
+            )
         return self._session(validated)
 
     def history(
@@ -386,17 +427,23 @@ class _Tools:
             description="Only from this date (YYYY-MM-DD) or time on"
         )] = None,
         limit: Limit = 20,
+        offset: Offset = 0,
         full: Annotated[bool, Field(description="Every field, and long texts whole")] = False,
     ) -> dict[str, Any]:
         """Show what was changed, when, and by whom, latest first, with old and new values."""
         def told(gateway: Gateway) -> GatewayResult:
-            result = _part(gateway.history(id, agent_id=agent_id, since=since, limit=limit))
-            if result.status == "ok" and not full:
-                items = [_in_short(item, id) for item in result.data["items"]]
-                if items != result.data["items"]:
-                    result.data = {**result.data, "items": items}
-                    result.message += ". Shortened: `full` shows everything"
-            return result
+            result = gateway.history(
+                id, agent_id=agent_id, since=since, limit=limit, offset=offset
+            )
+            if result.status != "ok" or full:
+                return _part(result, offset)
+            items = [_in_short(item, id) for item in result.data["items"]]
+            shortened = items != result.data["items"]
+            result.data["items"] = items
+            part = _part(result, offset)
+            if shortened:
+                part.message += ". Shortened: `full` shows everything"
+            return part
         return self._call(told)
 
     # ── Writing ───────────────────────────────────────────────────
@@ -692,17 +739,36 @@ def _shortened(value: Any, place: str, longest: int, lengths: dict[str, int]) ->
     return value
 
 
-def _part(result: GatewayResult, offset: int | None = None) -> GatewayResult:
-    """Say so if there is more than what is shown, and where it goes on."""
+_LONGEST = 40_000
+"""How many characters of a list to show in one reply. Clients cut what is much longer."""
+
+
+def _fitting(items: list[Any]) -> int:
+    """Count how many of the first items fit in one reply. One always does, whole."""
+    length = 0
+    for number, item in enumerate(items):
+        length += len(json.dumps(item, ensure_ascii=False))
+        if number and length > _LONGEST:
+            return number
+    return len(items)
+
+
+def _part(result: GatewayResult, offset: int) -> GatewayResult:
+    """Show as many items as fit in one reply, and say so if there are more."""
     if result.status != "ok":
         return result
-    shown, count = len(result.data["items"]), result.data["count"]
+    items, count = result.data["items"], result.data["count"]
+    shown = items[:_fitting(items)]
     message = result.message
-    if shown < count:
-        message += f". Showing {shown}"
-        if offset is not None and shown and offset + shown < count:
-            message += f", the next one is number {offset + shown}"
-    return GatewayResult("ok", False, message, data=result.data)
+    if len(shown) < count:
+        message += f". Showing {len(shown)}" + _going_on(offset, len(shown), count)
+    return GatewayResult("ok", False, message, data={**result.data, "items": shown})
+
+
+def _going_on(offset: int, shown: int, count: int) -> str:
+    """Say how to get what comes after the part of a list that is shown, if anything does."""
+    after = offset + shown
+    return f". For the next ones, set `offset` to {after}" if shown and after < count else ""
 
 
 _FINDINGS = 10
