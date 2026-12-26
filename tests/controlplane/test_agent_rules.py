@@ -146,6 +146,25 @@ def test_what_the_evidence_cannot_tell_is_inconclusive(predicted):
     refused(predicted("refuted", 9, 0.1), "Set it to confirmed")
 
 
+def test_evidence_on_both_sides_can_be_called_inconclusive(agent, predicted):
+    refused(predicted("inconclusive", 1, 0.1), "cannot be inconclusive")
+    agent.record_run("AN-1", 4, {
+        "id": "O-2", "description": "again", "uncertainty": 0.1, "predictions": ["P-3"]})
+    assert agent.set("prediction", "P-3", {
+        "status": "inconclusive", "observed": 2.5, "observed_uncertainty": 1.5,
+        "adjudication_rationale": {"text": "one of each", "evidence_refs": ["O-P-3", "O-2"]},
+    }).status == "ok"
+
+
+def test_of_several_values_the_agent_says_which_one_it_goes_by(agent, predicted):
+    refused(predicted("confirmed", {"near": 4, "far": 1}, None), "Say in 'observed' which value")
+    verdict = {"status": "confirmed", "adjudication_rationale": {
+        "text": "t", "evidence_refs": ["O-P-3"]}}
+    refused(agent.set("prediction", "P-3", {**verdict, "observed": 5}), "no value in the evidence")
+    refused(agent.set("prediction", "P-3", {**verdict, "observed": 1}), "Set it to refuted")
+    assert agent.set("prediction", "P-3", {**verdict, "observed": 4}).status == "ok"
+
+
 def test_changing_the_verdict_needs_a_new_reason(agent):
     agent.set("prediction", "P-1", {
         "status": "confirmed", "observed": 1.1, "adjudication_rationale": BECAUSE})
@@ -281,6 +300,25 @@ def test_a_hypothesis_keeps_its_wording_once_a_prediction_of_it_is_decided(agent
     assert agent.set("hypothesis", "H-1", {"notes": "n"}).status == "ok"
     agent.register("hypothesis", {"id": "H-2", "statement": "best"})
     assert agent.set("hypothesis", "H-1", {"status": "revised", "superseded_by": "H-2"}).status == "ok"
+
+
+def test_what_would_refute_a_hypothesis_is_fixed_once_it_was_tested(agent):
+    assert agent.set("hypothesis", "H-1", {"refutation_criteria": "over 2"}).status == "ok"
+    agent.set("prediction", "P-1", {
+        "status": "refuted", "observed": 1.1, "adjudication_rationale": BECAUSE})
+    for criteria in ("over 9", None):
+        refused(agent.set("hypothesis", "H-1", {"refutation_criteria": criteria}),
+                "refutation_criteria can no longer be changed")
+    person = ep.connect(graph=agent.graph, agent_id="ada").gateway
+    result = person.set("hypothesis", "H-1", {"refutation_criteria": "over 9"})
+    assert any("It said 'over 2'" in finding.message for finding in result.findings)
+
+
+def test_what_would_refute_a_hypothesis_can_still_be_added_after_a_test(agent):
+    agent.set("prediction", "P-1", {
+        "status": "refuted", "observed": 1.1, "adjudication_rationale": BECAUSE})
+    result = agent.set("hypothesis", "H-1", {"refutation_criteria": "over 2"})
+    assert result.status == "ok" and not result.findings
 
 
 def test_dropping_an_assumption_after_a_verdict_is_pointed_out(agent):

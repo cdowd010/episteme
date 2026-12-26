@@ -6,7 +6,8 @@ from datetime import date
 
 import pytest
 
-from episteme.epistemic.evidence import changed_terms, deviation
+from episteme.epistemic.criteria import outcome
+from episteme.epistemic.evidence import changed_terms
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.invariants import validate_all
 from episteme.epistemic.model import (
@@ -106,8 +107,37 @@ def test_a_verdict_that_nothing_could_check_is_pointed_out(predicted, severity):
 ])
 def test_what_cannot_be_compared_is_not(fields):
     graph = judge(start(), CONFIRMED, **fields)
-    assert deviation(graph.predictions["P-1"]) is None
+    assert outcome(graph.predictions["P-1"]) is None
     assert not said(graph, "predictions/P-1", "apart")
+
+
+@pytest.mark.parametrize("cite", [("O-1",), ("O-1", "O-2")])
+def test_each_observation_is_held_against_the_verdict_cited_or_not(cite):
+    graph = observe(observe(start(predicted={"below": 1}), "O-1", 0.4), "O-2", 7.0)
+    graph = judge(graph, CONFIRMED, cite, observed=0.4)
+    against = "O-2 says otherwise: observed 7.0 is outside the predicted < 1"
+    assert said(graph, "predictions/P-1", against)
+    assert said(judge(graph, REFUTED, cite, observed=7.0), "predictions/P-1", "O-1 says otherwise")
+    settled = graph.transition_observation("O-2", ObservationStatus.RETRACTED)
+    assert not said(settled, "predictions/P-1", "says otherwise")
+
+
+def test_evidence_on_both_sides_is_inconclusive():
+    graph = observe(start(predicted={"below": 1}), "O-1", 7.0)
+    alone = judge(graph, INCONCLUSIVE, ["O-1"], observed=7.0)
+    assert said(alone, "predictions/P-1", "outside the predicted < 1")
+    both = judge(observe(graph, "O-2", 0.4), INCONCLUSIVE, ["O-1", "O-2"], observed=7.0)
+    assert not said(both, "predictions/P-1", "outside the predicted")
+
+
+def test_a_verdict_on_several_values_at_once_says_which_is_meant():
+    graph = observe(start(predicted={"below": 1}), "O-1", {"near": 0.4, "far": {"left": 7, "right": 8}})
+    unclear = judge(graph, CONFIRMED, ["O-1"], observed={"near": 0.4})
+    assert said(unclear, "predictions/P-1", "cannot be compared with the predicted < 1")
+    assert not said(judge(graph, CONFIRMED, ["O-1"], observed=0.4), "predictions/P-1", "observed")
+    assert not said(judge(graph, REFUTED, ["O-1"], observed=8), "predictions/P-1", "observed")
+    other = judge(graph, CONFIRMED, ["O-1"], observed=0.6)
+    assert said(other, "predictions/P-1", "observed is 0.6, but that is no value in the evidence")
 
 
 @pytest.mark.parametrize("status, observed, contradicted", [

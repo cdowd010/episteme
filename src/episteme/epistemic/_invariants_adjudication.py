@@ -10,7 +10,9 @@ that a decision is wrong, only what does not add up without an explanation.
 from __future__ import annotations
 
 from . import links
-from .criteria import FAR, NEAR, observed_conflict, outcome
+from .criteria import (
+    FAR, NEAR, checkable, describe_predicted, divided, observed_conflict, outcome, outcomes,
+)
 from .evidence import (
     ADJUDICATED, changed_terms, cited_ids, standing_observations, tests_decided,
 )
@@ -32,13 +34,14 @@ _PREMISES = "hypothesis_ids.depends_on*.assumptions.depends_on*"
 """From a prediction to the assumptions under its hypotheses."""
 
 
-@reads(prediction=())
+@reads(prediction=("observations",))
 def validate_verdict_against_numbers(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
     """Flag verdicts that what was observed speaks against, or does not settle.
 
     A range is compared with the observed value, and so are true and false.
     Numbers are compared only when at least one of them has an uncertainty.
-    There may be good reasons to decide otherwise, such as an asymmetric
+    Each observation is looked at as well, whether the verdict cites it or
+    not. There may be good reasons to decide otherwise, such as an asymmetric
     error, which is why this does not block.
 
     Severity: WARNING. INFO if there was nothing to compare, because what was
@@ -52,30 +55,21 @@ def validate_verdict_against_numbers(graph: EpistemicGraphPort, only: Scope | No
         list[Finding]: One per verdict that its outcome does not bear out (see
             ``criteria.outcome``): confirmed, stressed or inconclusive when
             the prediction failed, refuted when it did not, and either
-            confirmed or refuted when it is too close to call.
+            confirmed or refuted when it is too close to call. Also if only
+            one of its observations says so. Inconclusive is right when the
+            observations lie on both sides.
     """
     findings: list[Finding] = []
     for pid, pred in each(graph, "prediction", only):
         if pred.status not in ADJUDICATED:
             continue
-        result, severity = outcome(pred), Severity.WARNING
-        if result is None:
-            if not isinstance(pred.predicted, str) or pred.status == PredictionStatus.INCONCLUSIVE:
-                continue
-            if not any(letter.isdigit() for letter in pred.predicted):
-                severity = Severity.INFO
-            said = "nothing could check this verdict, because what was predicted is text"
-        elif result.met is None and pred.status in _FIRM:
-            said = f"{result.text}. That is what 'inconclusive' is for"
-        elif result.met is False and pred.status != PredictionStatus.REFUTED:
-            said = result.text
-        elif result.met and pred.status == PredictionStatus.REFUTED:
-            said = result.text
-        else:
-            continue
-        findings.append(
-            Finding(severity, f"predictions/{pid}", f"{pred.status.value} prediction, but {said}")
-        )
+        said = _unchecked(pred) or _spoken_against(graph, pred)
+        if said:
+            textual = isinstance(pred.predicted, str) and not any(map(str.isdigit, pred.predicted))
+            findings.append(Finding(
+                Severity.INFO if textual else Severity.WARNING, f"predictions/{pid}",
+                f"{pred.status.value} prediction, but {said}",
+            ))
     return findings
 
 
@@ -225,7 +219,8 @@ def validate_hypothesis_after_verdicts(graph: EpistemicGraphPort, only: Scope | 
 
     A verdict says something about the hypothesis as it was. Rewording it with
     the outcome in sight, or no longer naming an assumption it rests on, makes
-    it look as if that was what had been tested. A new hypothesis that takes
+    it look as if that was what had been tested, and other
+    ``refutation_criteria`` as if it had passed. A new hypothesis that takes
     the place of the old one does not.
 
     Severity: WARNING.
@@ -235,8 +230,9 @@ def validate_hypothesis_after_verdicts(graph: EpistemicGraphPort, only: Scope | 
         only: Only these records, or ``None`` for all of them (see ``scope.each``).
 
     Returns:
-        list[Finding]: Up to two WARNINGs per hypothesis: one if it was
-            reworded, and one if assumptions were dropped.
+        list[Finding]: Up to three WARNINGs per hypothesis: one if it was
+            reworded, one if what would refute it was, and one if assumptions
+            were dropped.
     """
     findings: list[Finding] = []
     for hid, hypothesis in each(graph, "hypothesis", only):
@@ -251,6 +247,16 @@ def validate_hypothesis_after_verdicts(graph: EpistemicGraphPort, only: Scope | 
                     f"hypotheses/{hid}",
                     f"Reworded after {pid} was decided. It said {_brief(then['statement'], 200)}. "
                     f"What was not tested as it now reads belongs in a hypothesis of its own",
+                ))
+                break
+        for pid, then in before.items():
+            criteria = then.get("refutation_criteria")
+            if criteria and criteria != hypothesis.refutation_criteria:
+                findings.append(Finding(
+                    Severity.WARNING,
+                    f"hypotheses/{hid}",
+                    f"What would refute it was changed after {pid} was decided. "
+                    f"It said {_brief(criteria, 200)}",
                 ))
                 break
         dropped = {
@@ -392,6 +398,39 @@ def validate_result_provenance(graph: EpistemicGraphPort, only: Scope | None = N
 
 
 # ── Private helpers ───────────────────────────────────────────────
+
+
+def _unchecked(pred: Prediction) -> str | None:
+    """Say why nothing could be compared with a prediction that claims to be decided."""
+    if pred.status == PredictionStatus.INCONCLUSIVE or outcome(pred) is not None:
+        return None
+    if isinstance(pred.predicted, str):
+        return "nothing could check this verdict, because what was predicted is text"
+    if checkable(pred) and pred.observed is not None:
+        return (
+            f"nothing could check this verdict: {_brief(pred.observed)} cannot be compared with "
+            f"the predicted {describe_predicted(pred.predicted, pred.predicted_uncertainty)}. "
+            f"Set observed to the value that is meant"
+        )
+    return None
+
+
+def _spoken_against(graph: EpistemicGraphPort, pred: Prediction) -> str | None:
+    """Say what speaks against a verdict: the value it gives, or else an observation."""
+    result = outcome(pred)
+    refuted = pred.status == PredictionStatus.REFUTED
+    if result is not None:
+        if result.met is None and pred.status in _FIRM:
+            return f"{result.text}. That is what 'inconclusive' is for"
+        if result.met is refuted and not (
+            pred.status == PredictionStatus.INCONCLUSIVE and divided(graph, pred)
+        ):
+            return result.text
+    if pred.status in _FIRM:
+        for oid, found in outcomes(graph, pred).items():
+            if found.met is refuted:
+                return f"{oid} says otherwise: {found.text}"
+    return None
 
 
 def _holds(graph: EpistemicGraphPort, aid: str) -> bool:

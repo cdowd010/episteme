@@ -5,15 +5,13 @@ its evidence was in? Is a result out of date? These come down to the same
 thing: comparing content recorded at the time with content now. Timestamps
 cannot answer them, because they do not tell two changes on the same day apart.
 
-Also how far a prediction is from what was observed, in units of uncertainty.
-
 Pure functions. No I/O.
 """
 from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import replace
-from math import hypot, isfinite
+from math import isfinite
 from typing import TYPE_CHECKING
 
 from .codec import content_hash, serialize_value
@@ -253,11 +251,13 @@ def current_grounds(graph: EpistemicGraphPort, prediction: Prediction) -> dict[s
         prediction: The prediction.
 
     Returns:
-        dict[str, object]: ``statement`` and ``assumptions`` by hypothesis ID.
+        dict[str, object]: ``statement``, ``refutation_criteria`` and
+            ``assumptions`` by hypothesis ID.
     """
     return {
         hid: {
             "statement": graph.hypotheses[hid].statement,
+            "refutation_criteria": graph.hypotheses[hid].refutation_criteria,
             "assumptions": sorted(graph.hypotheses[hid].assumptions),
         }
         for hid in sorted(prediction.hypothesis_ids) if hid in graph.hypotheses
@@ -280,28 +280,6 @@ def tests_decided(graph: EpistemicGraphPort, hid: str, predictions: Iterable[str
         pred.id for pred in sorted(decided, key=lambda pred: (pred.sequence or 0, pred.id))
         if hid in pred.grounds
     ]
-
-
-def deviation(prediction: Prediction) -> float | None:
-    """Return how far the observed value is from the predicted one.
-
-    Args:
-        prediction: The prediction, with its ``observed`` value.
-
-    Returns:
-        float | None: The distance in units of the combined uncertainty. An
-            uncertainty that is not given counts as zero, so the real
-            distance may be smaller. ``None`` if the values are not numbers,
-            or neither uncertainty is given.
-    """
-    predicted, observed = as_number(prediction.predicted), as_number(prediction.observed)
-    uncertainty = hypot(
-        as_number(prediction.predicted_uncertainty) or 0.0,
-        as_number(prediction.observed_uncertainty) or 0.0,
-    )
-    if predicted is None or observed is None or uncertainty == 0:
-        return None
-    return abs(predicted - observed) / uncertainty
 
 
 def standing_observations(
@@ -433,7 +411,6 @@ __all__ = [
     "as_number",
     "changed_terms",
     "cited_ids",
-    "deviation",
     "evidence_changes",
     "evidence_drift",
     "evidence_ref",

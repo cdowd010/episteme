@@ -28,11 +28,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 import json
-from math import isclose, sqrt
+from math import hypot, isclose, sqrt
 import re
 from typing import TYPE_CHECKING
 
-from .evidence import as_number, cited_ids, deviation, standing_observations
+from .evidence import as_number, cited_ids, standing_observations
 from .model import Observation, Prediction
 
 if TYPE_CHECKING:
@@ -201,24 +201,31 @@ def describe_predicted(value: object, uncertainty: object = None) -> str:
 
 
 def outcome(prediction: Prediction) -> Outcome | None:
-    """Compare what was observed with what a prediction claimed.
+    """Compare what a prediction says was observed with what it claimed (see ``compare``)."""
+    return compare(prediction, prediction.observed, prediction.observed_uncertainty)
+
+
+def compare(prediction: Prediction, observed: object, uncertainty: object) -> Outcome | None:
+    """Compare a value with what a prediction claimed.
 
     A range is met when the observed value lies in it, together with its
     uncertainty. Numbers agree when they are less than ``NEAR`` combined
     uncertainties apart, and disagree when they are more than ``FAR`` apart.
 
     Args:
-        prediction: The prediction, with its ``observed`` value.
+        prediction: The prediction.
+        observed: The value that was observed.
+        uncertainty: The uncertainty on it, if any.
 
     Returns:
         Outcome | None: ``None`` when the two cannot be compared: there is no
             observed value, the claim is text, or numbers come without any
             uncertainty.
     """
-    predicted, observed = prediction.predicted, prediction.observed
+    predicted = prediction.predicted
     span = as_range(predicted)
     if span is not None:
-        return _against_range(span, prediction)
+        return _against_range(span, observed, uncertainty)
     if isinstance(predicted, bool) and isinstance(observed, bool):
         alike = predicted == observed
         return Outcome(
@@ -226,23 +233,46 @@ def outcome(prediction: Prediction) -> Outcome | None:
             f"predicted {predicted} and observed {observed} are "
             + ("the same" if alike else "opposites"),
         )
-    distance = deviation(prediction)
+    distance = _distance(predicted, prediction.predicted_uncertainty, observed, uncertainty)
     if distance is None:
         return None
     return Outcome(
         True if distance < NEAR else False if distance > FAR else None,
         f"predicted {describe_predicted(predicted, prediction.predicted_uncertainty)} and "
-        f"observed {describe_predicted(observed, prediction.observed_uncertainty)} are "
+        f"observed {describe_predicted(observed, uncertainty)} are "
         f"{distance:.1f} combined uncertainties apart",
     )
+
+
+def outcomes(graph: EpistemicGraphPort, prediction: Prediction) -> dict[str, Outcome]:
+    """Return what each observation on a prediction says of it, taken by itself.
+
+    Args:
+        graph: The graph holding the observations.
+        prediction: The prediction.
+
+    Returns:
+        dict[str, Outcome]: By the ID of the observation. Without those that
+            were retracted, or cannot be compared with the claim.
+    """
+    found = {
+        obs.id: compare(prediction, obs.value, obs.uncertainty)
+        for obs in standing_observations(graph, prediction)
+    }
+    return {oid: result for oid, result in found.items() if result is not None}
+
+
+def divided(graph: EpistemicGraphPort, prediction: Prediction) -> bool:
+    """Whether some of the evidence on a prediction meets the claim, and some fails it."""
+    return {True, False} <= {result.met for result in outcomes(graph, prediction).values()}
 
 
 def observed_conflict(graph: EpistemicGraphPort, prediction: Prediction) -> str | None:
     """Say how what a verdict takes as observed differs from its evidence.
 
     ``observed`` is distilled from the observations, so it should be what the
-    observation says if there is one, and lie between the lowest and the
-    highest if there are several. The same goes for its uncertainty. Several
+    observation says if there is one, one of its values if it has several, and
+    lie between the lowest and the highest if there are several observations. The same goes for its uncertainty. Several
     observations may combine to a smaller one, but not to any smaller one,
     and may lie further apart than each of them says.
 
@@ -258,10 +288,16 @@ def observed_conflict(graph: EpistemicGraphPort, prediction: Prediction) -> str 
     observed = as_number(prediction.observed)
     if observed is None:
         return None
+    evidence = weighed(graph, prediction)
     measured = [
         (as_number(obs.value), as_number(obs.uncertainty) or None)
-        for obs in weighed(graph, prediction) if as_number(obs.value) is not None
+        for obs in evidence if as_number(obs.value) is not None
     ]
+    several = [value for obs in evidence for value in _numbers_in(obs.value)]
+    if any(abs(value - observed) <= _slack(prediction.observed, value) for value in several):
+        return None
+    if not measured and several:
+        return f"observed is {_show(prediction.observed)}, but that is no value in the evidence"
     if not measured:
         return None
     said = "the evidence says " + ", ".join(
@@ -270,7 +306,7 @@ def observed_conflict(graph: EpistemicGraphPort, prediction: Prediction) -> str 
         )
     )
     low, high = (pick(value for value, _ in measured) for pick in (min, max))
-    slack = max(_ROUNDING * max(abs(low), abs(high)), _rounding_of(prediction.observed, observed))
+    slack = _slack(prediction.observed, max(abs(low), abs(high)))
     if not low - slack <= observed <= high + slack:
         return f"observed is {_show(prediction.observed)}, but {said}"
 
@@ -326,10 +362,38 @@ def observed_in(graph: EpistemicGraphPort, prediction: Prediction) -> dict[str, 
 # ── Private helpers ───────────────────────────────────────────────
 
 
-def _rounding_of(given: object, number: float) -> float:
-    """Return how far a value may be off for having been rounded as it was given."""
+def _slack(given: object, measured: float) -> float:
+    """Return how far a value, as it was given, may be from what was measured."""
     exponent = Decimal(_show(given)).as_tuple().exponent
-    return min(0.5 * 10.0 ** exponent, _ROUGHLY * abs(number))
+    return max(
+        _ROUNDING * abs(measured), min(0.5 * 10.0 ** exponent, _ROUGHLY * abs(as_number(given))),
+    )
+
+
+def _numbers_in(value: object) -> list[float]:
+    """Return the numbers in a value that is made up of several."""
+    parts = (
+        value.values() if isinstance(value, Mapping) else value if isinstance(value, list) else ()
+    )
+    return [
+        number for part in parts
+        for number in ([as_number(part)] if as_number(part) is not None else _numbers_in(part))
+    ]
+
+
+def _distance(
+    predicted: object, predicted_uncertainty: object, observed: object, uncertainty: object
+) -> float | None:
+    """Return how far two values are apart, in units of their combined uncertainty.
+
+    An uncertainty that is not given counts as zero, so the real distance may
+    be smaller. ``None`` if the values are not numbers, or neither has one.
+    """
+    a, b = as_number(predicted), as_number(observed)
+    combined = hypot(as_number(predicted_uncertainty) or 0.0, as_number(uncertainty) or 0.0)
+    if a is None or b is None or combined == 0:
+        return None
+    return abs(a - b) / combined
 
 
 def _read_text(text: str, uncertainty: object) -> Reading:
@@ -437,15 +501,16 @@ def _range(value: Mapping[str, object], uncertainty: object) -> dict[str, float]
     return span
 
 
-def _against_range(span: dict[str, float], prediction: Prediction) -> Outcome | None:
+def _against_range(
+    span: dict[str, float], observed: object, uncertainty: object
+) -> Outcome | None:
     """Compare an observed value, with its uncertainty, to a range."""
-    observed = as_number(prediction.observed)
-    if observed is None:
+    value, spread = as_number(observed), as_number(uncertainty) or 0.0
+    if value is None:
         return None
-    spread = as_number(prediction.observed_uncertainty) or 0.0
-    low, high = observed - spread, observed + spread
+    low, high = value - spread, value + spread
     claim = describe_predicted(span)
-    seen = describe_predicted(prediction.observed, prediction.observed_uncertainty)
+    seen = describe_predicted(observed, uncertainty)
     if _inside(span, low) and _inside(span, high):
         return Outcome(True, f"observed {seen} is within the predicted {claim}")
     under = (
@@ -500,10 +565,13 @@ __all__ = [
     "UPPER",
     "as_range",
     "checkable",
+    "compare",
     "describe_predicted",
+    "divided",
     "observed_conflict",
     "observed_in",
     "outcome",
+    "outcomes",
     "read_predicted",
     "weighed",
 ]

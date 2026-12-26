@@ -135,7 +135,7 @@ def test_what_was_tested_is_renamed_along(base):
 
     _, graph = merged(base, ours, theirs)
     assert graph.predictions["P-2"].grounds == {
-        "H-2-2": {"statement": "theirs", "assumptions": ["A-2-2"]}}
+        "H-2-2": {"statement": "theirs", "refutation_criteria": None, "assumptions": ["A-2-2"]}}
 
 
 def test_reviews_from_both_sides_are_kept(base):

@@ -30,7 +30,7 @@ from .types import (
     Severity,
 )
 
-CHECKS = 2
+CHECKS = 3
 """Goes up whenever the same graph would get other notes than before.
 
 Notes that were made by an older version are then made anew, and that version

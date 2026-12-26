@@ -15,7 +15,9 @@ from collections.abc import Mapping
 from ._gateway_catalog import RESOURCE_SPECS
 from ._gateway_results import Mutation
 from ..epistemic import links
-from ..epistemic.criteria import observed_conflict, outcome
+from ..epistemic.criteria import (
+    checkable, describe_predicted, divided, observed_conflict, outcome,
+)
 from ..epistemic.evidence import (
     ADJUDICATED,
     changed_terms,
@@ -142,7 +144,13 @@ def _judge_hypothesis(
     new: Hypothesis | None,
     payload: Mapping[str, object],
 ) -> str | None:
-    if old is None or new is None or old.statement == new.statement:
+    if old is None or new is None:
+        return None
+    changed = [
+        name for name in ("statement", "refutation_criteria")
+        if getattr(old, name) and getattr(old, name) != getattr(new, name)
+    ]
+    if not changed:
         return None
     decided = tests_decided(
         graph, new.id, links.ids(graph, ("hypothesis", new.id), "~hypothesis_ids", "prediction")
@@ -151,8 +159,9 @@ def _judge_hypothesis(
         return None
     return (
         f"{', '.join(decided[:5])} said something about hypothesis {new.id} as it is worded, so "
-        f"that stays. Register the new wording as a hypothesis of its own, then set the status "
-        f"of {new.id} to 'revised' and its 'superseded_by' to the new one"
+        f"its {' and '.join(changed)} can no longer be changed. Register the new wording as a "
+        f"hypothesis of its own, then set the status of {new.id} to 'revised' and its "
+        f"'superseded_by' to the new one"
     )
 
 
@@ -194,16 +203,27 @@ def _judge_adjudication(
             f"{conflict}. Leave out 'observed' and 'observed_uncertainty' to take them from a "
             f"single observation, or record the value you mean as an observation"
         )
-    return _against_outcome(new)
+    return _against_outcome(graph, new)
 
 
-def _against_outcome(prediction: Prediction) -> str | None:
-    """Object to a verdict that the prediction's own terms speak against.
+def _against_outcome(graph: EpistemicGraphPort, prediction: Prediction) -> str | None:
+    """Object to a verdict that the prediction's own terms speak against, or cannot check.
 
     A prediction that failed may be called stressed only if it said beforehand
-    what would count as that.
+    what would count as that, and inconclusive only if some of the evidence
+    says that it did not fail.
     """
     result = outcome(prediction)
+    if prediction.status == PredictionStatus.INCONCLUSIVE and (
+        result is None or divided(graph, prediction)
+    ):
+        return None
+    if result is None and checkable(prediction) and prediction.observed is not None:
+        claim = describe_predicted(prediction.predicted, prediction.predicted_uncertainty)
+        return (
+            f"Say in 'observed' which value the verdict on {prediction.id} goes by: "
+            f"{prediction.observed!r} cannot be compared with the predicted {claim}"
+        )
     if result is None or result.met is None:
         return None
     if result.met:
@@ -262,7 +282,10 @@ def _judge_observation(
         return None
     if not old.predictions:
         return None
-    instead = "To take it back, use `transition` to 'retracted' or 'disputed'"
+    instead = (
+        "If it is wrong, or linked to the wrong prediction, use `transition` to 'retracted', "
+        "and register a corrected one"
+    )
     if new is None or not old.predictions <= new.predictions:
         return (
             f"Observation {old.id} bears on {', '.join(sorted(old.predictions))}, "
@@ -272,7 +295,7 @@ def _judge_observation(
     if edited:
         return (
             f"Observation {old.id} is evidence, so {', '.join(edited)} can no longer be "
-            f"changed. {instead}, and register a corrected one"
+            f"changed. {instead}"
         )
     return None
 

@@ -8,12 +8,12 @@ many it left out.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime
 import re
 
 from ..epistemic.codec import COLLECTIONS
-from ..epistemic.criteria import describe_predicted, outcome
+from ..epistemic.criteria import describe_predicted, outcome, outcomes
 from ..epistemic.evidence import standing_observations
 from ..epistemic.model import Discovery, Hypothesis, Objective, Prediction
 from ..epistemic.overview import SETTLED, Overview, overview_of
@@ -233,11 +233,7 @@ def _awaiting_verdict(graph: EpistemicGraphPort, prediction: Prediction) -> Line
     )
     detail = f"observed {seen}"
     if len(evidence) == 1:
-        [latest] = evidence
-        reading = outcome(replace(
-            prediction, observed=latest.value, observed_uncertainty=latest.uncertainty,
-        ))
-        if reading is not None:
+        for reading in outcomes(graph, prediction).values():
             detail = reading.text
     return Line(prediction.id, _claim(prediction), detail)
 
