@@ -188,4 +188,15 @@ the parameter named after its resource.
 """
 
 
-__all__ = ["QuerySpec", "RESOURCE_SPECS", "ResourceSpec", "QUERY_SPECS"]
+def spec_of(resource: str) -> ResourceSpec:
+    """Return the ``ResourceSpec`` for a resource key.
+
+    Raises:
+        KeyError: If there is no such resource, naming those there are.
+    """
+    if resource not in RESOURCE_SPECS:
+        raise KeyError(f"Unknown resource: {resource!r} (use one of {', '.join(RESOURCE_SPECS)})")
+    return RESOURCE_SPECS[resource]
+
+
+__all__ = ["QUERY_SPECS", "QuerySpec", "RESOURCE_SPECS", "ResourceSpec", "spec_of"]

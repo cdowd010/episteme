@@ -72,4 +72,18 @@ class GatewayResult:
     data: Mapping[str, object] | None = None
 
 
-__all__ = ["GatewayResult", "Mutation"]
+class Rejected(Exception):
+    """A request was refused before it could make any difference.
+
+    Attributes:
+        message: What is wrong, and what to do instead.
+        findings: The schema findings behind it, if any.
+    """
+
+    def __init__(self, message: str, findings: list[Finding] | None = None) -> None:
+        super().__init__(message)
+        self.message = message
+        self.findings = findings or []
+
+
+__all__ = ["GatewayResult", "Mutation", "Rejected"]

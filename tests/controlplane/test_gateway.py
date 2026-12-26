@@ -15,8 +15,7 @@ query                     — hypothesis_lineage; refutation_impact; parameter_i
                             assumption_support_status; unknown type; id coercion
 _finalize_mutation        — CRITICAL blocks + graph unchanged; WARNING passes;
                             dry_run skips commit
-_matches_filters          — list-contains; dict-subset; scalar-eq; no-match
-_validate_payload         — no validator → []; validator called
+payload validator         — without one, a payload is taken as it is; with one, it can refuse
 build_gateway             — returns working Gateway
 """
 from __future__ import annotations
@@ -27,9 +26,8 @@ from typing import Any
 import pytest
 
 from episteme.controlplane.factory import build_gateway
-from episteme.controlplane.gateway import Gateway
+from episteme.controlplane.gateway import Gateway, GatewayResult
 from episteme.controlplane.validate import DomainValidator
-from episteme.controlplane._gateway_results import GatewayResult
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.types import Finding, Severity
 
@@ -244,16 +242,16 @@ def test_register_payload_validator_warning_does_not_block(gw):
     assert result.changed is True
 
 
-def test_validate_payload_no_validator_returns_empty(gw):
-    findings = gw._validate_payload("hypothesis", HYPOTHESIS_PAYLOAD)
-    assert findings == []
+def test_without_a_payload_validator_a_payload_is_taken_as_it_is(gw):
+    assert gw.register("hypothesis", HYPOTHESIS_PAYLOAD).status == "ok"
 
 
-def test_validate_payload_delegates_to_validator():
+def test_what_the_payload_validator_objects_to_is_not_registered():
     gw2 = Gateway(EpistemicGraph(), DomainValidator(), payload_validator=_BlockingValidator())
-    findings = gw2._validate_payload("hypothesis", HYPOTHESIS_PAYLOAD)
-    assert len(findings) == 1
-    assert findings[0].severity == Severity.CRITICAL
+    result = gw2.register("hypothesis", HYPOTHESIS_PAYLOAD)
+    assert result.status == "error"
+    assert [finding.severity for finding in result.findings] == [Severity.CRITICAL]
+    assert not gw2.graph.hypotheses
 
 
 # ── get ───────────────────────────────────────────────────────────
@@ -329,35 +327,23 @@ def test_list_multiple_entities_filter(gw):
     assert result.data["items"][0]["id"] == "H-002"
 
 
-# ── _matches_filters ──────────────────────────────────────────────
+def test_a_filter_on_a_list_asks_what_it_holds(gw):
+    for hid in ("H-001", "H-002"):
+        gw.register("hypothesis", {**HYPOTHESIS_PAYLOAD, "id": hid})
+    gw.register("prediction", {**PREDICTION_PAYLOAD, "hypothesis_ids": ["H-001", "H-002"]})
+    assert gw.list("prediction", hypothesis_ids="H-001").data["count"] == 1
+    assert gw.list("prediction", hypothesis_ids=["H-001", "H-002"]).data["count"] == 1
+    assert gw.list("prediction", hypothesis_ids=["H-001", "H-999"]).data["count"] == 0
 
 
-def test_matches_filters_scalar_match(gw):
-    assert gw._matches_filters({"status": "active"}, {"status": "active"}) is True
-
-
-def test_matches_filters_scalar_no_match(gw):
-    assert gw._matches_filters({"status": "active"}, {"status": "revised"}) is False
-
-
-def test_matches_filters_list_contains(gw):
-    item = {"hypothesis_ids": ["H-001", "H-002"]}
-    assert gw._matches_filters(item, {"hypothesis_ids": "H-001"}) is True
-    assert gw._matches_filters(item, {"hypothesis_ids": "H-999"}) is False
-
-
-def test_matches_filters_dict_subset(gw):
-    item = {"parameter_constraints": {"PAR-001": "<0.05", "PAR-002": ">0"}}
-    assert gw._matches_filters(item, {"parameter_constraints": {"PAR-001": "<0.05"}}) is True
-    assert gw._matches_filters(item, {"parameter_constraints": {"PAR-999": "x"}}) is False
-
-
-def test_matches_filters_empty_filters_always_true(gw):
-    assert gw._matches_filters({"id": "X"}, {}) is True
-
-
-def test_matches_filters_missing_key_no_match(gw):
-    assert gw._matches_filters({}, {"status": "active"}) is False
+def test_a_filter_on_a_mapping_asks_for_part_of_it(gw):
+    for name in ("PAR-001", "PAR-002"):
+        gw.register("parameter", {"id": name, "name": name, "value": 1})
+    limits = {"PAR-001": "<0.05", "PAR-002": ">0"}
+    gw.register("hypothesis", {**HYPOTHESIS_PAYLOAD, "parameter_constraints": limits})
+    assert gw.list("hypothesis", parameter_constraints={"PAR-001": "<0.05"}).data["count"] == 1
+    assert gw.list("hypothesis", parameter_constraints={"PAR-001": ">0"}).data["count"] == 0
+    assert gw.list("hypothesis", parameter_constraints="PAR-001").data["count"] == 0
 
 
 # ── set ───────────────────────────────────────────────────────────

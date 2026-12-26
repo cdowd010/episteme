@@ -125,7 +125,7 @@ def test_optional_packages_stay_where_they_are_needed(package: str, place: str) 
 
 
 def test_only_the_gateway_changes_the_graph() -> None:
-    """Outside the kernel, nothing else calls what makes a changed graph."""
+    """Outside the kernel, only its steps call what makes a changed graph."""
     changes = ("register_", "update_", "transition_", "remove_", "add_pairwise_separation",
                "record_analysis_result")
     found = {}
@@ -139,4 +139,6 @@ def test_only_the_gateway_changes_the_graph() -> None:
                 and "graph" in ast.unparse(node.func.value)
             ):
                 found.setdefault(name, set()).add(node.func.attr)
-    assert set(found) == {"episteme.controlplane.gateway"}
+    assert set(found) == {"episteme.controlplane._steps"}
+    users = {name for name, path in modules() if "episteme.controlplane._steps" in imports(name, path)}
+    assert users == {"episteme.controlplane.gateway"}

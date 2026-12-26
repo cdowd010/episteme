@@ -17,106 +17,35 @@ Not responsible for:
   - Prose sync, view rendering, or any I/O of its own.
   - Formatting human CLI output.
 
-Every change, single or batched, takes the same route: ``_step`` works out the
-new graph for one mutation, and ``_check`` decides whether the outcome may be
-committed.
+Every change, single or batched, takes the same route: a ``Stepper`` works out
+the new graph for one mutation (``_steps.py``), and ``_check`` decides whether
+the outcome may be committed.
 """
 from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass
 from datetime import date
-import json
-from pathlib import PurePosixPath
 
-from ._gateway_catalog import QUERY_SPECS, RESOURCE_SPECS, ResourceSpec
-from ._gateway_results import GatewayResult, Mutation
-from .agent_rules import RESULT_ALONE, objection
+from ._gateway_catalog import QUERY_SPECS, RESOURCE_SPECS, spec_of
+from ._gateway_results import GatewayResult, Mutation, Rejected
+from ._reading import matching, require_entity, require_fields, some, told
+from ._steps import Step, Stepper
+from .agent_rules import RESULT_ALONE
 from .schema import describe_queries, describe_resource, describe_resources
 from .search import search
 from .validate import validate_project
-from ..epistemic.criteria import describe_predicted, observed_in, read_predicted
-from ..epistemic.codec import (
-    build_entity,
-    content_hash,
-    entity_id_type,
-    entity_to_dict,
-    get_entity_class,
-    normalize_payload,
-    reference_fields,
-    serialize_value,
-    status_enum_type,
-    wrap_lone_items,
-)
-from ..epistemic.evidence import ADJUDICATED
-from ..epistemic.history import Changes, changes_between, visible_changes
-from ..epistemic.links import forward_fields, outgoing
-from ..epistemic.model import Prediction, Review
-from ..epistemic.naming import new_id
+from ..epistemic.codec import content_hash, entity_to_dict, normalize_payload, serialize_value
+from ..epistemic.history import Changes, changes_between
 from ..epistemic.ports import (
     EpistemicGraphPort,
-    PayloadValidator,
     GraphValidator,
+    PayloadValidator,
     TransactionLog,
 )
-from ..epistemic.reviews import TARGETS, parties, reviews_of
-from ..epistemic.types import Finding, MeasurementRegime, Severity
-from ..epistemic.errors import EpistemicError
-
-
-_NO_FIELD = object()
-
-_REVIEWED = {
-    "prediction": (
-        "status", "observed", "observed_uncertainty", "observed_bound", "adjudication_rationale",
-        "predicted", "predicted_uncertainty",
-    ),
-    "hypothesis": ("status", "statement"),
-    "assumption": ("status", "statement"),
-}
-"""What a review is of. If another session changed any of it, the review is a conflict."""
-
-
-class _Rejected(Exception):
-    """A mutation was refused before reaching the invariant check."""
-
-    def __init__(self, message: str, findings: list[Finding] | None = None) -> None:
-        super().__init__(message)
-        self.message = message
-        self.findings = findings or []
-
-
-@dataclass(frozen=True)
-class _Step:
-    """One mutation worked out against a graph, but not yet committed.
-
-    Attributes:
-        mutation: What was asked for.
-        before: The values it replaced. If they differ when the mutation is
-            replayed on another graph, someone else changed them meanwhile.
-        previous: The graph it was applied to.
-        graph: The resulting graph.
-        operation: Operation name for the transaction log.
-        identifier: ID of the entity affected.
-        entity: The entity after the mutation (or before, if removed).
-        message: Success message.
-        invalidates: Whether it moved an entity into one of its resource's
-            ``invalidating_statuses``.
-        note: Something the caller should know about how the input was
-            read, or ``None``.
-    """
-
-    mutation: Mutation
-    before: Mapping[str, object]
-    previous: EpistemicGraphPort
-    graph: EpistemicGraphPort
-    operation: str
-    identifier: str
-    entity: Mapping[str, object]
-    message: str
-    invalidates: bool = False
-    note: str | None = None
+from ..epistemic.reviews import TARGETS
+from ..epistemic.types import Finding, Severity
 
 
 @dataclass(frozen=True)
@@ -130,7 +59,7 @@ class _Unsaved:
     changes: Changes
 
     @classmethod
-    def of(cls, step: _Step, transaction_id: str | None, changes: Changes) -> _Unsaved:
+    def of(cls, step: Step, transaction_id: str | None, changes: Changes) -> _Unsaved:
         return cls(step.mutation, step.before, step.identifier, transaction_id, changes)
 
 
@@ -176,12 +105,11 @@ class Gateway:
         """
         self._graph = graph
         self._validator = validator
-        self._payload_validator = payload_validator
+        self._stepper = Stepper(payload_validator, agent_id, agent_rules)
         self._transaction_log = transaction_log
         self._agent_id = agent_id
         self._agent_rules = agent_rules
         self._unsaved: list[_Unsaved] = []
-        self._named: set[str] = set()       # refs of what got its ID here
 
     @property
     def graph(self) -> EpistemicGraphPort:
@@ -221,10 +149,7 @@ class Gateway:
         Raises:
             KeyError: If the resource is not supported.
         """
-        if resource not in RESOURCE_SPECS:
-            raise KeyError(
-                f"Unknown resource: {resource!r} (use one of {', '.join(RESOURCE_SPECS)})"
-            )
+        spec_of(resource)
         return resource
 
     # ── Mutations ─────────────────────────────────────────────────
@@ -530,8 +455,8 @@ class Gateway:
                 on success, or ``status="error"`` if not found.
         """
         try:
-            entity = self._require_entity(self._graph, resource, identifier)
-        except _Rejected as exc:
+            entity = require_entity(self._graph, resource, identifier)
+        except Rejected as exc:
             return self._error_result(exc.message)
         return GatewayResult(
             status="ok",
@@ -575,26 +500,13 @@ class Gateway:
                 there are more than ``data["count"]``.
         """
         try:
-            self.resolve_resource(resource)
-        except KeyError as exc:
+            collection = getattr(self._graph, spec_of(resource).collection_attr)
+            require_fields(resource, filters or {}, "filter")
+        except (KeyError, Rejected) as exc:
             return self._error_result(exc.args[0])
-
-        filters = filters or {}
-        known = get_entity_class(resource).__dataclass_fields__
-        unknown = sorted(set(filters) - set(known))
-        if unknown:
-            return self._error_result(
-                f"Cannot filter {resource} by {unknown}: no such field (it has {', '.join(known)})"
-            )
-        wanted = normalize_payload(filters)
-        collection = getattr(self._graph, RESOURCE_SPECS[resource].collection_attr)
-        candidates = (
-            entity_to_dict(collection[identifier])
-            for identifier in self._candidates(resource, wanted)
-        )
-        return _some(
-            (item for item in candidates if self._matches_filters(item, wanted)),
-            f"Listed {{}} {resource}(s)", limit, offset,
+        wanted = normalize_payload(filters or {})
+        return some(
+            matching(self._graph, resource, wanted), f"Listed {{}} {resource}(s)", limit, offset,
             total=None if wanted else len(collection),
         )
 
@@ -618,7 +530,7 @@ class Gateway:
             return self._error_result(f"Unknown resource: {resource!r}")
         if not text.strip():
             return self._error_result("Say what to look for")
-        return _some(search(self._graph, text, resource), "Found {} match(es)", limit)
+        return some(search(self._graph, text, resource), "Found {} match(es)", limit)
 
     def query(self, query_type: str, **params: object) -> GatewayResult:
         """Run a named read-only query across the epistemic graph.
@@ -645,8 +557,8 @@ class Gateway:
             )
         [identifier] = params.values()
         try:
-            found = self._require_entity(self._graph, spec.takes, identifier)
-        except _Rejected as exc:
+            found = require_entity(self._graph, spec.takes, identifier)
+        except Rejected as exc:
             return self._error_result(exc.message)
 
         result = getattr(self._graph, spec.method_name)(found.id)
@@ -712,14 +624,14 @@ class Gateway:
             return self._error_result("There is no log here: it is kept in a workspace")
         if resource is not None and resource not in RESOURCE_SPECS:
             return self._error_result(f"Unknown resource: {resource!r}")
-        told = (
+        changes = (
             item
             for entry in self._transaction_log.latest(identifier, agent_id)
             if (agent_id is None or entry.get("agent_id") == agent_id)
             and (since is None or str(entry["timestamp"])[:10] >= str(since)[:10])
-            for item in reversed(_told(entry, resource, identifier))
+            for item in reversed(told(entry, resource, identifier))
         )
-        found = _some(told, "Found {} change(s)", limit)
+        found = some(changes, "Found {} change(s)", limit)
         if identifier is not None and not found.data["count"]:
             return self._error_result(f"No change to {identifier!r} is on record")
         return found
@@ -755,7 +667,7 @@ class Gateway:
                 was. ``data["name_taken"]`` says that nothing is wrong but
                 that someone else was given the same ID at the same time.
         """
-        steps: list[_Step] = []
+        steps: list[Step] = []
         current = graph
         for original in self._unsaved:
             mutation = original.mutation
@@ -763,8 +675,8 @@ class Gateway:
             if mutation.verb == "restore":
                 return self._error_result(f"Conflict: {what} would discard newer changes")
             try:
-                step = self._step(current, mutation)
-            except _Rejected as exc:
+                step = self._stepper.step(current, mutation)
+            except Rejected as exc:
                 refused = self._error_result(
                     f"Conflict: {what}: {exc.message}", findings=exc.findings
                 )
@@ -772,7 +684,7 @@ class Gateway:
                 name = mutation.payload.get("id")
                 if (
                     mutation.verb in ("register", "review")
-                    and f"{made}/{name}" in self._named
+                    and self._stepper.named(made, name)
                     and name in getattr(graph, RESOURCE_SPECS[made].collection_attr)
                 ):
                     refused.data = {"name_taken": name}
@@ -816,7 +728,7 @@ class Gateway:
             return self._error_result(
                 "Restoring a snapshot discards what was recorded since. Leave it to a person"
             )
-        step = _Step(
+        step = Step(
             mutation=Mutation("restore", "graph", label, {"content": content_hash(graph)}),
             before={},
             previous=self._graph,
@@ -834,20 +746,20 @@ class Gateway:
     def _apply_one(self, mutation: Mutation, dry_run: bool) -> GatewayResult:
         """Run a single mutation through the shared commit path."""
         try:
-            step = self._step(self._graph, mutation)
-        except _Rejected as exc:
+            step = self._stepper.step(self._graph, mutation)
+        except Rejected as exc:
             return self._error_result(exc.message, findings=exc.findings)
         message = step.message + (f"; {step.note}" if step.note else "")
         return self._commit([step], dry_run, message=message, data={"resource": step.entity})
 
     def _apply_all(self, mutations: list[Mutation], dry_run: bool) -> GatewayResult:
         """Run several mutations through the shared commit path, as one."""
-        steps: list[_Step] = []
+        steps: list[Step] = []
         graph = self._graph
         for number, mutation in enumerate(mutations, start=1):
             try:
-                step = self._step(graph, mutation)
-            except _Rejected as exc:
+                step = self._stepper.step(graph, mutation)
+            except Rejected as exc:
                 name = mutation.identifier or mutation.payload.get("id", "")
                 where = f"Mutation {number} ({mutation.verb} {mutation.resource} {name!r})"
                 return self._error_result(f"{where}: {exc.message}", findings=exc.findings)
@@ -868,298 +780,10 @@ class Gateway:
         message = "; ".join([f"Applied {len(steps)} mutation(s)", *notes])
         return self._commit(steps, dry_run, message=message, data={"items": items})
 
-    def _step(self, graph: EpistemicGraphPort, mutation: Mutation) -> _Step:
-        """Work out the effect of one mutation on a graph.
-
-        Raises:
-            _Rejected: If the mutation is malformed or the graph refuses it.
-        """
-        handlers = {
-            "register": self._step_register,
-            "set": self._step_set,
-            "transition": self._step_transition,
-            "remove": self._step_remove,
-            "record_result": self._step_record_result,
-            "review": self._step_review,
-        }
-        handler = handlers.get(mutation.verb)
-        if handler is None:
-            raise _Rejected(f"Unknown verb: {mutation.verb!r} (use one of {', '.join(handlers)})")
-        try:
-            self.resolve_resource(mutation.resource)
-            if mutation.verb in ("register", "set") and isinstance(mutation.payload, Mapping):
-                lone = wrap_lone_items(get_entity_class(mutation.resource), mutation.payload)
-                mutation = replace(mutation, payload=lone)
-            step = handler(graph, mutation, self._resource_spec(mutation.resource))
-        except KeyError as exc:
-            raise _Rejected(str(exc.args[0])) from exc
-        except EpistemicError as exc:
-            raise _Rejected(str(exc)) from exc
-        if self._agent_rules:
-            refusal = objection(graph, step.graph, mutation, step.identifier, self._agent_id)
-            if refusal:
-                raise _Rejected(refusal)
-        return step
-
-    def _step_register(
-        self, graph: EpistemicGraphPort, mutation: Mutation, spec: ResourceSpec
-    ) -> _Step:
-        resource = mutation.resource
-        if resource == "review":
-            raise _Rejected("Use `review` to give one: it says what it is of, and who gave it")
-        if mutation.payload.get("id") is None:
-            named = new_id(
-                spec.id_prefix, _telling(resource, spec, mutation.payload),
-                getattr(graph, spec.collection_attr).__contains__,
-            )
-            mutation = replace(mutation, payload={**mutation.payload, "id": named})
-            self._named.add(f"{resource}/{named}")
-        today = {
-            f.name: date.today().isoformat() for f in fields(get_entity_class(resource))
-            if f.metadata.get("defaults_to") == "today" and mutation.payload.get(f.name) is None
-        }
-        if today:
-            mutation = replace(mutation, payload={**mutation.payload, **today})
-        note = None
-        if resource == "prediction":
-            read, note = _read_prediction(mutation.payload, {})
-            mutation = replace(mutation, payload=read)
-        self._require_valid_payload(resource, mutation.payload)
-        entity = self._build(resource, mutation.payload)
-        self._stamp_author(entity, spec, mutation.payload, registering=True)
-        if getattr(entity, "created", _NO_FIELD) is None:
-            entity.created = date.today()
-        graph.expect((kind, other) for _, kind, other in outgoing(resource, entity))
-        registered = getattr(graph, spec.register_method)(entity)
-        return self._made_step(
-            graph, mutation, _without_acceptances(registered, resource, entity.id),
-            operation=f"register_{resource}",
-            identifier=entity.id,
-            message=f"Registered {resource} {entity.id!r}",
-            note=note,
-        )
-
-    def _step_set(
-        self, graph: EpistemicGraphPort, mutation: Mutation, spec: ResourceSpec
-    ) -> _Step:
-        resource, identifier = mutation.resource, mutation.identifier
-        entity = self._require_entity(graph, resource, identifier)
-        changes = normalize_payload(mutation.payload)
-        if changes.get("id", identifier) != identifier:
-            raise _Rejected(
-                f"Cannot change the id of {resource} {identifier!r}: "
-                f"other entities refer to it. Register a new one instead"
-            )
-        current = entity_to_dict(entity)
-        note = None
-        if resource == "prediction":
-            changes, note = _read_prediction(changes, current)
-            mutation = replace(mutation, payload=changes)
-        self._require_valid_payload(resource, changes, partial=True)
-
-        for field_name, date_field in spec.change_stamps.items():
-            if (
-                date_field not in changes
-                and field_name in changes
-                and changes[field_name] != current[field_name]
-            ):
-                changes[date_field] = date.today().isoformat()
-        updated = self._build(resource, {**current, **changes})
-        if resource == "prediction" and "adjudication_rationale" in changes:
-            found = _observed_in(graph, updated)
-            if found:
-                changes.update(found)
-                mutation = replace(mutation, payload=changes)
-                updated = self._build(resource, {**current, **changes})
-                taken = describe_predicted(updated.observed, updated.observed_uncertainty)
-                note = "; ".join(filter(None, (note, f"took observed {taken} from the evidence")))
-        self._stamp_author(updated, spec, changes, registering=False)
-        if resource == "review" and changes.get("reply") != current["reply"] and "reply" in changes:
-            updated.replied_by = self._agent_id if changes["reply"] else None
-        return self._made_step(
-            graph, mutation, getattr(graph, spec.update_method)(updated),
-            operation=f"update_{resource}",
-            identifier=identifier,
-            message=f"Updated {resource} {identifier!r}",
-            before={name: current[name] for name in changes},
-            note=note,
-        )
-
-    def _step_transition(
-        self, graph: EpistemicGraphPort, mutation: Mutation, spec: ResourceSpec
-    ) -> _Step:
-        resource, identifier = mutation.resource, mutation.identifier
-        if spec.transition_method is None:
-            raise _Rejected(f"{resource!r} does not support status transitions")
-        entity = self._require_entity(graph, resource, identifier)
-        new_status = mutation.payload.get("status")
-        status_type = status_enum_type(resource)
-        try:
-            target = status_type(serialize_value(new_status))
-        except ValueError:
-            allowed = ", ".join(repr(member.value) for member in status_type)
-            raise _Rejected(
-                f"Invalid status {new_status!r} for {resource} (use one of {allowed})"
-            ) from None
-        if entity.status == target:
-            return self._made_step(
-                graph, mutation, graph,
-                operation=f"transition_{resource}",
-                identifier=identifier,
-                message=f"{resource.capitalize()} {identifier!r} is {target.value!r} already",
-            )
-        return self._made_step(
-            graph, mutation, getattr(graph, spec.transition_method)(entity.id, target),
-            operation=f"transition_{resource}",
-            identifier=identifier,
-            message=f"Transitioned {resource} {identifier!r} to {target.value!r}",
-            before={"status": entity.status.value},
-        )
-
-    def _step_remove(
-        self, graph: EpistemicGraphPort, mutation: Mutation, spec: ResourceSpec
-    ) -> _Step:
-        resource, identifier = mutation.resource, mutation.identifier
-        entity = self._require_entity(graph, resource, identifier)
-        removed = entity_to_dict(entity)
-        return _Step(
-            mutation=mutation,
-            before=removed,
-            previous=graph,
-            graph=_without_acceptances(
-                getattr(graph, spec.remove_method)(entity.id), resource, entity.id
-            ),
-            operation=f"remove_{resource}",
-            identifier=identifier,
-            entity=removed,
-            message=f"Removed {resource} {identifier!r}",
-        )
-
-    def _step_record_result(
-        self, graph: EpistemicGraphPort, mutation: Mutation, spec: ResourceSpec
-    ) -> _Step:
-        resource, identifier = mutation.resource, mutation.identifier
-        if resource != "analysis":
-            raise _Rejected(f"Results are recorded on an analysis, not on {resource!r}")
-        entity = self._require_entity(graph, resource, identifier)
-        if mutation.payload.get("result") is None:
-            raise _Rejected("A result is required")
-        changes = {
-            "last_result": mutation.payload["result"],
-            "last_result_sha": mutation.payload.get("git_sha"),
-            "last_result_date": mutation.payload.get("result_date"),
-        }
-        self._require_valid_payload(resource, changes, partial=True)
-        current = entity_to_dict(entity)
-        parsed = self._build(resource, {**current, **changes})
-        return self._made_step(
-            graph, mutation,
-            graph.record_analysis_result(
-                entity.id,
-                parsed.last_result,
-                git_sha=parsed.last_result_sha,
-                result_date=parsed.last_result_date,
-                parameters=mutation.payload.get("parameters"),
-            ),
-            operation="record_analysis_result",
-            identifier=identifier,
-            message=f"Recorded result of analysis {identifier!r}",
-            before={name: current[name] for name in changes},
-        )
-
-    def _step_review(
-        self, graph: EpistemicGraphPort, mutation: Mutation, spec: ResourceSpec
-    ) -> _Step:
-        resource, identifier = mutation.resource, mutation.identifier
-        if resource not in TARGETS:
-            raise _Rejected(
-                f"Only the verdict on a prediction, a hypothesis or an assumption can be "
-                f"reviewed, not {resource!r}"
-            )
-        entity = self._require_entity(graph, resource, identifier)
-        agrees = mutation.payload.get("agrees")
-        if not isinstance(agrees, bool):
-            raise _Rejected("Say whether you agree: 'agrees' is true or false")
-        if not self._agent_id:
-            raise _Rejected("A review needs the name of whoever gives it (--by NAME, or agent_id)")
-        note = str(mutation.payload.get("note") or "").strip() or None
-        if note is None and self._agent_rules:
-            raise _Rejected(f"Say why you {'agree' if agrees else 'disagree'}: give a note")
-
-        # Someone's review of what they reviewed before takes the place of the earlier one.
-        mine = next((
-            review for review in reviews_of(graph, resource, identifier)
-            if review.id and review.by == self._agent_id
-            and (resource != "prediction" or review.verdict_status == entity.status.value)
-        ), None)
-        rid = mine.id if mine else mutation.payload.get("id")
-        if rid is None:
-            rid = f"{RESOURCE_SPECS['review'].id_prefix}-{identifier}"
-            if rid in graph.reviews:
-                rid = new_id(rid, "", graph.reviews.__contains__)
-            self._named.add(f"review/{rid}")
-        review = Review(
-            id=rid, agrees=agrees, note=note, by=self._agent_id, date=date.today(),
-            reply=mine and mine.reply, replied_by=mine and mine.replied_by,
-            **{resource: entity.id},
-        )
-        reviewed = (graph.remove_review(rid) if mine else graph).register_review(review)
-        if resource == "prediction" and self._agent_id in parties(graph, entity):
-            raise _Rejected(
-                f"{self._agent_id!r} decided {identifier} or recorded evidence it rests on: "
-                f"a review has to come from someone else"
-            )
-        what = (
-            f"the verdict on {identifier!r} ({entity.status.value})" if resource == "prediction"
-            else repr(identifier)
-        )
-        current = entity_to_dict(entity)
-        return _Step(
-            mutation=replace(mutation, payload={**mutation.payload, "id": rid}),
-            before={name: current[name] for name in _REVIEWED[resource]},
-            previous=graph,
-            graph=reviewed,
-            operation=f"review_{resource}",
-            identifier=identifier,
-            entity=entity_to_dict(reviewed.reviews[rid]),
-            message=f"{'Agreed with' if agrees else 'Objected to'} {what}",
-        )
-
-    def _made_step(
-        self,
-        previous: EpistemicGraphPort,
-        mutation: Mutation,
-        graph: EpistemicGraphPort,
-        *,
-        operation: str,
-        identifier: str,
-        message: str,
-        before: Mapping[str, object] | None = None,
-        note: str | None = None,
-    ) -> _Step:
-        """Assemble a step whose entity is still in the graph afterwards."""
-        entity = entity_to_dict(self._require_entity(graph, mutation.resource, identifier))
-        if mutation.resource == "prediction" and mutation.payload.get("supersedes"):
-            note = "; ".join(filter(None, (note, _replaced(previous, graph, entity["supersedes"]))))
-        before = before or {}
-        status = entity.get("status")
-        invalidating = self._resource_spec(mutation.resource).invalidating_statuses
-        return _Step(
-            mutation=_settled(mutation, entity),
-            before=before,
-            previous=previous,
-            graph=graph,
-            operation=operation,
-            identifier=identifier,
-            entity=entity,
-            message=message,
-            invalidates=status in invalidating and before.get("status", status) != status,
-            note=note,
-        )
 
     def _commit(
         self,
-        steps: list[_Step],
+        steps: list[Step],
         dry_run: bool,
         *,
         message: str,
@@ -1207,7 +831,7 @@ class Gateway:
         self._unsaved.extend(unsaved)
         return GatewayResult("ok", True, message, introduced, transaction_id, data)
 
-    def _check(self, steps: list[_Step]) -> tuple[list[Finding], list[Finding]]:
+    def _check(self, steps: list[Step]) -> tuple[list[Finding], list[Finding]]:
         """Validate the outcome of the steps against what was already true.
 
         Only CRITICAL findings the steps introduce can block. Otherwise one
@@ -1247,101 +871,6 @@ class Gateway:
             was, now = self._validator.validate(before), self._validator.validate(after)
         return _new_findings(now, was)
 
-    def _resource_spec(self, resource: str) -> ResourceSpec:
-        """Look up the ``ResourceSpec`` for a canonical resource key.
-
-        Raises:
-            KeyError: If ``resource`` is not in ``RESOURCE_SPECS``.
-        """
-        return RESOURCE_SPECS[resource]
-
-    def _require_entity(
-        self, graph: EpistemicGraphPort, resource: str, identifier: object
-    ) -> object:
-        """Find an entity by resource key and string ID.
-
-        Raises:
-            _Rejected: If the resource is unknown or the entity is absent.
-        """
-        try:
-            self.resolve_resource(resource)
-        except KeyError as exc:
-            raise _Rejected(exc.args[0]) from exc
-        collection = getattr(graph, self._resource_spec(resource).collection_attr)
-        entity = (
-            collection.get(entity_id_type(resource)(identifier))
-            if isinstance(identifier, str) else None
-        )
-        if entity is None:
-            raise _Rejected(f"{resource} {identifier!r} not found")
-        return entity
-
-    def _build(self, resource: str, payload: Mapping[str, object]) -> object:
-        """Construct the typed entity, or reject the payload."""
-        try:
-            return build_entity(resource, payload)
-        except (TypeError, ValueError) as exc:
-            raise _Rejected(f"Invalid payload: {exc}") from exc
-
-    def _validate_payload(
-        self,
-        resource: str,
-        payload: Mapping[str, object],
-        *,
-        partial: bool = False,
-    ) -> list[Finding]:
-        """Run schema validation if a ``PayloadValidator`` is configured.
-
-        Args:
-            resource: Canonical resource key (e.g. ``"hypothesis"``).
-            payload: Inbound mutation payload to validate.
-            partial: Whether the payload holds only changed fields.
-
-        Returns:
-            list[Finding]: Zero or more schema findings. Empty when
-                no validator is configured or no issues are found.
-        """
-        if self._payload_validator is None:
-            return []
-        if partial:
-            return self._payload_validator.validate(resource, payload, partial=True)
-        return self._payload_validator.validate(resource, payload)
-
-    def _require_valid_payload(
-        self, resource: str, payload: Mapping[str, object], *, partial: bool = False
-    ) -> None:
-        """Reject the payload if schema validation finds anything CRITICAL."""
-        findings = self._validate_payload(resource, payload, partial=partial)
-        critical = [f for f in findings if f.severity == Severity.CRITICAL]
-        if critical:
-            details = "; ".join(f.message for f in critical)
-            raise _Rejected(f"Payload validation failed: {details}", findings)
-
-    def _stamp_author(
-        self,
-        entity: object,
-        spec: ResourceSpec,
-        payload: Mapping[str, object],
-        *,
-        registering: bool,
-    ) -> None:
-        """Record the session's agent as author, unless one was given.
-
-        An update stamps only what it writes: editing an entity does not
-        make someone the author of a part they did not touch.
-        """
-        if self._agent_id is None or not spec.author_path:
-            return
-        if not registering and spec.author_path[0] not in payload:
-            return
-        *parents, leaf = spec.author_path
-        target = entity
-        for name in parents:
-            target = getattr(target, name)
-            if target is None:
-                return
-        if getattr(target, leaf) is None:
-            setattr(target, leaf, self._agent_id)
 
     @staticmethod
     def _result_mutation(
@@ -1354,57 +883,6 @@ class Gateway:
             "result_date": result_date or date.today(),
         })
 
-    def _candidates(self, resource: str, filters: Mapping[str, object]) -> Iterable[str]:
-        """Return the IDs of the entities that may match some filters, in order."""
-        collection = getattr(self._graph, RESOURCE_SPECS[resource].collection_attr)
-        links = forward_fields(resource)
-        pieces = []
-        for name, wanted in filters.items():
-            for value in wanted if isinstance(wanted, list) else [wanted]:
-                if isinstance(value, str) and name in links:
-                    linked = collection.referrers((links[name], value))
-                    return sorted(identifier for identifier, field in linked if field == name)
-                if isinstance(value, str) and name not in reference_fields(resource):
-                    pieces.append(json.dumps(value))
-        return collection.likely(pieces)
-
-    def _matches_filters(
-        self,
-        item: Mapping[str, object],
-        filters: Mapping[str, object],
-    ) -> bool:
-        """Test whether a serialized entity dict matches all filter predicates.
-
-        Matching semantics per field type:
-        - ``list`` field vs filter value: field must contain the value, or
-          every value if the filter is itself a list.
-        - ``dict`` field vs filter value: field must be a superset of the
-          filter mapping.
-        - Scalar field: equality comparison.
-
-        Args:
-            item: Serialized entity dict (the candidate to test).
-            filters: Key-value pairs that must all match for the item
-                to be included.
-
-        Returns:
-            bool: ``True`` if every filter predicate matches the item.
-        """
-        for key, expected in filters.items():
-            actual = item.get(key)
-            if isinstance(actual, list):
-                wanted = expected if isinstance(expected, list) else [expected]
-                if not all(value in actual for value in wanted):
-                    return False
-            elif isinstance(actual, dict):
-                if not isinstance(expected, dict):
-                    return False
-                if not all(actual.get(k) == v for k, v in expected.items()):
-                    return False
-            else:
-                if actual != expected:
-                    return False
-        return True
 
     def _blocked_result(
         self, blocking: list[Finding], introduced: list[Finding]
@@ -1445,182 +923,8 @@ class Gateway:
         )
 
 
-_COUNTED = 200
-"""How many matches to count beyond those that were asked for."""
-
-
-def _some(
-    matches: Iterable[object], message: str, limit: int | None, offset: int = 0,
-    total: int | None = None,
-) -> GatewayResult:
-    """Return some of the matches, and how many there are.
-
-    Args:
-        matches: The matches. Not all are looked at if there are many more.
-        message: What to say, with ``{}`` for how many there are.
-        limit: At most this many. ``None`` for all.
-        offset: How many to skip.
-        total: How many there are, if that is known.
-    """
-    items, count, more = [], 0, False
-    for match in matches:
-        if limit is not None and count >= offset + limit:
-            if total is not None:
-                break
-            if count == offset + limit + _COUNTED:
-                more = True
-                break
-        elif count >= offset:
-            items.append(match)
-        count += 1
-    if total is not None:
-        count = total
-    return GatewayResult(
-        "ok", False, message.format(f"more than {count}" if more else count),
-        data={"items": items, "count": count, **({"more": True} if more else {})},
-    )
-
-
-def _told(
-    entry: Mapping[str, object], resource: str | None, identifier: str | None
-) -> list[dict[str, object]]:
-    """Return what a log entry says about the entities asked for.
-
-    Without an ID, that is one item for what the operation was about. With
-    one, it is an item if that entity was affected in any way.
-    """
-    changes = entry.get("changes") or {}
-    about = f"{entry['resource_type']}/{entry['identifier']}"
-    wanted = [about]
-    if identifier is not None:
-        wanted = [key for key in {about: None, **changes} if key.partition("/")[2] == identifier]
-    items = []
-    for key in wanted:
-        kind = key.partition("/")[0]
-        if resource is not None and kind != resource:
-            continue
-        visible = visible_changes(key, changes[key]) if key in changes else {}
-        if key == about and entry["operation"].startswith("review_"):
-            for other, change in changes.items():
-                if other.startswith("review/"):
-                    visible |= {"review": (None, other.partition("/")[2])}
-                    visible |= visible_changes(other, change)
-        if key != about and not visible:
-            continue    # only its links to other entities were kept up
-        items.append({
-            "when": entry["timestamp"],
-            "who": entry.get("agent_id"),
-            "operation": entry["operation"],
-            "resource": entry["resource_type"],
-            "id": entry["identifier"],
-            **({"reason": entry["reason"]} if entry.get("reason") else {}),
-            "changes": {name: list(pair) for name, pair in visible.items()},
-            "transaction_id": entry["transaction_id"],
-        })
-    return items
-
-
-def _telling(resource: str, spec: ResourceSpec, payload: Mapping[str, object]) -> str:
-    """Return what a new entity is to be named after."""
-    if resource == "analysis":
-        path = str(payload.get("path") or "").replace("\\", "/")
-        return PurePosixPath(path).stem or str(payload.get("command") or "")
-    if resource == "acceptance":
-        return str(payload.get("source") or "").partition("/")[2]
-    return str(payload.get(spec.brief[0]) or "")
-
-
-def _read_prediction(
-    payload: Mapping[str, object], current: Mapping[str, object]
-) -> tuple[dict[str, object], str | None]:
-    """Put what a prediction claims into the form in which it is stored.
-
-    Text such as ``"< 0.03"`` becomes a range, and ``"0.15 ± 0.01"`` a number
-    with its uncertainty (see ``criteria.read_predicted``).
-
-    Returns:
-        tuple: The payload as it is to be applied, and a note on how the
-            claim was read, if there is anything to say.
-
-    Raises:
-        _Rejected: If the claim is malformed, such as an empty range.
-    """
-    if "predicted" not in payload and "predicted_uncertainty" not in payload:
-        return dict(payload), None
-    value = payload["predicted"] if "predicted" in payload else current.get("predicted")
-    uncertainty = (
-        payload["predicted_uncertainty"] if "predicted_uncertainty" in payload
-        else current.get("predicted_uncertainty")
-    )
-    try:
-        reading = read_predicted(value, uncertainty)
-    except ValueError as exc:
-        raise _Rejected(str(exc)) from exc
-    read = dict(payload)
-    if "predicted" in payload or reading.predicted != value:
-        read["predicted"] = reading.predicted
-    if "predicted_uncertainty" in payload or reading.uncertainty != uncertainty:
-        read["predicted_uncertainty"] = reading.uncertainty
-    return read, reading.note if "predicted" in payload else None
-
-
-def _observed_in(graph: EpistemicGraphPort, prediction: Prediction) -> dict[str, object]:
-    """Return what a verdict leaves out that the evidence it cites says."""
-    if (
-        prediction.status not in ADJUDICATED
-        or prediction.measurement_regime != MeasurementRegime.MEASURED
-    ):
-        return {}
-    return {
-        name: serialize_value(value) for name, value in observed_in(graph, prediction).items()
-    }
-
-
-def _without_acceptances(
-    graph: EpistemicGraphPort, resource: str, identifier: str
-) -> EpistemicGraphPort:
-    """Drop what was accepted about an entity that is gone.
-
-    Otherwise it would also count for the next entity to get that ID.
-    """
-    for owner, owner_id, _ in sorted(graph.referrers(resource, identifier)):
-        if owner == "acceptance":
-            graph = graph.remove_acceptance(owner_id)
-    return graph
-
-
-def _settled(mutation: Mutation, entity: Mapping[str, object]) -> Mutation:
-    """Fix what a mutation rests on to what that was when it was made.
-
-    Replayed on a newer graph, a result would otherwise be taken to be
-    computed with parameter values that came later, and a decision to be based
-    on evidence as it was edited since.
-    """
-    payload = dict(mutation.payload)
-    if mutation.verb == "record_result":
-        payload["parameters"] = entity["last_result_parameters"]
-    elif payload.get("adjudication_rationale") is not None:
-        payload["adjudication_rationale"] = {
-            "text": entity["adjudication_rationale"]["text"],
-            **(payload["adjudication_rationale"]
-               if isinstance(payload["adjudication_rationale"], Mapping) else {}),
-            "evidence_refs": entity["adjudication_rationale"]["evidence_refs"],
-        }
-    else:
-        return mutation
-    return replace(mutation, payload=payload)
-
-
 _FORMERLY = {"hypothesis": "cid", "prediction": "pid", "assumption": "aid", "parameter": "pid"}
 """What version 0.3 called the ID that a query takes, by resource."""
-
-
-def _replaced(before: EpistemicGraphPort, after: EpistemicGraphPort, pid: str) -> str:
-    """Say what became of a prediction that another one supersedes."""
-    was, now = (graph.predictions[pid].status.value for graph in (before, after))
-    if was == now:
-        return f"{pid} stays {now}: that verdict is final"
-    return f"{pid} was {was} and is {now} now"
 
 
 def _finding_key(finding: Finding) -> tuple[Severity, str, str]:
