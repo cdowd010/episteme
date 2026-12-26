@@ -9,7 +9,7 @@ Exit codes: 0 when all is well, 1 when there are CRITICAL findings (or, for
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict
 from importlib.util import find_spec
@@ -25,6 +25,7 @@ from typing import Any
 import click
 from rich.cells import cell_len
 from rich.console import Console
+from rich.padding import Padding
 from rich.table import Table
 from rich.text import Text
 
@@ -277,8 +278,7 @@ def list_(resource: str, status: str | None, workspace: Path, as_json: bool) -> 
     if as_json:
         _print_json(found)
         return
-    names = ("id", *RESOURCE_SPECS[resource].brief, *(["state"] if resource == "review" else []))
-    _print_table(_console(), names, ([item[n] for n in names] for item in found["items"]))
+    _print_found([_in_brief(resource, item) for item in found["items"]])
 
 
 @cli.command()
@@ -293,10 +293,13 @@ def search(words: tuple[str, ...], resource: str | None, workspace: Path, as_jso
     if as_json:
         _print_json(found)
         return
-    names = ("resource", "id", "status", "field", "text")
-    _print_table(
-        _console(), names, ([item.get(name) for name in names] for item in found["items"])
-    )
+    _print_found([
+        Line(item["id"], _shown(item["text"]), ", ".join(filter(None, (
+            item["resource"].replace("_", " "), item.get("status"),
+            f"found in its {item['field'].replace('_', ' ')}",
+        ))))
+        for item in found["items"]
+    ])
 
 
 @cli.command()
@@ -928,18 +931,23 @@ def _print_findings(console: Console, findings: list[Finding]) -> None:
         console.print(table)
 
 
-def _print_table(
-    console: Console, names: Iterable[str], rows: Iterable[Iterable[object]]
-) -> None:
-    table = Table(box=None, pad_edge=False)
-    for number, name in enumerate(names):
-        table.add_column(name.replace("_", " "), overflow="fold", no_wrap=number == 0)
-    for row in rows:
-        table.add_row(*(Text("" if value is None else _shown(value)) for value in row))
-    if table.row_count:
-        console.print(table)
-    else:
-        console.print("Nothing found")
+def _in_brief(resource: str, item: Mapping[str, Any]) -> Line:
+    """Say in a line or two what an entity is about, and how it stands."""
+    telling, *others = RESOURCE_SPECS[resource].brief
+    said = [item["state"] or item["status"]] if "state" in item else [item.get("status")]
+    for name in others:
+        value = item[name]
+        if value in (None, [], {}, "") or name == "status":
+            continue
+        if name == "predicted":
+            value = describe_predicted(value, item["predicted_uncertainty"])
+        said.append(f"{name.replace('_', ' ')}: {_shown(value)}")
+    return Line(item["id"], _shown(item[telling] or ""), "; ".join(filter(None, said)))
+
+
+def _print_found(lines: list[Line]) -> None:
+    console = _console()
+    console.print(_lines(lines, console.width) if lines else "Nothing found")
 
 
 _LEFT_OUT = {"id", "sequence", "terms_at_evidence"}
@@ -1052,7 +1060,10 @@ def _print_brief(console: Console, name: str, summary: Brief) -> None:
 
 
 def _lines(lines: list[Line], width: int) -> Table:
-    """Lay out a section: details beside the texts if both fit, or else under them."""
+    """Lay out entries: details beside the texts if they fit, or else under them.
+
+    If long IDs leave little room, the texts go under those as well.
+    """
     def said(line: Line) -> Text:
         source = f"  [{line.source}]" if line.source else ""
         return Text.assemble(line.text, (source, "dim"))
@@ -1060,6 +1071,13 @@ def _lines(lines: list[Line], width: int) -> Table:
     beside = 8 + max(cell_len(line.id) for line in lines) + max(
         said(line).cell_len for line in lines) + max(cell_len(line.detail) for line in lines)
     table = Table(box=None, show_header=False, pad_edge=False, padding=(0, 2, 0, 2))
+    if beside > width and 3 * max(cell_len(line.id) for line in lines) > width:
+        for line in lines:
+            table.add_row(Text(line.id, _STYLES.get(line.id, "bold")))
+            table.add_row(Padding(Text("\n").join(
+                [said(line), *([Text(line.detail, "dim")] if line.detail else [])]
+            ), (0, 0, 0, 4)))
+        return table
     table.add_column(no_wrap=True)
     table.add_column()
     table.add_column(style="dim")

@@ -35,7 +35,8 @@ def search(
     Yields:
         dict[str, object]: ``resource``, ``id``, and ``status`` if there is
             one, then the ``field`` that has the first word, and the ``text``
-            around it. Ordered by kind and ID.
+            around it. If that is only the ID, the beginning of what it says.
+            Ordered by kind and ID.
     """
     words = text.lower().split()
     found_in = [_finder(word) for word in words]
@@ -46,11 +47,15 @@ def search(
             texts = written(kind, item)
             everything = "\n".join(texts.values()).lower()
             if all(finds(everything) for finds in found_in):
-                name = next(n for n, value in texts.items() if found_in[0](value.lower()))
+                name = next((
+                    n for n, value in texts.items() if n != "id" and found_in[0](value.lower())
+                ), "id")
                 yield {
                     "resource": kind, "id": identifier,
                     **({"status": item["status"]} if "status" in item else {}),
-                    "field": name, "text": _excerpt(texts[name], found_in[0]),
+                    "field": name,
+                    "text": _excerpt(texts[name], found_in[0]) if name != "id"
+                    else _beginning(texts.get(RESOURCE_SPECS[kind].brief[0], identifier)),
                 }
 
 
@@ -67,6 +72,12 @@ def _excerpt(text: str, finds: Callable[[str], re.Match | None]) -> str:
     start, end = max(0, found.start() - _AROUND), found.end() + _AROUND
     part = " ".join(text[start:end].split())
     return f"{'…' if start else ''}{part}{'…' if end < len(text) else ''}"
+
+
+def _beginning(text: str) -> str:
+    """Return as much of a text as an excerpt has, on one line."""
+    part = " ".join(text[:2 * _AROUND].split())
+    return part if len(text) <= 2 * _AROUND else f"{part}…"
 
 
 __all__ = ["search"]

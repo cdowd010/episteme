@@ -75,6 +75,15 @@ def test_it_says_where(gw):
     assert item["text"].startswith("…a a") and "needle here b" in item["text"] and len(item["text"]) < 140
 
 
+def test_a_match_in_the_id_shows_what_the_entry_says(gw):
+    ok(gw.register("hypothesis", {"id": "H-oxygen", "statement": "Algae use it up"}))
+    [item] = ok(gw.search("oxygen")).data["items"]
+    assert (item["field"], item["text"]) == ("id", "Algae use it up")
+    ok(gw.set("hypothesis", "H-oxygen", {"notes": "The oxygen, that is"}))
+    [item] = ok(gw.search("oxygen")).data["items"]
+    assert (item["field"], item["text"]) == ("notes", "The oxygen, that is")
+
+
 def test_the_reason_for_a_verdict_is_searched(gw):
     ok(gw.set("prediction", "P-1", {"adjudication_rationale": {"text": "blinded twice"}}))
     [item] = ok(gw.search("blinded")).data["items"]

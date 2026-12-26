@@ -467,6 +467,17 @@ def test_list_by_status(workspace):
     assert run("list", "ideas", workspace=workspace).exit_code == 2
 
 
+def test_lists_can_be_read_in_a_narrow_terminal(workspace):
+    long = "P-the-share-of-cells-that-survive-a-night-in-the-cold"
+    with ep.connect(workspace=workspace) as client:
+        client.register_prediction(long, "share of cells that survive", "> 0.8")
+    runner = CliRunner(env={"COLUMNS": "80"})
+    shown = runner.invoke(cli, ["list", "predictions", "--workspace", str(workspace)]).output
+    assert shown.splitlines()[-3].rstrip() == long          # with the text under it
+    assert "share of cells that survive" in shown and "pending; predicted: > 0.8" in shown
+    assert max(map(len, shown.splitlines())) <= 80
+
+
 def test_show_has_fields_links_evidence_and_findings(workspace):
     with ep.connect(workspace=workspace, agent_id="ada") as client:
         client.register_prediction("P-1", "yield [sic]", 0.0, hypothesis_ids=["H-1"])
