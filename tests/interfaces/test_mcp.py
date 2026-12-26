@@ -246,12 +246,16 @@ def test_agents_are_held_to_the_same_invariants(ran):
     assert ran.list(resource="prediction")["data"]["count"] == 1
 
 
-def test_apply_is_all_or_nothing(ran):
+def test_apply_saves_what_is_sound_unless_told_all_or_none(ran):
     first = {"verb": "register", "resource": "objective",
              "payload": {"id": "OBJ-1", "title": "t", "kind": "goal"}}
     second = {"verb": "remove", "resource": "hypothesis", "identifier": "nope"}
-    assert ran.apply(mutations=[first, second])["status"] == "error"
+    assert ran.apply(mutations=[first, second], together=True)["status"] == "error"
     assert ran.list(resource="objective")["data"]["count"] == 0
+    reply = ran.apply(mutations=[first, second])
+    assert reply["status"] == "partial" and reply["changed"] and reply["data"]["ids"] == ["OBJ-1"]
+    assert [left["why"] for left in reply["data"]["left_out"]] == ["hypothesis 'nope' not found"]
+    assert ran.get(resource="objective", id="OBJ-1")["status"] == "ok"
 
 
 def test_remove(ran):
@@ -381,14 +385,14 @@ def test_confirming_your_own_evidence_is_flagged_and_a_colleague_settles_it(ran,
     own = ran.set(resource="prediction", id="P-1", fields=adjudication)
     assert own["status"] == "ok"
     assert any("awaits review" in f["message"] for f in own["findings"])
-    assert "someone else" in ran.review(id="P-1", agrees=True, reason="r")["message"]
+    assert "someone else" in ran.review(id="P-1", agrees=True, note="r")["message"]
 
     reviewer = Agent(tmp_path, agent_id="bot-2")
-    reviewed = reviewer.review(id="P-1", agrees=True, reason="Recomputed it, and agree")
+    reviewed = reviewer.review(id="P-1", agrees=True, note="Recomputed it, and agree")
     assert reviewed["status"] == "ok" and reviewed["data"] == {"id": "R-P-1"}
     assert not any("awaits review" in f["message"]
                    for f in reviewer.validate()["data"]["findings"])
-    doubt = reviewer.review(id="P-1", agrees=False, reason="One run is not enough")
+    doubt = reviewer.review(id="P-1", agrees=False, note="One run is not enough")
     assert any("bot-2 objects (R-P-1): One run is not enough" == f["message"]
                for f in doubt["findings"])
 
@@ -435,7 +439,7 @@ def test_a_refusal_shows_the_first_reasons_and_counts_the_rest(ran):
         {"verb": "register", "resource": "prediction", "payload": {
             **PREDICTION, "id": f"P-{gid}", "independence_group": gid}}
         for gid in groups
-    ])
+    ], together=True)
     assert refused["status"] == "BLOCKED" and len(json.dumps(refused)) < 5_000
     assert len(refused["findings"]) == 10 and refused["more_findings"] >= 35
     assert {finding["severity"] for finding in refused["findings"]} == {"CRITICAL"}
@@ -467,15 +471,17 @@ def test_adding_to_a_list_or_filling_in_a_field_replaces_nothing(ran, other):
     assert other.transition(resource="hypothesis", id="H-1", status="active")["status"] == "ok"
 
 
-def test_a_batch_that_would_replace_something_unseen_does_nothing(ran, other):
+def test_replacing_something_unseen_costs_that_entry_and_not_the_batch(ran, other):
     other.set(resource="hypothesis", id="H-1", fields={"notes": "a"})
     result = ran.apply(mutations=[
         {"verb": "register", "resource": "dead_end", "payload": {
             "id": "DE-1", "title": "t", "description": "d"}},
         {"verb": "set", "resource": "hypothesis", "identifier": "H-1", "payload": {"notes": "b"}},
     ])
-    assert result["status"] == "conflict" and "H-1" in result["data"]["now"]
-    assert ran.get(resource="dead_end", id="DE-1")["status"] == "error"
+    assert result["status"] == "partial"
+    assert result["data"]["left_out"][0]["now"] == {"H-1": {"notes": "a"}}
+    assert ran.get(resource="dead_end", id="DE-1")["status"] == "ok"
+    assert ran.get(resource="hypothesis", id="H-1")["data"]["resource"]["notes"] == "a"
 
 
 def test_whoever_registers_something_sees_what_says_much_the_same(ran, other):

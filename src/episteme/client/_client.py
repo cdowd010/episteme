@@ -13,6 +13,7 @@ from .workspace import Workspace
 from ..adapters.payload_validator import SchemaPayloadValidator
 from ..adapters.transaction_log import BufferedTransactionLog
 from ..controlplane.factory import build_gateway
+from ..controlplane.seen import Seen
 from ..epistemic.ports import EpistemicGraphPort, GraphRepository
 
 
@@ -51,6 +52,7 @@ def connect(
     workspace: Path | str | None = None,
     agent_id: str | None = None,
     agent_rules: bool = False,
+    seen: Seen | None = None,
     raise_on_error: bool = True,
 ) -> EpistemeClient:
     """Build an ``EpistemeClient``, optionally backed by a repository.
@@ -77,6 +79,9 @@ def connect(
             of its own work on trust, such as rewording a prediction once it
             has evidence. A person gets a warning for the same thing. Always
             on over MCP. Needs an ``agent_id``.
+        seen: What the agent has seen of the record, for a server that
+            connects anew for each call. A change that would replace anything
+            else is refused.
         raise_on_error: Whether to raise ``EpistemeClientError`` when an
             operation fails or is blocked. In a ``with`` block, that also
             means nothing is saved. With ``False``, every operation returns a
@@ -105,6 +110,7 @@ def connect(
         transaction_log=log,
         agent_id=agent_id,
         agent_rules=agent_rules,
+        seen=seen,
     )
     return EpistemeClient(
         gateway,

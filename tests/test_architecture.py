@@ -140,5 +140,11 @@ def test_only_the_gateway_changes_the_graph() -> None:
             ):
                 found.setdefault(name, set()).add(node.func.attr)
     assert set(found) == {"episteme.controlplane._steps"}
-    users = {name for name, path in modules() if "episteme.controlplane._steps" in imports(name, path)}
-    assert users == {"episteme.controlplane.gateway"}
+    users = {
+        used: {name for name, path in modules() if f"episteme.controlplane.{used}" in imports(name, path)}
+        for used in ("_steps", "_batches")
+    }
+    assert users == {
+        "_steps": {"episteme.controlplane.gateway", "episteme.controlplane._batches"},
+        "_batches": {"episteme.controlplane.gateway"},
+    }

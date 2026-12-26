@@ -14,7 +14,7 @@ from pathlib import PurePosixPath
 from ._gateway_catalog import RESOURCE_SPECS, ResourceSpec, spec_of
 from ._gateway_results import Mutation, Rejected
 from ._reading import require_entity
-from .agent_rules import objection
+from .agent_rules import RESULT_ALONE, objection
 from ..epistemic.codec import (
     build_entity,
     entity_to_dict,
@@ -35,6 +35,12 @@ from ..epistemic.reviews import TARGETS, parties, reviews_of
 from ..epistemic.types import MeasurementRegime, Severity
 
 _NO_FIELD = object()
+
+_TAKES = {
+    "transition": {"status"}, "remove": set(), "review": {"agrees", "note", "id"},
+    "record_result": {"result", "git_sha", "result_date", "parameters"},
+}
+"""What goes with verbs that take something else than the fields of an entity."""
 
 _REVIEWED = {
     "prediction": (
@@ -101,6 +107,32 @@ class Stepper:
     def named(self, resource: str, identifier: object) -> bool:
         """Whether an entity got its ID here, rather than from whoever registered it."""
         return f"{resource}/{identifier}" in self._named
+
+    def steps(self, graph: EpistemicGraphPort, mutation: Mutation) -> list[Step]:
+        """Work out what was asked for, which can take several steps.
+
+        Recording a run takes one for the analysis and one for each
+        observation, so that no run can be logged while its outcome is left out.
+
+        Raises:
+            Rejected: If the graph or the rules refuse any of them.
+        """
+        if mutation.verb == "review" and not mutation.resource:
+            mutation = replace(mutation, resource=reviewable(graph, mutation.identifier))
+        known = _TAKES.get(mutation.verb)
+        unknown = sorted(set(mutation.payload) - known) if known is not None else []
+        if unknown:
+            raise Rejected(
+                f"{mutation.verb} takes {', '.join(sorted(known)) or 'nothing but an ID'}, "
+                f"not {', '.join(unknown)}"
+            )
+        if mutation.verb == "record_result" and self._agent_rules:
+            raise Rejected(RESULT_ALONE)
+        made: list[Step] = []
+        for each in _run(mutation) if mutation.verb == "record_run" else [mutation]:
+            made.append(self.step(graph, each))
+            graph = made[-1].graph
+        return made
 
     def step(self, graph: EpistemicGraphPort, mutation: Mutation) -> Step:
         """Work out the effect of one mutation on a graph.
@@ -438,6 +470,61 @@ class Stepper:
             setattr(target, leaf, self._agent_id)
 
 
+def reviewable(graph: EpistemicGraphPort, identifier: str) -> str:
+    """Return which kind of thing that can be reviewed an ID is of.
+
+    ``"prediction"`` if there is no such thing.
+    """
+    return next((
+        kind for kind in TARGETS
+        if identifier in getattr(graph, RESOURCE_SPECS[kind].collection_attr)
+    ), "prediction")
+
+
+def result_mutation(
+    identifier: str, result: object, git_sha: str | None, result_date: date | str | None
+) -> Mutation:
+    """Describe an analysis result, dating it today unless told otherwise."""
+    return Mutation("record_result", "analysis", identifier, {
+        "result": result, "git_sha": git_sha, "result_date": result_date or date.today(),
+    })
+
+
+def _run(mutation: Mutation) -> list[Mutation]:
+    """Take a run apart: the result of the analysis, and each observation it yielded.
+
+    Raises:
+        Rejected: If it does not say what was observed.
+    """
+    fields = dict(mutation.payload)
+    result, git_sha = fields.pop("result", None), fields.pop("git_sha", None)
+    recorded = result_mutation(
+        mutation.identifier, result, git_sha, fields.pop("result_date", None)
+    )
+    several = fields.pop("observations", None)
+    fields |= fields.pop("observation", None) or {}
+    if "observation_id" in fields:
+        fields["id"] = fields.pop("observation_id")
+    if several and fields:
+        raise Rejected("Give observations, or description and predictions for one, not both")
+    observations = [fields] if several is None and fields else list(several or [])
+    if not observations:
+        raise Rejected(
+            "A run yields at least one observation, of what came out of it: give a "
+            "description, or observations"
+        )
+    if len(observations) > 1 and any("value" not in item for item in observations):
+        raise Rejected(
+            "Give each observation its own value: with several, the result cannot stand "
+            "for all of them"
+        )
+    source = f"analysis:{mutation.identifier}" + (f"@{git_sha}" if git_sha else "")
+    defaults = {"value": result, "date": recorded.payload["result_date"], "source": source}
+    return [recorded, *(
+        Mutation("register", "observation", payload={**defaults, **item}) for item in observations
+    )]
+
+
 def _telling(resource: str, spec: ResourceSpec, payload: Mapping[str, object]) -> str:
     """Return what a new entity is to be named after."""
     if resource == "analysis":
@@ -537,4 +624,4 @@ def _replaced(before: EpistemicGraphPort, after: EpistemicGraphPort, pid: str) -
     return f"{pid} was {was} and is {now} now"
 
 
-__all__ = ["Step", "Stepper"]
+__all__ = ["Step", "Stepper", "result_mutation", "reviewable"]

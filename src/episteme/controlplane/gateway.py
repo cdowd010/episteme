@@ -10,7 +10,8 @@ Responsibilities:
   - Resource key validation.
   - Dry-run semantics (validate without mutating).
   - Post-mutation invariant enforcement (new CRITICAL findings block mutation).
-  - All-or-nothing batches, and replaying unsaved changes onto a newer graph.
+  - Batches, all or nothing or as much as is sound, and replaying unsaved
+    changes onto a newer graph.
 
 Not responsible for:
   - Persistence. That belongs to EpistemeClient via GraphRepository.
@@ -28,13 +29,15 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
 
+from ._batches import Done, LeftOut, read_entries, work_out
 from ._gateway_catalog import QUERY_SPECS, RESOURCE_SPECS, spec_of
 from ._gateway_results import GatewayResult, Mutation, Rejected
 from ._reading import matching, require_entity, require_fields, some, told
-from ._steps import Step, Stepper
-from .agent_rules import RESULT_ALONE
+from ._steps import Step, Stepper, result_mutation, reviewable
+from .agent_rules import HAS_TO_SAY
 from .schema import describe_queries, describe_resource, describe_resources
 from .search import search
+from .seen import Seen
 from .validate import validate_project
 from ..epistemic.codec import content_hash, entity_to_dict, normalize_payload, serialize_value
 from ..epistemic.history import Changes, changes_between
@@ -44,7 +47,6 @@ from ..epistemic.ports import (
     PayloadValidator,
     TransactionLog,
 )
-from ..epistemic.reviews import TARGETS
 from ..epistemic.types import Finding, Severity
 
 
@@ -84,6 +86,7 @@ class Gateway:
         transaction_log: TransactionLog | None = None,
         agent_id: str | None = None,
         agent_rules: bool = False,
+        seen: Seen | None = None,
     ) -> None:
         """Initialize a gateway with an epistemic graph instance.
 
@@ -102,6 +105,8 @@ class Gateway:
                 place for its author, on the entity.
             agent_rules: Refuse changes that would mean taking an agent's
                 account of its own work on trust (see ``agent_rules.py``).
+            seen: What the agent has seen of the record. If given, a change
+                that would replace anything else is refused.
         """
         self._graph = graph
         self._validator = validator
@@ -109,6 +114,7 @@ class Gateway:
         self._transaction_log = transaction_log
         self._agent_id = agent_id
         self._agent_rules = agent_rules
+        self._seen = seen
         self._unsaved: list[_Unsaved] = []
 
     @property
@@ -276,11 +282,7 @@ class Gateway:
         Returns:
             GatewayResult: ``data["resource"]`` is the updated analysis.
         """
-        if self._agent_rules:
-            return self._error_result(RESULT_ALONE)
-        return self._apply_one(
-            self._result_mutation(identifier, result, git_sha, result_date), dry_run
-        )
+        return self._apply_one(result_mutation(identifier, result, git_sha, result_date), dry_run)
 
     def record_run(
         self,
@@ -315,28 +317,16 @@ class Gateway:
                 observations in ``data["items"]``.
         """
         observations = [observation] if isinstance(observation, Mapping) else list(observation)
-        if not observations:
-            return self._error_result("A run yields at least one observation: what came out of it")
-        if len(observations) > 1 and any("value" not in item for item in observations):
-            return self._error_result(
-                "Give each observation its own value: with several, the result cannot stand "
-                "for all of them"
-            )
-        recorded = self._result_mutation(analysis_id, result, git_sha, result_date)
-        source = f"analysis:{analysis_id}" + (f"@{git_sha}" if git_sha else "")
-        defaults = {"value": result, "date": recorded.payload["result_date"], "source": source}
-        return self._apply_all(
-            [recorded, *(
-                Mutation("register", "observation", payload={**defaults, **item})
-                for item in observations
-            )],
-            dry_run,
-        )
+        return self._apply_all([Mutation("record_run", "analysis", analysis_id, {
+            "result": result, "git_sha": git_sha, "result_date": result_date,
+            "observations": observations,
+        })], dry_run=dry_run)
 
     def apply(
         self,
         mutations: Iterable[Mutation | Mapping[str, object]],
         *,
+        together: bool = True,
         dry_run: bool = False,
     ) -> GatewayResult:
         """Apply several mutations as one: all of them, or none.
@@ -347,21 +337,18 @@ class Gateway:
 
         Args:
             mutations: The mutations in order, as ``Mutation`` objects or
-                equivalent mappings.
+                mappings (see ``Mutation.read``).
+            together: Whether one that is refused stops the rest. If not, it
+                is left out, along with whatever rests on it.
             dry_run: If ``True``, validate without mutating the graph.
 
         Returns:
-            GatewayResult: ``data["items"]`` has one entry per mutation.
+            GatewayResult: ``data["items"]`` has one entry per mutation, and
+                for a run one more per observation. ``data["left_out"]`` says
+                what was refused, and why: all of it, also if nothing was
+                applied. The status is ``"partial"`` if only some was.
         """
-        parsed: list[Mutation] = []
-        for number, item in enumerate(mutations, start=1):
-            try:
-                parsed.append(item if isinstance(item, Mutation) else Mutation(**item))
-            except TypeError as exc:
-                return self._error_result(f"Mutation {number} is malformed: {exc}")
-        if self._agent_rules and any(m.verb == "record_result" for m in parsed):
-            return self._error_result(RESULT_ALONE)
-        return self._apply_all(parsed, dry_run)
+        return self._apply_all(mutations, together=together, dry_run=dry_run)
 
     def review(
         self,
@@ -395,8 +382,7 @@ class Gateway:
                 someone who took part in the verdict.
         """
         return self._apply_one(
-            Mutation("review", resource or self.reviewable(identifier), identifier,
-                     {"agrees": agrees, "note": note}),
+            Mutation("review", resource or "", identifier, {"agrees": agrees, "note": note}),
             dry_run,
         )
 
@@ -409,10 +395,7 @@ class Gateway:
         Returns:
             str: Its resource key. ``"prediction"`` if there is no such thing.
         """
-        return next((
-            kind for kind in TARGETS
-            if identifier in getattr(self._graph, RESOURCE_SPECS[kind].collection_attr)
-        ), "prediction")
+        return reviewable(self._graph, identifier)
 
     def accept(self, code: str, reason: str, *, dry_run: bool = False) -> GatewayResult:
         """Accept an open finding as it is, so that it no longer counts as open.
@@ -587,8 +570,9 @@ class Gateway:
             self.resolve_resource(resource)
         except KeyError as exc:
             return self._error_result(exc.args[0])
+        required = HAS_TO_SAY.get(resource, ()) if self._agent_rules else ()
         return GatewayResult(
-            "ok", False, f"Described {resource}", data=describe_resource(resource)
+            "ok", False, f"Described {resource}", data=describe_resource(resource, required)
         )
 
     def history(
@@ -739,67 +723,131 @@ class Gateway:
             message=f"Restored snapshot {label!r}",
             invalidates=True,
         )
-        return self._commit([step], False, message=step.message, data=None)
+        introduced, _ = self._check([step])     # a snapshot was valid once, so nothing blocks it
+        return self._commit([step], introduced, False, message=step.message, data=None)
 
     # ── Private helpers ───────────────────────────────────────────
 
     def _apply_one(self, mutation: Mutation, dry_run: bool) -> GatewayResult:
         """Run a single mutation through the shared commit path."""
         try:
-            step = self._stepper.step(self._graph, mutation)
+            [step] = self._steps(self._graph, mutation)
         except Rejected as exc:
-            return self._error_result(exc.message, findings=exc.findings)
+            return _refusal(exc)
+        introduced, blocking = self._check([step])
+        if blocking:
+            return self._blocked_result(blocking, introduced)
         message = step.message + (f"; {step.note}" if step.note else "")
-        return self._commit([step], dry_run, message=message, data={"resource": step.entity})
+        return self._commit(
+            [step], introduced, dry_run, message=message, data={"resource": step.entity}
+        )
 
-    def _apply_all(self, mutations: list[Mutation], dry_run: bool) -> GatewayResult:
+    def _apply_all(
+        self, mutations: Iterable[Mutation | Mapping[str, object]], *,
+        together: bool = True, dry_run: bool = False,
+    ) -> GatewayResult:
         """Run several mutations through the shared commit path, as one."""
-        steps: list[Step] = []
-        graph = self._graph
-        for number, mutation in enumerate(mutations, start=1):
-            try:
-                step = self._stepper.step(graph, mutation)
-            except Rejected as exc:
-                name = mutation.identifier or mutation.payload.get("id", "")
-                where = f"Mutation {number} ({mutation.verb} {mutation.resource} {name!r})"
-                return self._error_result(f"{where}: {exc.message}", findings=exc.findings)
-            steps.append(step)
-            graph = step.graph
-        if not steps:
+        entries, refused = read_entries(mutations)
+        if not entries:
             return self._error_result("No mutations to apply")
+        while True:
+            done, left_out = work_out(self._graph, entries, self._steps, refused)
+            steps = [step for each in done for step in each.steps]
+            introduced, blocking = self._check(steps) if steps else ([], [])
+            if together or not blocking:
+                break
+            refused = {**refused, **self._behind(blocking, done)}
 
-        items = [
+        if left_out and (together or not done):
+            return _all_refused(left_out, alone=len(entries) == 1)
+        if blocking:
+            return self._blocked_result(blocking, introduced)
+        data: dict[str, object] = {"items": [
             {
+                "verb": step.mutation.verb,
                 "resource_type": "review" if step.mutation.verb == "review"
                 else step.mutation.resource,
                 "resource": step.entity,
             }
             for step in steps
-        ]
-        notes = [f"{step.identifier}: {step.note}" for step in steps if step.note]
-        message = "; ".join([f"Applied {len(steps)} mutation(s)", *notes])
-        return self._commit(steps, dry_run, message=message, data={"items": items})
+        ]}
+        message = "; ".join([
+            f"Applied {len(steps)} mutation(s)",
+            *(f"{step.identifier}: {step.note}" for step in steps if step.note),
+        ])
+        if left_out:
+            data["left_out"] = [each.told() for each in left_out]
+            message = f"{len(left_out)} of {len(entries)} left out, see left_out. {message}"
+        result = self._commit(steps, introduced, dry_run, message=message, data=data)
+        if left_out and result.status == "ok":
+            result.status = "partial"
+        return result
 
+    def _steps(self, graph: EpistemicGraphPort, mutation: Mutation) -> list[Step]:
+        """Work out what was asked for, unless it would undo what the agent has not seen.
+
+        Raises:
+            Rejected: If it is refused, for whatever reason.
+        """
+        steps = self._stepper.steps(graph, mutation)
+        unseen = self._seen.overlooked(self._graph, [mutation]) if self._seen is not None else {}
+        if unseen:
+            for (resource, identifier), present in unseen.items():
+                self._seen.note(resource, {"id": identifier, **present}, present)
+            raise Rejected(
+                "Nothing was saved: this would replace something you have not seen. `now` has "
+                "what is there. If your change still makes sense, make it again",
+                status="conflict",
+                data={"now": {identifier: present for (_, identifier), present in unseen.items()}},
+            )
+        return steps
+
+    def _behind(self, blocking: list[Finding], done: list[Done]) -> dict[int, Rejected]:
+        """Return the entries of a batch that an invariant refuses, by number.
+
+        That is for each finding the last entry that gives rise to it. An
+        earlier one may only have been the occasion.
+        """
+        gives_rise = {
+            each.entry.number: set(map(_finding_key, self._introduced(
+                each.steps[0].previous, each.steps[-1].graph
+            )))
+            for each in done
+        }
+        behind: dict[int, list[Finding]] = {}
+        for finding in blocking:
+            number = max(
+                (n for n, found in gives_rise.items() if _finding_key(finding) in found),
+                default=done[-1].entry.number,
+            )
+            behind.setdefault(number, []).append(finding)
+        return {
+            number: Rejected(_told_apart(findings), findings, status="BLOCKED")
+            for number, findings in behind.items()
+        }
 
     def _commit(
         self,
         steps: list[Step],
+        introduced: list[Finding],
         dry_run: bool,
         *,
         message: str,
         data: Mapping[str, object] | None,
     ) -> GatewayResult:
-        """Enforce invariants on the outcome of the steps and commit it.
+        """Commit steps that no invariant blocks, and log them.
 
-        Nothing changes if an invariant blocks the outcome, if ``dry_run``
-        is ``True``, or if the transaction log cannot be written.
-        Persistence (``repo.save()``) is NOT performed here. That belongs to
-        ``EpistemeClient.save()``.
+        Nothing changes if ``dry_run`` is ``True``, or if the transaction log
+        cannot be written. Persistence (``repo.save()``) is NOT performed here.
+        That belongs to ``EpistemeClient.save()``.
+
+        Args:
+            steps: The steps, in order.
+            introduced: What they newly give rise to (see ``_check``).
+            dry_run: Whether to leave everything as it is.
+            message: What to say if it works.
+            data: What to return with it.
         """
-        introduced, blocking = self._check(steps)
-        if blocking:
-            return self._blocked_result(blocking, introduced)
-
         tolerated = sum(1 for f in introduced if f.severity == Severity.CRITICAL)
         if tolerated:
             message += f"; {tolerated} CRITICAL finding(s) need attention as a result"
@@ -829,6 +877,9 @@ class Gateway:
             unsaved.append(_Unsaved.of(step, transaction_id, changes))
         self._graph = steps[-1].graph
         self._unsaved.extend(unsaved)
+        if self._seen is not None:
+            for step in steps:
+                self._seen.wrote(step.mutation, step.entity)
         return GatewayResult("ok", True, message, introduced, transaction_id, data)
 
     def _check(self, steps: list[Step]) -> tuple[list[Finding], list[Finding]]:
@@ -872,31 +923,11 @@ class Gateway:
         return _new_findings(now, was)
 
 
-    @staticmethod
-    def _result_mutation(
-        identifier: str, result: object, git_sha: str | None, result_date: date | str | None
-    ) -> Mutation:
-        """Describe an analysis result, dating it today unless told otherwise."""
-        return Mutation("record_result", "analysis", identifier, {
-            "result": result,
-            "git_sha": git_sha,
-            "result_date": result_date or date.today(),
-        })
-
-
     def _blocked_result(
         self, blocking: list[Finding], introduced: list[Finding]
     ) -> GatewayResult:
         """Construct the result for a mutation an invariant has blocked."""
-        reasons = "; ".join(f"[{f.source}] {f.message}" for f in blocking[:3])
-        if len(blocking) > 3:
-            reasons += f"; and {len(blocking) - 3} more"
-        return GatewayResult(
-            status="BLOCKED",
-            changed=False,
-            message=f"Mutation blocked: {len(blocking)} CRITICAL finding(s): {reasons}",
-            findings=introduced,
-        )
+        return GatewayResult("BLOCKED", False, _told_apart(blocking), introduced)
 
     def _error_result(
         self,
@@ -925,6 +956,36 @@ class Gateway:
 
 _FORMERLY = {"hypothesis": "cid", "prediction": "pid", "assumption": "aid", "parameter": "pid"}
 """What version 0.3 called the ID that a query takes, by resource."""
+
+
+def _refusal(refused: Rejected) -> GatewayResult:
+    """Return the result for something that was refused."""
+    return GatewayResult(refused.status, False, refused.message, refused.findings, data=refused.data)
+
+
+def _all_refused(left_out: list[LeftOut], *, alone: bool) -> GatewayResult:
+    """Return the result for a batch of which nothing was applied, with every reason."""
+    worst = next((each for each in left_out if each.refusal.status != "conflict"), None)
+    if worst is None:       # nothing is wrong with it but that the agent has not looked
+        now = {name: value for each in left_out for name, value in each.refusal.data["now"].items()}
+        return GatewayResult("conflict", False, left_out[0].refusal.message, data={"now": now})
+    return GatewayResult(
+        "BLOCKED" if all(each.refusal.status == "BLOCKED" for each in left_out) else "error", False,
+        "; ".join(
+            each.refusal.message if alone else f"{each.entry}: {each.refusal.message}"
+            for each in left_out
+        ),
+        [finding for each in left_out for finding in each.refusal.findings],
+        data={"left_out": [each.told() for each in left_out]} if len(left_out) > 1 else None,
+    )
+
+
+def _told_apart(blocking: list[Finding]) -> str:
+    """Say which findings block a change, and how many more there are."""
+    reasons = "; ".join(f"[{f.source}] {f.message}" for f in blocking[:3])
+    if len(blocking) > 3:
+        reasons += f"; and {len(blocking) - 3} more"
+    return f"Mutation blocked: {len(blocking)} CRITICAL finding(s): {reasons}"
 
 
 def _finding_key(finding: Finding) -> tuple[Severity, str, str]:

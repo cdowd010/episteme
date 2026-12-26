@@ -32,6 +32,9 @@ from ..epistemic.types import MeasurementRegime, ObservationStatus, PredictionSt
 RESULT_ALONE = "Use record_run to record a result, together with the observation it gave"
 """Why an agent may not record the result of an analysis on its own."""
 
+HAS_TO_SAY = {"prediction": frozenset({"evidence_kind"})}
+"""Fields that an agent has to fill in although they have a default."""
+
 
 def objection(
     before: EpistemicGraphPort,
@@ -304,4 +307,4 @@ _JUDGES = {
     "analysis": _judge_analysis,
 }
 
-__all__ = ["RESULT_ALONE", "objection"]
+__all__ = ["HAS_TO_SAY", "RESULT_ALONE", "objection"]

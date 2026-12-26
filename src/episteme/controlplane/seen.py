@@ -43,6 +43,20 @@ class Seen:
         while len(self._values) > _KEPT:
             self._values.pop(next(iter(self._values)))
 
+    def wrote(self, mutation: Mutation, entity: Mapping[str, object]) -> None:
+        """Take note of what the agent has written itself.
+
+        Args:
+            mutation: What was done.
+            entity: The entity it made or changed, serialized.
+        """
+        if mutation.verb == "review":
+            self.note("review", entity)
+        elif mutation.verb == "register":
+            self.note(mutation.resource, entity)
+        elif mutation.verb in ("set", "transition"):
+            self.note(mutation.resource, entity, set(mutation.payload))
+
     def overlooked(
         self, graph: EpistemicGraphPort, mutations: Iterable[Mutation]
     ) -> dict[tuple[str, str], dict[str, object]]:

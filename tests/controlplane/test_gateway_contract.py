@@ -385,6 +385,13 @@ def test_every_field_is_explained(gw):
         assert list(unexplained(described["fields"], resource)) == []
 
 
+def test_an_agent_is_told_which_defaults_it_may_not_rely_on(gw):
+    agents = make(agent_id="ann", agent_rules=True)
+    kind = agents.describe("prediction").data["fields"]["evidence_kind"]
+    assert kind["required"] and "default" not in kind
+    assert gw.describe("prediction").data["fields"]["evidence_kind"]["default"]
+
+
 def test_described_choices_are_accepted(gw):
     fields = gw.describe("prediction").data["fields"]
     assert fields["observable"]["required"] and "required" not in fields["notes"]

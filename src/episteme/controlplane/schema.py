@@ -6,6 +6,7 @@ may be written, AI agents above all.
 """
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import MISSING, fields, is_dataclass
 from datetime import date
 from enum import Enum
@@ -44,11 +45,12 @@ _TRANSITIONS = {
 _ATTRIBUTE = re.compile(r" {4}(\w+): +(.*)")
 
 
-def describe_resource(resource: str) -> dict[str, object]:
+def describe_resource(resource: str, required: Collection[str] = ()) -> dict[str, object]:
     """Describe one resource type.
 
     Args:
         resource: Canonical resource key.
+        required: Fields that have to be given although they have a default.
 
     Returns:
         dict[str, object]: ``summary``, ``fields`` (each with its
@@ -61,7 +63,7 @@ def describe_resource(resource: str) -> dict[str, object]:
     description: dict[str, object] = {
         "resource": resource,
         "summary": (getdoc(cls) or "").partition("\n")[0],
-        "fields": _describe_fields(cls, reference_fields(resource)),
+        "fields": _describe_fields(cls, reference_fields(resource), required),
     }
     if resource in _TRANSITIONS:
         description["transitions"] = {
@@ -91,7 +93,9 @@ def describe_queries() -> dict[str, dict[str, str]]:
     }
 
 
-def _describe_fields(cls: type, references: dict[str, str]) -> dict[str, dict[str, object]]:
+def _describe_fields(
+    cls: type, references: dict[str, str], required: Collection[str] = ()
+) -> dict[str, dict[str, object]]:
     hints = get_type_hints(cls)
     documented = _documented_attributes(cls)
     described: dict[str, dict[str, object]] = {}
@@ -105,7 +109,7 @@ def _describe_fields(cls: type, references: dict[str, str]) -> dict[str, dict[st
             info["default"] = "made from what it says. A short, telling one is better"
         elif "defaults_to" in f.metadata:
             info["default"] = f.metadata["defaults_to"]
-        elif f.default is MISSING and f.default_factory is MISSING:
+        elif f.name in required or (f.default is MISSING and f.default_factory is MISSING):
             info["required"] = True
         elif f.default not in (MISSING, None):
             info["default"] = serialize_value(f.default)

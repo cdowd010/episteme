@@ -10,7 +10,7 @@ graph at a time without undoing what the others did.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -57,7 +57,10 @@ no `findings` means there are none.
 WARNING as a question to settle, not as noise. `status` is "ok", "error" (bad \
 input), "BLOCKED" (it would break an invariant) or "conflict" (someone else \
 changed the same thing, or you would replace what you have not seen: read what \
-is there now, and then decide). Only "ok" was saved.
+is there now, and then decide). Only "ok" was saved. After `apply` it can also \
+be "partial": all was saved but what is in `left_out`.
+- Write predictions down, and read the reply, before you start the run that \
+tests them.
 - Record what did not work out as readily as what did. Recording bad news \
 (refuted, retracted, falsified) is never blocked by the problems it causes \
 further on.
@@ -215,9 +218,12 @@ class _Tools:
             if result.status != "ok":
                 return result
             names = only or ["id", *RESOURCE_SPECS[resource].brief]
-            unknown = sorted(set(names) - set(get_entity_class(resource).__dataclass_fields__))
+            known = get_entity_class(resource).__dataclass_fields__
+            unknown = sorted(set(names) - set(known))
             if unknown:
-                return _refused(f"{resource} has no field(s) {', '.join(unknown)}")
+                return _refused(
+                    f"{resource} has no field(s) {', '.join(unknown)} (it has {', '.join(known)})"
+                )
             for item in result.data["items"]:
                 self._seen.note(resource, item, names)
             result.data["items"] = [
@@ -352,8 +358,7 @@ class _Tools:
         of an analysis you ran, use `record_run`.
         """
         return self._write(
-            lambda gateway: gateway.register(resource, fields, dry_run=dry_run),
-            [Mutation("register", resource, payload=fields)],
+            lambda gateway: gateway.register(resource, fields, dry_run=dry_run), registers=resource
         )
 
     def record_run(
@@ -392,26 +397,18 @@ class _Tools:
         Stores the result on the analysis and registers preliminary
         observations, all or none.
         """
-        if observations:
-            if description or predictions or observation_id or observation:
-                return _envelope(_refused(
-                    "Give observations, or description and predictions for one, not both"
-                ))
-            fields: Any = observations
-        elif not description:
-            return _envelope(_refused("Say what was observed: give a description, or observations"))
-        else:
-            fields = {
-                "id": observation_id, "description": description, "predictions": predictions,
-                **observation,
-            }
+        run = _held({
+            "description": description, "predictions": predictions,
+            "observation_id": observation_id, "observation": observation,
+            "observations": observations, "result_date": result_date,
+        })
         def recorded(gateway: Gateway) -> GatewayResult:
             analysis = gateway.graph.analyses.get(analysis_id)
             version = git_sha or (analysis and _file_hash(self._workspace, analysis.path))
-            return gateway.record_run(
-                analysis_id, result, fields,
-                git_sha=version, result_date=result_date, dry_run=dry_run,
-            )
+            return gateway.apply([Mutation(
+                "record_run", "analysis", analysis_id,
+                {"result": result, "git_sha": version, **run},
+            )], dry_run=dry_run)
         return self._write(recorded)
 
     def set_fields(
@@ -424,10 +421,7 @@ class _Tools:
         rationale is {"text": why, "evidence_refs": [observation IDs]}. Cite
         all of the evidence, including what speaks against your decision.
         """
-        return self._write(
-            lambda gateway: gateway.set(resource, id, fields, dry_run=dry_run),
-            [Mutation("set", resource, id, fields)],
-        )
+        return self._write(lambda gateway: gateway.set(resource, id, fields, dry_run=dry_run))
 
     def review(
         self,
@@ -437,7 +431,7 @@ class _Tools:
         agrees: Annotated[bool, Field(
             description="Whether you agree. A hypothesis or assumption can only be objected to."
         )],
-        reason: Annotated[str, Field(
+        note: Annotated[str, Field(
             description="Why, having looked at the claim, the outcome and the evidence"
         )],
         dry_run: DryRun = False,
@@ -450,18 +444,14 @@ class _Tools:
         or what it is about changes. To answer one that concerns you, `set`
         the review's `reply`.
         """
-        return self._write(
-            lambda gateway: gateway.review(id, agrees, reason, dry_run=dry_run),
-            [Mutation("review", "review", id)],
-        )
+        return self._write(lambda gateway: gateway.review(id, agrees, note, dry_run=dry_run))
 
     def transition(
         self, resource: Resource, id: str, status: str, dry_run: DryRun = False
     ) -> dict[str, Any]:
         """Move an entity to a new status. `describe` lists the transitions allowed."""
         return self._write(
-            lambda gateway: gateway.transition(resource, id, status, dry_run=dry_run),
-            [Mutation("transition", resource, id, {"status": status})],
+            lambda gateway: gateway.transition(resource, id, status, dry_run=dry_run)
         )
 
     def remove(self, resource: Resource, id: str, dry_run: DryRun = False) -> dict[str, Any]:
@@ -469,94 +459,71 @@ class _Tools:
 
         For something that turned out to be wrong, use `transition`.
         """
-        return self._write(
-            lambda gateway: gateway.remove(resource, id, dry_run=dry_run),
-            [Mutation("remove", resource, id)],
-        )
+        return self._write(lambda gateway: gateway.remove(resource, id, dry_run=dry_run))
 
     def apply(
         self,
         mutations: Annotated[list[dict[str, Any]], Field(
-            description="In order, each with `verb` (register, set, transition or remove), "
-                        "`resource`, `identifier` (not for register), and `payload` (the fields; "
-                        "for transition {\"status\": ...}; not for remove)"
+            description="In order, each with a `verb` (register, set, transition, remove, review "
+                        "or record_run) and what the tool of that name takes, e.g. "
+                        "{\"verb\": \"set\", \"resource\": \"hypothesis\", \"id\": \"H-runoff\", "
+                        "\"fields\": {...}}"
         )],
+        together: Annotated[bool, Field(
+            description="All or none: save nothing if any of them is refused"
+        )] = False,
         dry_run: DryRun = False,
     ) -> dict[str, Any]:
-        """Make several changes as one: all of them, or none.
+        """Make several changes in one call. What is sound is saved.
 
-        For entities that are only valid together, such as an independence
-        group and its pairwise separations. Give an `id` to those that others
-        in the list refer to.
+        What is refused is in `left_out`, with everything that rests on it and
+        `why`. Put those right and send only them again. Later changes can
+        refer to earlier ones: give an `id` to what others name.
         """
-        try:
-            asked = [Mutation(**mutation) for mutation in mutations]
-        except TypeError:
-            asked = []      # the gateway says what is wrong with them
-        return self._write(lambda gateway: gateway.apply(mutations, dry_run=dry_run), asked)
+        return self._write(
+            lambda gateway: gateway.apply(mutations, together=together, dry_run=dry_run)
+        )
 
     # ── Private helpers ───────────────────────────────────────────
 
     def _write(
-        self, operation: Callable[[Gateway], GatewayResult], asked: Sequence[Mutation] = ()
+        self, operation: Callable[[Gateway], GatewayResult], *, registers: str | None = None
     ) -> dict[str, Any]:
         """Run one operation that changes something, and reply with the IDs concerned.
 
-        Nothing is done if that would replace what the agent has not seen. Then
-        it is shown what that is, and may do the same again if it means it.
-
         Args:
             operation: What to do.
-            asked: The same as mutations, one for each entity in the result.
+            registers: The kind of entity that it registers, if it does only that.
         """
         def written(client: EpistemeClient) -> GatewayResult:
-            unseen = self._seen.overlooked(client.gateway.graph, asked)
             result = operation(client.gateway)
-            if result.status != "ok":
+            if result.status not in ("ok", "partial"):
                 return result
-            if unseen:
-                client.refresh()
-                for (resource, identifier), present in unseen.items():
-                    self._seen.note(resource, {"id": identifier, **present}, present)
-                return GatewayResult(
-                    "conflict", False,
-                    "Nothing was saved: this would replace something you have not seen. `now` has "
-                    "what is there. If your change still makes sense, make it again",
-                    data={"now": {identifier: present for (_, identifier), present in unseen.items()}},
-                )
-            entities = (
-                [item["resource"] for item in result.data["items"]] if "items" in result.data
-                else [result.data["resource"]]
-            )
-            ids = [entity["id"] for entity in entities]
-            result.data = {"ids": ids} if "items" in result.data else {"id": ids[0]}
             client.save()       # comparing with others must not make it a conflict
-            if result.changed:
-                for mutation, entity in zip(asked, entities):
-                    self._know(mutation, entity)
+            several = "items" in result.data
+            made = result.data["items"] if several else [{
+                "verb": "register" if registers else "", "resource_type": registers,
+                "resource": result.data["resource"],
+            }]
+            ids = [item["resource"]["id"] for item in made]
             close = {
-                entity["id"]: found for mutation, entity in zip(asked, entities)
-                if mutation.verb == "register" and (found := similar(
-                    client.gateway.graph, mutation.resource, entity, besides=frozenset(ids),
+                item["resource"]["id"]: found for item in made
+                if item["verb"] == "register" and (found := similar(
+                    client.gateway.graph, item["resource_type"], item["resource"],
+                    besides=frozenset(ids),
                 ))
             }
+            result.data = {
+                **({"ids": ids} if several else {"id": ids[0]}),
+                **({"left_out": result.data["left_out"]} if "left_out" in result.data else {}),
+            }
             if close:
-                result.data["similar"] = close if "ids" in result.data else close[ids[0]]
+                result.data["similar"] = close if several else close[ids[0]]
                 result.message += (
                     ". There is something `similar`: if it says the same, remove yours and use that"
                 )
             return result
         return self._session(written)
-
-    def _know(self, mutation: Mutation, entity: dict[str, Any]) -> None:
-        """Take note of what the agent has written itself."""
-        if mutation.verb in ("register", "review"):
-            self._seen.note(mutation.resource, entity)
-        elif mutation.verb in ("set", "transition"):
-            written = set(mutation.payload)
-            if "adjudication_rationale" in written:     # it takes these from the evidence
-                written |= {"observed", "observed_uncertainty"}
-            self._seen.note(mutation.resource, entity, written)
 
     def _call(
         self, operation: Callable[[Gateway], GatewayResult], *, needs_project: bool = True
@@ -585,6 +552,7 @@ class _Tools:
                         workspace=self._workspace,
                         agent_id=self._agent_id,
                         agent_rules=self._agent_id is not None,
+                        seen=self._seen,
                     ) as client:
                         result = operation(client)
                     break

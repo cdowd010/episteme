@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from ..epistemic.ports import EpistemicGraphPort, PayloadValidator, TransactionLog
 from .gateway import Gateway
+from .seen import Seen
 from .validate import DomainValidator
 
 
@@ -21,6 +22,7 @@ def build_gateway(
     transaction_log: TransactionLog | None = None,
     agent_id: str | None = None,
     agent_rules: bool = False,
+    seen: Seen | None = None,
 ) -> Gateway:
     """Construct a ``Gateway`` around an epistemic-graph implementation.
 
@@ -36,6 +38,7 @@ def build_gateway(
         transaction_log: Optional log for committed mutations.
         agent_id: Identity of the person or agent using the gateway.
         agent_rules: Hold the session to the rules in ``agent_rules.py``.
+        seen: What the agent has seen of the record (see ``seen.py``).
 
     Returns:
         Gateway: A ready-to-use gateway owning the given graph.
@@ -47,4 +50,5 @@ def build_gateway(
         transaction_log=transaction_log,
         agent_id=agent_id,
         agent_rules=agent_rules,
+        seen=seen,
     )
