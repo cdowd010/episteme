@@ -51,7 +51,7 @@ _GROUPED = "~hypothesis_ids"
 """From a hypothesis to the predictions that bear on it."""
 
 
-def _separated(graph: EpistemicGraphPort, a: str, b: str) -> bool:
+def separated(graph: EpistemicGraphPort, a: str, b: str) -> bool:
     """Whether a pairwise separation says why groups ``a`` and ``b`` are independent."""
     return any(
         {a, b} <= separation.groups
@@ -218,7 +218,7 @@ def validate_independence_semantics(graph: EpistemicGraphPort, only: Scope | Non
             and pred.status != PredictionStatus.SUPERSEDED
         }
         for a, b in combinations(sorted(groups), 2):
-            if not _separated(graph, a, b):
+            if not separated(graph, a, b):
                 findings.append(Finding(
                     Severity.CRITICAL,
                     f"hypotheses/{hid}",

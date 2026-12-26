@@ -331,7 +331,9 @@ def _hypothesis(graph: EpistemicGraphPort, hypothesis: Hypothesis) -> str:
 
 def _adjudications(graph: EpistemicGraphPort) -> str:
     return _table(["Prediction", "Status", "Rationale", "Evidence", "Decided by"], (
-        [_text(pid), _text(p.status), _text(p.adjudication_rationale.text),
+        [_text(pid), _text(p.status), _text(p.adjudication_rationale.text) + (
+            f" (at fault: the {p.adjudication_rationale.fault.value})"
+            if p.adjudication_rationale.fault else ""),
          # The hash after "@" is for checking, not for reading.
          _text([ref.partition("@sha256:")[0] for ref in p.adjudication_rationale.evidence_refs]),
          _text(p.adjudication_rationale.authored_by)]

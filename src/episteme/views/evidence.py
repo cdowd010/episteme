@@ -18,8 +18,10 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
+from ..epistemic import links
 from ..epistemic.criteria import Outcome, describe_predicted, outcome
 from ..epistemic.evidence import stale_parameters
+from ..epistemic.invariants import separated
 from ..epistemic.model import Prediction
 from ..epistemic.ports import EpistemicGraphPort
 from ..epistemic.types import (
@@ -32,7 +34,6 @@ from ..epistemic.types import (
     HypothesisId,
     HypothesisStatus,
     IndependenceGroupId,
-    MeasurementRegime,
     ObservationId,
     ObservationStatus,
     ObjectiveKind,
@@ -194,6 +195,9 @@ class EvidenceSummary:
         objectives: Motivating objectives.
         retracted_foundations: Hypotheses it is derived from that have been
             retracted.
+        earlier_wordings: Hypotheses it took the place of.
+        earlier: Where the predictions made from those stand. They were tests
+            of what those said, not of this one.
     """
 
     hypothesis_id: HypothesisId
@@ -207,6 +211,8 @@ class EvidenceSummary:
     analyses: list[AnalysisDetail] = field(default_factory=list)
     objectives: list[ObjectiveDetail] = field(default_factory=list)
     retracted_foundations: list[HypothesisId] = field(default_factory=list)
+    earlier_wordings: list[HypothesisId] = field(default_factory=list)
+    earlier: Standing = field(default_factory=Standing)
 
 
 # ── Builder ──────────────────────────────────────────────────────
@@ -317,6 +323,12 @@ def evidence_summary(
                 ObjectiveDetail(id=objective.id, title=objective.title, kind=objective.kind, status=objective.status)
             )
 
+    # ── Earlier wordings ──────────────────────────────────────────
+    replaced = links.ids(graph, ("hypothesis", hid), links.EARLIER, "hypothesis") - {hid}
+    tested_before = set().union(*(
+        links.ids(graph, ("hypothesis", old), "~hypothesis_ids", "prediction") for old in replaced
+    )) - {pred.id for pred in own}
+
     return EvidenceSummary(
         hypothesis_id=hid,
         hypothesis_statement=hypothesis.statement,
@@ -333,6 +345,8 @@ def evidence_summary(
             if (found := graph.hypotheses.get(parent)) is not None
             and found.status == HypothesisStatus.RETRACTED
         ),
+        earlier_wordings=sorted(replaced),
+        earlier=_standing(graph.predictions[pid] for pid in sorted(tested_before)),
     )
 
 
@@ -344,13 +358,17 @@ def describe_evidence(summary: EvidenceSummary) -> str:
 
     Returns:
         str: What its own predictions show, then those of derived hypotheses,
-            then what it rests on that no longer holds.
+            then those of earlier wordings, then what it rests on that no
+            longer holds.
     """
     text = _in_words(summary.own, _independence_in_words(summary)) or "no predictions"
     text = text[0].upper() + text[1:] + "."
     inherited = _in_words(summary.inherited)
     if inherited:
         text += f" Hypotheses that depend on it: {inherited}."
+    earlier = _in_words(summary.earlier)
+    if earlier:
+        text += f" Under earlier wordings ({', '.join(summary.earlier_wordings)}): {earlier}."
     shaky = [f"{hid} (retracted)" for hid in summary.retracted_foundations] + [
         f"{assumption.id} ({assumption.status.value})" for assumption in summary.assumptions
         if assumption.status in (AssumptionStatus.FALSIFIED, AssumptionStatus.QUESTIONED)
@@ -379,9 +397,6 @@ def _independent_lines(
     Two independence groups count as one line if no separation says why they
     are independent, or if they rest on the same observation.
     """
-    separated = {
-        frozenset((s.group_a, s.group_b)) for s in graph.pairwise_separations.values()
-    }
     by_group: dict[IndependenceGroupId, list[PredictionId]] = {}
     for pid in confirmed:
         group = graph.predictions[pid].independence_group
@@ -395,7 +410,7 @@ def _independent_lines(
     for group in sorted(by_group):
         connected = [
             line for line in lines if any(
-                frozenset((group, other)) not in separated
+                not separated(graph, group, other)
                 or observations(group) & observations(other)
                 for other in line
             )

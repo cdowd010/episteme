@@ -475,6 +475,8 @@ def _print_verdict_for_review(console: Console, item: Verdict) -> None:
         met = {True: "meets the claim", False: "does NOT meet the claim", None: "too close to call"}
         rows.append(("outcome", f"{met[item.outcome.met]}: {item.outcome.text}"))
     rows.append(("reason", item.reason or "(none given)"))
+    if item.fault:
+        rows.append(("at fault", f"the {item.fault}, not the hypothesis"))
     for line in item.evidence:
         rows.append(("evidence", (
             f"{line.id}  {line.value}  {line.description} ({line.status}"

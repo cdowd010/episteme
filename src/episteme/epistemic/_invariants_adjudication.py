@@ -14,7 +14,7 @@ from .criteria import (
     FAR, NEAR, checkable, describe_predicted, divided, observed_conflict, outcome, outcomes,
 )
 from .evidence import (
-    ADJUDICATED, changed_terms, cited_ids, standing_observations, tests_decided,
+    ADJUDICATED, SETTLED, changed_terms, cited_ids, standing_observations, tests_decided,
 )
 from .model import Observation, Prediction
 from .ports import EpistemicGraphPort
@@ -110,14 +110,15 @@ def validate_refutation_consequences(graph: EpistemicGraphPort, only: Scope | No
     assumption is QUESTIONED or FALSIFIED. Predictions that test an
     assumption are left to ``validate_refuted_assumption_tests``.
 
-    Severity: WARNING.
+    Severity: WARNING. INFO if the rationale puts the ``fault`` elsewhere,
+    which is then for reviewers to agree with or not.
 
     Args:
         graph: The epistemic graph to validate.
         only: Only these records, or ``None`` for all of them (see ``scope.each``).
 
     Returns:
-        list[Finding]: One WARNING per such prediction, naming the premises.
+        list[Finding]: One per such prediction, naming the premises.
     """
     findings: list[Finding] = []
     for pid, pred in each(graph, "prediction", only):
@@ -137,11 +138,65 @@ def validate_refutation_consequences(graph: EpistemicGraphPort, only: Scope | No
             for hid in hypotheses if hid in graph.hypotheses
         ) and all(_holds(graph, aid) for aid in assumptions):
             premises = ", ".join([*sorted(hypotheses), *sorted(assumptions)])
+            fault = pred.adjudication_rationale and pred.adjudication_rationale.fault
+            answer = (
+                f"the {fault.value} is held to be at fault" if fault
+                else "retract or revise a hypothesis, or question an assumption"
+            )
             findings.append(Finding(
-                Severity.WARNING,
+                Severity.INFO if fault else Severity.WARNING,
                 f"predictions/{pid}",
                 f"refuted prediction, but everything it follows from is still upheld "
-                f"({premises}): retract or revise a hypothesis, or question an assumption",
+                f"({premises}): {answer}",
+            ))
+    return findings
+
+
+@reads(hypothesis=(
+    f"{links.EARLIER}:", f"{links.EARLIER}.~hypothesis_ids:id,status,sequence,grounds",
+    "~hypothesis_ids:status,evidence_kind",
+))
+def validate_reworded_hypotheses(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
+    """Flag hypotheses that replaced one that was tested, and have not been tested themselves.
+
+    Whoever words a hypothesis anew once a test is decided knows what it has
+    to fit. So the tests of the earlier wording do not count for it, however
+    small the difference. Only a new prediction whose outcome nobody knew does.
+
+    Severity: WARNING.
+
+    Args:
+        graph: The epistemic graph to validate.
+        only: Only these records, or ``None`` for all of them (see ``scope.each``).
+
+    Returns:
+        list[Finding]: One WARNING per ACTIVE hypothesis that took the place
+            of another one after a verdict on it, and has no novel prediction
+            with a verdict of its own.
+    """
+    findings: list[Finding] = []
+    for hid, hypothesis in each(graph, "hypothesis", only):
+        if hypothesis.status != HypothesisStatus.ACTIVE:
+            continue
+        earlier = sorted(links.ids(graph, ("hypothesis", hid), links.EARLIER, "hypothesis") - {hid})
+        if not earlier or any(
+            graph.predictions[pid].status in SETTLED
+            and graph.predictions[pid].evidence_kind == EvidenceKind.NOVEL_PREDICTION
+            for pid in links.ids(graph, ("hypothesis", hid), "~hypothesis_ids", "prediction")
+        ):
+            continue
+        tests = list(dict.fromkeys(
+            pid for old in earlier for pid in tests_decided(
+                graph, old, links.ids(graph, ("hypothesis", old), "~hypothesis_ids", "prediction")
+            ) if graph.predictions[pid].status in SETTLED
+        ))
+        if tests:
+            shown = ", ".join(tests[:5]) + (f" and {len(tests) - 5} more" if len(tests) > 5 else "")
+            findings.append(Finding(
+                Severity.WARNING,
+                f"hypotheses/{hid}",
+                f"It took the place of {', '.join(earlier)} once {shown} had been decided, and has "
+                f"not been tested since: predict something from it that nobody knows yet, and test that",
             ))
     return findings
 
@@ -463,6 +518,7 @@ VALIDATORS = (
     validate_verdict_against_numbers,
     validate_observed_against_observations,
     validate_refutation_consequences,
+    validate_reworded_hypotheses,
     validate_refuted_assumption_tests,
     validate_terms_after_evidence,
     validate_hypothesis_after_verdicts,

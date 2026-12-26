@@ -25,6 +25,7 @@ from episteme.epistemic.types import (
     EvidenceKind,
     HypothesisStatus,
     MeasurementRegime,
+    Fault,
     ObservationStatus,
     PredictionStatus,
     Severity,
@@ -428,3 +429,47 @@ def test_a_hypothesis_that_was_replaced_is_not_asked_to_be_reconsidered():
     assert said(graph.update_hypothesis(revised), "hypotheses/H-1", "questioned assumption A-1")
     replaced = graph.update_hypothesis(replace(revised, superseded_by="H-2"))
     assert not said(replaced, "hypotheses/H-1", "questioned assumption A-1")
+
+
+# ── Claims worded anew ────────────────────────────────────────────
+
+
+def reword(graph, old="H-1", new="H-2"):
+    graph = graph.register_hypothesis(Hypothesis(new, "narrower"))
+    return graph.update_hypothesis(replace(
+        graph.hypotheses[old], status=HypothesisStatus.REVISED, superseded_by=new))
+
+
+def test_a_new_wording_after_a_verdict_has_to_be_tested_itself():
+    graph = reword(reword(judge(start(), REFUTED, observed=9)), "H-2", "H-3")
+    [message] = said(graph, "hypotheses/H-3", "has not been tested since")
+    assert "took the place of H-1, H-2 once P-1 had been decided" in message
+    assert not said(graph, "hypotheses/H-2", "has not been tested since")
+
+    def tested(status=CONFIRMED, **fields):
+        return graph.register_prediction(Prediction(
+            "P-2", "y", 1, hypothesis_ids={"H-3"}, status=status, observed=1, **fields))
+
+    assert not said(tested(), "hypotheses/H-3", "has not been tested since")
+    for insufficient in (
+        tested(evidence_kind=EvidenceKind.RETRODICTION), tested(PredictionStatus.PENDING),
+        tested(INCONCLUSIVE),
+    ):
+        assert said(insufficient, "hypotheses/H-3", "has not been tested since")
+
+
+def test_a_new_wording_before_any_verdict_needs_no_test_of_its_own():
+    assert not said(reword(start()), "hypotheses/H-2", "has not been tested since")
+    undecided = reword(judge(start(), INCONCLUSIVE, observed=0.19))
+    assert not said(undecided, "hypotheses/H-2", "has not been tested since")
+
+
+@pytest.mark.parametrize("fault, severity", [
+    (None, Severity.WARNING), (Fault.DERIVATION, Severity.INFO), (Fault.TEST, Severity.INFO),
+])
+def test_a_refutation_is_answered_by_saying_what_else_was_at_fault(fault, severity):
+    graph = revise(start(), status=REFUTED, observed=9, adjudication_rationale=AdjudicationRationale(
+        "the estimate left out friction", fault=fault))
+    [found] = [f for f in validate_all(graph) if "still upheld" in f.message]
+    assert found.severity == severity
+    assert ("held to be at fault" in found.message) is (fault is not None)

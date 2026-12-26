@@ -314,6 +314,17 @@ def test_what_would_refute_a_hypothesis_is_fixed_once_it_was_tested(agent):
     assert any("It said 'over 2'" in finding.message for finding in result.findings)
 
 
+def test_a_refutation_is_answered_with_what_the_hypothesis_said_would_refute_it(agent):
+    agent.set("hypothesis", "H-1", {"refutation_criteria": "over 2"})
+    refuted = {"status": "refuted", "observed": 1.1, "adjudication_rationale": BECAUSE}
+    message = agent.set("prediction", "P-1", refuted, dry_run=True).message
+    assert "H-1 said this would refute it: 'over 2'" in message and "`fault`" in message
+    refuted["adjudication_rationale"] = {**BECAUSE, "fault": "test"}
+    result = agent.set("prediction", "P-1", refuted)
+    assert "`fault`" not in result.message
+    assert "over 2" not in agent.set("prediction", "P-1", {"notes": "n"}).message
+
+
 def test_what_would_refute_a_hypothesis_can_still_be_added_after_a_test(agent):
     agent.set("prediction", "P-1", {
         "status": "refuted", "observed": 1.1, "adjudication_rationale": BECAUSE})

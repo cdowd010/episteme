@@ -33,7 +33,7 @@ from ..epistemic.model import Prediction, Review
 from ..epistemic.naming import new_id
 from ..epistemic.ports import EpistemicGraphPort, FileVersions, PayloadValidator
 from ..epistemic.reviews import TARGETS, parties, reviews_of
-from ..epistemic.types import MeasurementRegime, Severity
+from ..epistemic.types import MeasurementRegime, PredictionStatus, Severity
 
 _NO_FIELD = object()
 
@@ -252,6 +252,8 @@ class Stepper:
                 updated = self._build(resource, {**current, **changes})
                 taken = describe_predicted(updated.observed, updated.observed_uncertainty)
                 note = "; ".join(filter(None, (note, f"took observed {taken} from the evidence")))
+        if resource == "prediction" and entity.status != updated.status == PredictionStatus.REFUTED:
+            note = "; ".join(filter(None, (note, *_after_refuting(graph, updated))))
         self._stamp_author(updated, spec, changes, registering=False)
         if resource == "review" and changes.get("reply") != current["reply"] and "reply" in changes:
             updated.replied_by = self._agent_id if changes["reply"] else None
@@ -592,6 +594,22 @@ def _observed_in(graph: EpistemicGraphPort, prediction: Prediction) -> dict[str,
     return {
         name: serialize_value(value) for name, value in observed_in(graph, prediction).items()
     }
+
+
+def _after_refuting(graph: EpistemicGraphPort, prediction: Prediction) -> list[str]:
+    """Say what a refutation asks for: quote what its hypotheses said would refute them."""
+    found = (graph.hypotheses.get(hid) for hid in sorted(prediction.hypothesis_ids))
+    quoted = [
+        f"{hypothesis.id} said this would refute it: {hypothesis.refutation_criteria!r}"
+        for hypothesis in found if hypothesis is not None and hypothesis.refutation_criteria
+    ]
+    rationale = prediction.adjudication_rationale
+    if prediction.hypothesis_ids and not (rationale and rationale.fault):
+        quoted.append(
+            "if what failed is not the hypothesis but the derivation or the test, say so with "
+            "`fault` in the adjudication_rationale"
+        )
+    return quoted
 
 
 def _without_acceptances(

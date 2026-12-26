@@ -410,7 +410,8 @@ def entity_to_dict(entity: object) -> dict[str, object]:
 
     Returns:
         dict[str, object]: A mapping of ``{field_name: serialized_value}``
-            for every field on the dataclass.
+            for every field on the dataclass, except those that are only
+            stored if they are given (see ``model.IF_GIVEN``).
 
     Raises:
         TypeError: If ``entity`` is not a dataclass instance.
@@ -419,8 +420,8 @@ def entity_to_dict(entity: object) -> dict[str, object]:
         raise TypeError(f"Expected dataclass instance, got {type(entity)!r}")
 
     return {
-        field.name: serialize_value(getattr(entity, field.name))
-        for field in fields(entity)
+        field.name: serialize_value(value) for field in fields(entity)
+        if (value := getattr(entity, field.name)) is not None or "if_given" not in field.metadata
     }
 
 

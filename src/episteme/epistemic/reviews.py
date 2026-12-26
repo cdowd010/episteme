@@ -39,7 +39,7 @@ def verdict_hash(prediction: Prediction) -> str:
 
     Returns:
         str: Changes with the status, the observed value, the evidence cited,
-            or the terms of the claim. Putting the reason into other words
+            what is held to be at fault, or the terms of the claim. Putting the reason into other words
             does not change it.
     """
     rationale = prediction.adjudication_rationale
@@ -47,6 +47,8 @@ def verdict_hash(prediction: Prediction) -> str:
         **{name: getattr(prediction, name) for name in _VERDICT},
         "evidence": sorted(rationale.evidence_refs) if rationale else [],
         "terms": prediction_terms(prediction),
+        # Only if it is given, so that reviews from before there was one still count.
+        **({"fault": rationale.fault} if rationale and rationale.fault else {}),
     })
 
 

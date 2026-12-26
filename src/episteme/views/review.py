@@ -54,6 +54,8 @@ class Verdict:
         observed: What was observed, as text, or ``None``.
         outcome: Whether the outcome meets the claim, where they can be compared.
         reason: The rationale's text.
+        fault: What it holds to be at fault for a refutation, if not what the
+            prediction follows from: ``derivation`` or ``test``.
         evidence: The observations on the prediction.
         hypotheses: ID and statement of each hypothesis it follows from.
         reviews: What others made of it: reviews of this verdict, and
@@ -68,6 +70,7 @@ class Verdict:
     observed: str | None
     outcome: Outcome | None
     reason: str | None
+    fault: str | None = None
     evidence: list[EvidenceLine] = field(default_factory=list)
     hypotheses: list[tuple[str, str]] = field(default_factory=list)
     reviews: list[Review] = field(default_factory=list)
@@ -133,6 +136,7 @@ def lay_out(graph: EpistemicGraphPort, prediction: Prediction) -> Verdict:
         ),
         outcome=outcome(prediction),
         reason=rationale.text if rationale else None,
+        fault=rationale.fault.value if rationale and rationale.fault else None,
         evidence=[
             EvidenceLine(
                 id=obs.id,

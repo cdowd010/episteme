@@ -1,0 +1,11 @@
+[episteme]
+# Where the research record is kept, relative to this file.
+project_dir = "project"
+
+# How it is kept there. JSON files unless this says otherwise, which suit git. A
+# database suits large records, and many people or agents at once.
+# storage = "sqlite"
+# storage = "postgresql://user:${EPISTEME_PASSWORD}@host/database"
+
+# Your own Markdown documents with tables that 'episteme prose' keeps up to date.
+# prose = ["paper.md", "notes/*.md"]

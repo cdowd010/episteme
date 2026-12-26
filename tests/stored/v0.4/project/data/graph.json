@@ -1,0 +1,501 @@
+{
+  "version": 5,
+  "parameters": [
+    {
+      "id": "PAR-rain",
+      "name": "rain",
+      "value": 12.5,
+      "unit": "mm",
+      "uncertainty": null,
+      "source": null,
+      "used_in_analyses": [
+        "AN-mean"
+      ],
+      "last_modified": null,
+      "notes": null
+    }
+  ],
+  "assumptions": [
+    {
+      "id": "A-gauge",
+      "statement": "The gauge reads true",
+      "type": "empirical",
+      "scope": "global",
+      "criticality": "high",
+      "status": "active",
+      "falsifiable_consequence": "Two gauges agree",
+      "used_in_hypotheses": [
+        "H-first"
+      ],
+      "depends_on": [],
+      "tested_by": [],
+      "source": null,
+      "notes": null,
+      "created": "2026-12-25",
+      "tags": []
+    },
+    {
+      "id": "A-mixed",
+      "statement": "The lake is mixed",
+      "type": "empirical",
+      "scope": "global",
+      "criticality": "load_bearing",
+      "status": "active",
+      "falsifiable_consequence": null,
+      "used_in_hypotheses": [],
+      "depends_on": [],
+      "tested_by": [
+        "P-few"
+      ],
+      "source": null,
+      "notes": null,
+      "created": "2026-12-25",
+      "tags": []
+    }
+  ],
+  "analyses": [
+    {
+      "id": "AN-mean",
+      "command": null,
+      "path": "mean.py",
+      "hypotheses_covered": [],
+      "uses_parameters": [
+        "PAR-rain"
+      ],
+      "notes": null,
+      "last_result": 7.5,
+      "last_result_sha": "abc1234",
+      "last_result_date": "2026-12-25",
+      "last_result_parameters": {
+        "PAR-rain": {
+          "uncertainty": null,
+          "unit": "mm",
+          "value": 12.5
+        }
+      }
+    }
+  ],
+  "objectives": [
+    {
+      "id": "OBJ-lake",
+      "title": "Why algae bloom",
+      "kind": "explanatory",
+      "status": "active",
+      "success_criteria": null,
+      "summary": null,
+      "motivates_hypotheses": [
+        "H-first"
+      ],
+      "related_predictions": [],
+      "related_dead_ends": [],
+      "related_discoveries": [],
+      "related_observations": [],
+      "source": null,
+      "superseded_by": null,
+      "notes": null,
+      "created": "2026-12-25",
+      "tags": []
+    }
+  ],
+  "hypotheses": [
+    {
+      "id": "H-first",
+      "statement": "Runoff feeds the algae",
+      "type": "derived",
+      "scope": "global",
+      "refutation_criteria": "No algae after heavy runoff",
+      "status": "active",
+      "category": "qualitative",
+      "assumptions": [
+        "A-gauge"
+      ],
+      "depends_on": [],
+      "analyses": [],
+      "objectives": [
+        "OBJ-lake"
+      ],
+      "observations": [],
+      "parameter_constraints": {},
+      "superseded_by": null,
+      "source": null,
+      "notes": null,
+      "created": "2026-12-25",
+      "tags": []
+    }
+  ],
+  "predictions": [
+    {
+      "id": "P-more",
+      "observable": "algae after runoff (g)",
+      "predicted": {
+        "above": 5
+      },
+      "status": "confirmed",
+      "tier": "fully_specified",
+      "evidence_kind": "novel_prediction",
+      "measurement_regime": "measured",
+      "specification": null,
+      "derivation": null,
+      "hypothesis_ids": [
+        "H-first"
+      ],
+      "tests_assumptions": [],
+      "analyses": [],
+      "independence_group": "IG-lake",
+      "correlation_tags": [],
+      "observed": 7.5,
+      "observed_bound": null,
+      "free_params": 0,
+      "conditional_on": [],
+      "refutation_criteria": "5 or less",
+      "stress_criteria": null,
+      "observations": [
+        "OBS-lake"
+      ],
+      "benchmark_source": null,
+      "source": null,
+      "notes": null,
+      "created": "2026-12-25",
+      "supersedes": null,
+      "predicted_uncertainty": null,
+      "observed_uncertainty": 0.4,
+      "adjudication_rationale": {
+        "text": "Well above 5",
+        "evidence_refs": [
+          "OBS-lake@sha256:1db3d0f375926e683f25ede593e6af2435d2f0dc5415a33c2a65be39c07a19e2"
+        ],
+        "authored_by": "bot"
+      },
+      "tags": [],
+      "terms_at_evidence": {
+        "conditional_on": [],
+        "evidence_kind": "novel_prediction",
+        "free_params": 0,
+        "hypothesis_ids": [
+          "H-first"
+        ],
+        "measurement_regime": "measured",
+        "observable": "algae after runoff (g)",
+        "predicted": {
+          "above": 5
+        },
+        "predicted_uncertainty": null,
+        "refutation_criteria": "5 or less",
+        "specification": null,
+        "stress_criteria": null,
+        "tests_assumptions": [],
+        "tier": "fully_specified"
+      },
+      "grounds": {
+        "H-first": {
+          "assumptions": [
+            "A-gauge"
+          ],
+          "statement": "Runoff feeds the algae"
+        }
+      },
+      "withdrawn_observations": [],
+      "sequence": 1,
+      "review": null
+    },
+    {
+      "id": "P-few",
+      "observable": "algae in tanks (g)",
+      "predicted": 3,
+      "status": "refuted",
+      "tier": "fully_specified",
+      "evidence_kind": "novel_prediction",
+      "measurement_regime": "measured",
+      "specification": null,
+      "derivation": null,
+      "hypothesis_ids": [
+        "H-first"
+      ],
+      "tests_assumptions": [
+        "A-mixed"
+      ],
+      "analyses": [],
+      "independence_group": "IG-lab",
+      "correlation_tags": [],
+      "observed": 9.0,
+      "observed_bound": null,
+      "free_params": 0,
+      "conditional_on": [],
+      "refutation_criteria": null,
+      "stress_criteria": null,
+      "observations": [
+        "OBS-tanks"
+      ],
+      "benchmark_source": null,
+      "source": null,
+      "notes": null,
+      "created": "2026-12-25",
+      "supersedes": null,
+      "predicted_uncertainty": 1,
+      "observed_uncertainty": 0.5,
+      "adjudication_rationale": {
+        "text": "Three times as much",
+        "evidence_refs": [
+          "OBS-tanks@sha256:233532433f24d924d172aff068c8091b87ac641c02aadfbf7ed5239cf1c958ad",
+          "doi:10.1000/182"
+        ],
+        "authored_by": "bot"
+      },
+      "tags": [],
+      "terms_at_evidence": {
+        "conditional_on": [],
+        "evidence_kind": "novel_prediction",
+        "free_params": 0,
+        "hypothesis_ids": [
+          "H-first"
+        ],
+        "measurement_regime": "measured",
+        "observable": "algae in tanks (g)",
+        "predicted": 3,
+        "predicted_uncertainty": 1,
+        "refutation_criteria": null,
+        "specification": null,
+        "stress_criteria": null,
+        "tests_assumptions": [
+          "A-mixed"
+        ],
+        "tier": "fully_specified"
+      },
+      "grounds": {
+        "H-first": {
+          "assumptions": [
+            "A-gauge"
+          ],
+          "statement": "Runoff feeds the algae"
+        }
+      },
+      "withdrawn_observations": [],
+      "sequence": 2,
+      "review": null
+    },
+    {
+      "id": "P-later",
+      "observable": "algae next year (g)",
+      "predicted": {
+        "above": 6
+      },
+      "status": "pending",
+      "tier": "fully_specified",
+      "evidence_kind": "novel_prediction",
+      "measurement_regime": "measured",
+      "specification": null,
+      "derivation": null,
+      "hypothesis_ids": [
+        "H-first"
+      ],
+      "tests_assumptions": [],
+      "analyses": [],
+      "independence_group": null,
+      "correlation_tags": [],
+      "observed": null,
+      "observed_bound": null,
+      "free_params": 0,
+      "conditional_on": [],
+      "refutation_criteria": null,
+      "stress_criteria": null,
+      "observations": [],
+      "benchmark_source": null,
+      "source": null,
+      "notes": null,
+      "created": "2026-12-25",
+      "supersedes": null,
+      "predicted_uncertainty": null,
+      "observed_uncertainty": null,
+      "adjudication_rationale": null,
+      "tags": [],
+      "terms_at_evidence": null,
+      "grounds": {},
+      "withdrawn_observations": [],
+      "sequence": 3,
+      "review": null
+    }
+  ],
+  "dead_ends": [
+    {
+      "id": "DE-satellite",
+      "title": "Satellite images",
+      "description": "Clouds on most days",
+      "status": "active",
+      "related_predictions": [],
+      "related_hypotheses": [],
+      "references": [],
+      "source": null,
+      "notes": null,
+      "created": "2026-12-25",
+      "tags": []
+    }
+  ],
+  "independence_groups": [
+    {
+      "id": "IG-lake",
+      "label": "lake samples",
+      "hypothesis_lineage": [],
+      "assumption_lineage": [],
+      "member_predictions": [
+        "P-more"
+      ],
+      "measurement_regime": null,
+      "notes": null
+    },
+    {
+      "id": "IG-lab",
+      "label": "lab tanks",
+      "hypothesis_lineage": [],
+      "assumption_lineage": [],
+      "member_predictions": [
+        "P-few"
+      ],
+      "measurement_regime": null,
+      "notes": null
+    }
+  ],
+  "pairwise_separations": [
+    {
+      "id": "PS-both",
+      "group_a": "IG-lake",
+      "group_b": "IG-lab",
+      "basis": "Other water, other people",
+      "others": []
+    }
+  ],
+  "discoveries": [
+    {
+      "id": "D-warm",
+      "title": "Warm years bloom early",
+      "date": "2026-11-03",
+      "summary": "In 8 of 9 years",
+      "impact": "Season matters",
+      "status": "new",
+      "related_hypotheses": [],
+      "related_predictions": [],
+      "references": [],
+      "source": null,
+      "notes": null,
+      "tags": []
+    }
+  ],
+  "experiments": [
+    {
+      "id": "EXP-tanks",
+      "title": "Twelve tanks",
+      "status": "planned",
+      "protocol": null,
+      "predictions_tested": [],
+      "assumptions_tested": [],
+      "observations": [],
+      "replicate_of": null,
+      "instrument": null,
+      "conditions": null,
+      "date": "2026-11-02",
+      "source": null,
+      "notes": null,
+      "tags": []
+    }
+  ],
+  "observations": [
+    {
+      "id": "OBS-lake",
+      "description": "Mean of the lake samples",
+      "value": 7.5,
+      "date": "2026-12-25",
+      "status": "preliminary",
+      "uncertainty": 0.4,
+      "systematic_uncertainty": null,
+      "methodology": null,
+      "experiment": null,
+      "predictions": [
+        "P-more"
+      ],
+      "related_hypotheses": [],
+      "related_assumptions": [],
+      "source": "analysis:AN-mean@abc1234",
+      "notes": null,
+      "tags": [],
+      "recorded_by": "bot",
+      "sequence": 4
+    },
+    {
+      "id": "OBS-tanks",
+      "description": "Mean of the tanks",
+      "value": 9.0,
+      "date": "2026-12-25",
+      "status": "preliminary",
+      "uncertainty": 0.5,
+      "systematic_uncertainty": null,
+      "methodology": null,
+      "experiment": null,
+      "predictions": [
+        "P-few"
+      ],
+      "related_hypotheses": [],
+      "related_assumptions": [],
+      "source": "analysis:AN-mean@abc1234",
+      "notes": null,
+      "tags": [],
+      "recorded_by": "bot",
+      "sequence": 5
+    }
+  ],
+  "acceptances": [
+    {
+      "id": "AC-mixed",
+      "source": "assumptions/A-mixed",
+      "finding": "Assumption is still active, but P-few, which tests it, was refuted: mark it as questioned or falsified",
+      "reason": "One tank leaked, to be repeated",
+      "accepted_by": "ann",
+      "created": "2026-12-25"
+    }
+  ],
+  "reviews": [
+    {
+      "id": "R-P-more",
+      "agrees": true,
+      "note": "Recomputed the mean",
+      "prediction": "P-more",
+      "hypothesis": null,
+      "assumption": null,
+      "status": "standing",
+      "reply": null,
+      "by": "ben",
+      "replied_by": null,
+      "date": "2026-12-25",
+      "verdict": "1893af134b5713eb863c9ea3e7b253d4cc2e9984c2309a9ca68a51d774790569",
+      "verdict_status": "confirmed"
+    },
+    {
+      "id": "R-P-few",
+      "agrees": false,
+      "note": "The tanks were heated",
+      "prediction": "P-few",
+      "hypothesis": null,
+      "assumption": null,
+      "status": "standing",
+      "reply": "By two degrees only",
+      "by": "ben",
+      "replied_by": "bot",
+      "date": "2026-12-25",
+      "verdict": "5c5038ae27fdba04a4194a0540a115df7af1f95d7ff83ec6eb1c4be0c82577eb",
+      "verdict_status": "refuted"
+    },
+    {
+      "id": "R-H-first",
+      "agrees": false,
+      "note": "Says nothing about winter",
+      "prediction": null,
+      "hypothesis": "H-first",
+      "assumption": null,
+      "status": "standing",
+      "reply": null,
+      "by": "ben",
+      "replied_by": null,
+      "date": "2026-12-25",
+      "verdict": null,
+      "verdict_status": null
+    }
+  ]
+}

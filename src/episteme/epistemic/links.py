@@ -59,6 +59,9 @@ Together with ``CONDITIONED`` it is the reverse of
 CONDITIONED = "~depends_on*.~conditional_on"
 """From an assumption to the predictions conditional on it, or on what rests on it."""
 
+EARLIER = "~superseded_by*"
+"""From a hypothesis to those it took the place of, one after another. Itself included."""
+
 _RESOURCES = {collection: resource for resource, collection in COLLECTIONS.items()}
 
 _MIRRORED = {(target, backward): (owner, forward) for owner, forward, target, backward in BACKLINKS}

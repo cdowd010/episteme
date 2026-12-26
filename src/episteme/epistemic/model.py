@@ -24,6 +24,7 @@ from .types import (
     HypothesisType,
     ConfidenceTier,
     Criticality,
+    Fault,
     DeadEndId,
     DeadEndStatus,
     DiscoveryId,
@@ -61,6 +62,13 @@ PAST = {"managed_by": "version 0.3. Reviews are records of their own now", "in_h
 TODAY = {"defaults_to": "today"}
 """Metadata of a date that is today's unless one is given."""
 
+IF_GIVEN = {"if_given": True}
+"""Metadata of a field that a record within an entity did not have at first.
+
+It is left out of what is stored unless it holds something, so that what an
+earlier version wrote still reads the same as the log says it was written.
+"""
+
 
 @dataclass
 class AdjudicationRationale:
@@ -79,10 +87,14 @@ class AdjudicationRationale:
             carry a scheme, e.g. ``"doi:..."`` or ``"sha256:..."``.
         authored_by: Identity of the person or agent who wrote it. Compared
             with ``Observation.recorded_by`` to surface self-attestation.
+        fault: For a refuted prediction whose hypotheses and assumptions all
+            stand: what was wrong instead, ``DERIVATION`` or ``TEST``. The
+            text has to say why.
     """
     text: str
     evidence_refs: list[str] = field(default_factory=list)
     authored_by: str | None = None
+    fault: Fault | None = field(default=None, metadata=IF_GIVEN)
 
 
 @dataclass

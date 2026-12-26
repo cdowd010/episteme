@@ -1,6 +1,7 @@
 """Tests for the evidence summary view."""
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -292,6 +293,26 @@ def test_confirmations_count_separately_only_if_they_are_independent(
         separations=separations, observations=observations,
     )
     assert evidence_summary(graph, "H-0").independent_lines == lines
+
+
+def test_one_explanation_can_separate_several_groups():
+    graph = theory(*(({"H-0"}, {"independence_group": group}) for group in ("G-1", "G-2", "G-3")))
+    graph = graph.add_pairwise_separation(
+        PairwiseSeparation("S", "G-1", "G-2", "three labs", others={"G-3"}))
+    assert evidence_summary(graph, "H-0").independent_lines == [["P-1"], ["P-2"], ["P-3"]]
+
+
+def test_what_tested_an_earlier_wording_is_told_apart():
+    graph = theory(
+        ({"H-0"}, {"status": PredictionStatus.REFUTED, "observed": 9}),
+        ({"H-0", "H-1"}, {"status": PredictionStatus.PENDING, "observed": None}),
+    )
+    graph = graph.update_hypothesis(replace(
+        graph.hypotheses["H-0"], status=HypothesisStatus.REVISED, superseded_by="H-1"))
+    summary = evidence_summary(graph, "H-1")
+    assert summary.earlier_wordings == ["H-0"] and summary.earlier.refuted == ["P-1"]
+    assert not summary.own.refuted and not summary.earlier.open
+    assert "Under earlier wordings (H-0): 1 refuted." in describe_evidence(summary)
 
 
 @pytest.mark.parametrize("groups, words", [

@@ -423,6 +423,20 @@ class AssumptionStatus(Enum):
     RETIRED = "retired"
 
 
+class Fault(Enum):
+    """What a refuted prediction speaks against, if not what it was made to test.
+
+    DERIVATION:
+        The step from the hypothesis to the prediction, such as a wrong
+        estimate of how large an effect would be.
+    TEST:
+        The test, such as an instrument that could not have shown it.
+    """
+
+    DERIVATION = "derivation"
+    TEST = "test"
+
+
 class ReviewStatus(Enum):
     """Whether a review still says what the one who gave it thinks.
 
