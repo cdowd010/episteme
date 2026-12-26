@@ -32,7 +32,10 @@ from ..epistemic.ports import GraphReader
 from ..epistemic.reviews import TARGETS, objections
 from ..epistemic.types import MeasurementRegime, ObservationStatus, PredictionStatus
 
-RESULT_ALONE = "Use record_run to record a result, together with the observation it gave"
+RESULT_ALONE = (
+    "Use record_run to record a result, together with the observation it gave. "
+    "It is a verb of `apply` as well"
+)
 """Why an agent may not record the result of an analysis on its own."""
 
 HAS_TO_SAY = {"prediction": frozenset({"evidence_kind"})}

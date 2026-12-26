@@ -29,7 +29,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
 
-from ._batches import Done, LeftOut, read_entries, work_out
+from ._batches import Done, LeftOut, read_entries, said_once, told_once, work_out
 from ._gateway_catalog import QUERY_SPECS, RESOURCE_SPECS, spec_of
 from ._gateway_results import GatewayResult, Mutation, Rejected
 from ._reading import (
@@ -805,7 +805,7 @@ class Gateway:
         introduced, blocking = self._check([step])
         if blocking:
             return self._blocked_result(blocking, introduced)
-        message = step.message + (f"; {step.note}" if step.note else "")
+        message = "; ".join([step.message, *step.notes])
         return self._commit(
             [step], introduced, dry_run, message=message, data={"resource": step.entity}
         )
@@ -841,10 +841,10 @@ class Gateway:
         ]}
         message = "; ".join([
             f"Applied {len(steps)} mutation(s)",
-            *(f"{step.identifier}: {step.note}" for step in steps if step.note),
+            *said_once((step.identifier, note) for step in steps for note in step.notes),
         ])
         if left_out:
-            data["left_out"] = [each.told() for each in left_out]
+            data["left_out"] = told_once(left_out)
             message = f"{len(left_out)} of {len(entries)} left out, see left_out. {message}"
         result = self._commit(steps, introduced, dry_run, message=message, data=data)
         if left_out and result.status == "ok":
@@ -1039,12 +1039,11 @@ def _all_refused(left_out: list[LeftOut], *, alone: bool) -> GatewayResult:
         return GatewayResult("conflict", False, left_out[0].refusal.message, data={"now": now})
     return GatewayResult(
         "BLOCKED" if all(each.refusal.status == "BLOCKED" for each in left_out) else "error", False,
-        "; ".join(
-            each.refusal.message if alone else f"{each.entry}: {each.refusal.message}"
-            for each in left_out
+        left_out[0].refusal.message if alone else "; ".join(
+            said_once((str(each.entry), each.refusal.message) for each in left_out)
         ),
         [finding for each in left_out for finding in each.refusal.findings],
-        data={"left_out": [each.told() for each in left_out]} if len(left_out) > 1 else None,
+        data={"left_out": told_once(left_out)} if len(left_out) > 1 else None,
     )
 
 

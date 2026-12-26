@@ -74,6 +74,32 @@ class LeftOut:
         }
 
 
+def told_once(left_out: Iterable[LeftOut]) -> list[dict[str, object]]:
+    """Return each entry that was left out, with a reason that several share given once."""
+    first: dict[str, int] = {}
+    items = []
+    for each in left_out:
+        number = first.setdefault(each.refusal.message, each.entry.number)
+        again = {} if number == each.entry.number else {"why": f"the same as number {number}"}
+        items.append({**each.told(), **again})
+    return items
+
+
+def said_once(said: Iterable[tuple[str, str]]) -> list[str]:
+    """Join what is said about each of several things, so that nothing is said twice.
+
+    Args:
+        said: What each is about, and what is said about it.
+
+    Returns:
+        list[str]: Each of the texts once, after all that it is about.
+    """
+    about: dict[str, list[str]] = {}
+    for name, text in said:
+        about.setdefault(text, []).append(name)
+    return [f"{', '.join(names)}: {text}" for text, names in about.items()]
+
+
 def read_entries(
     mutations: Iterable[Mutation | Mapping[str, object]],
 ) -> tuple[list[Entry], dict[int, Rejected]]:
@@ -179,4 +205,6 @@ def _for_want_of(
     return Rejected(f"{besides}; and {why}" if besides else why, refusal.findings)
 
 
-__all__ = ["Done", "Entry", "LeftOut", "Steps", "read_entries", "work_out"]
+__all__ = [
+    "Done", "Entry", "LeftOut", "Steps", "read_entries", "said_once", "told_once", "work_out",
+]

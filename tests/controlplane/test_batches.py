@@ -58,6 +58,33 @@ def test_together_one_fault_stops_everything_and_every_fault_is_named(gw):
     assert "Mutation 3 (register hypothesis 'H-2')" in result.message
 
 
+def test_a_reason_that_several_share_is_given_once(gw):
+    asked = [register("review", f"R-{n}", prediction="P-1", agrees=True) for n in range(1, 4)]
+    refused = gw.apply(asked, together=False)
+    assert refused.message.count("not registered") == 1
+    assert all(f"'R-{n}'" in refused.message for n in range(1, 4))
+    reasons = why(refused)
+    assert "not registered" in reasons["R-1"]
+    assert reasons["R-2"] == reasons["R-3"] == "the same as number 1"
+
+    kept = gw.apply([idea(), *asked, forecast(predicted="nonsense ±"), idea("H-2")], together=False)
+    assert why(kept)["R-3"] == "the same as number 2"
+
+
+def test_what_is_said_of_several_is_said_once_with_all_their_names(gw):
+    ok = gw.apply([
+        idea(), forecast("P-1"), forecast("P-2"),
+        *({"verb": "register", "resource": "observation", "id": f"O-{n}", "fields": {
+            "description": "d", "value": 1, "predictions": [f"P-{n}"]}} for n in (1, 2)),
+        *({"verb": "set", "resource": "prediction", "id": f"P-{n}", "fields": {
+            "status": "confirmed", "adjudication_rationale": {"text": "t", "evidence_refs": [f"O-{n}"]}}}
+          for n in (1, 2)),
+    ])
+    assert ok.status == "ok", ok.message
+    assert "P-1, P-2: it awaits review by someone else" in ok.message
+    assert ok.message.count("awaits review") == 1
+
+
 def test_what_rests_on_something_left_out_is_left_out_too(gw):
     result = gw.apply([idea("H-1", nonsense=1), forecast(), idea("H-2")], together=False)
     assert set(gw.graph.hypotheses) == {"H-2"} and not gw.graph.predictions

@@ -6,7 +6,7 @@ committed here, and what several steps come to is for the gateway to judge.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, fields, replace
 from datetime import date
 from pathlib import PurePosixPath
@@ -72,8 +72,8 @@ class Step:
         message: Success message.
         invalidates: Whether it moved an entity into one of its resource's
             ``invalidating_statuses``.
-        note: Something the caller should know about how the input was
-            read, or ``None``.
+        notes: What the caller should know besides, such as how the input was
+            read.
     """
 
     mutation: Mutation
@@ -85,7 +85,7 @@ class Step:
     entity: Mapping[str, object]
     message: str
     invalidates: bool = False
-    note: str | None = None
+    notes: tuple[str, ...] = ()
 
 
 class Stepper:
@@ -146,7 +146,7 @@ class Stepper:
             made.append(self.step(graph, each))
             graph = made[-1].graph
         if note is not None:
-            made[0] = replace(made[0], note=note)
+            made[0] = replace(made[0], notes=(note,))
         return made
 
     def step(self, graph: EpistemicGraphPort, mutation: Mutation) -> Step:
@@ -187,7 +187,10 @@ class Stepper:
     ) -> Step:
         resource = mutation.resource
         if resource == "review":
-            raise Rejected("Use `review` to give one: it says what it is of, and who gave it")
+            raise Rejected(
+                "A review is given with `review`, not registered. In `apply`, that is "
+                '{"verb": "review", "id": "P-1", "agrees": true, "note": "why"}'
+            )
         if mutation.payload.get("id") is None:
             named = new_id(
                 spec.id_prefix, _telling(resource, spec, mutation.payload),
@@ -217,7 +220,7 @@ class Stepper:
             operation=f"register_{resource}",
             identifier=entity.id,
             message=f"Registered {resource} {entity.id!r}",
-            note=note,
+            notes=(note,),
         )
 
     def _step_set(
@@ -267,7 +270,7 @@ class Stepper:
             identifier=identifier,
             message=f"Updated {resource} {identifier!r}",
             before={name: current[name] for name in changes},
-            note="; ".join(filter(None, notes)) or None,
+            notes=notes,
         )
 
     def _step_transition(
@@ -432,12 +435,12 @@ class Stepper:
         identifier: str,
         message: str,
         before: Mapping[str, object] | None = None,
-        note: str | None = None,
+        notes: Iterable[str | None] = (),
     ) -> Step:
         """Assemble a step whose entity is still in the graph afterwards."""
         entity = entity_to_dict(require_entity(graph, mutation.resource, identifier))
         if mutation.resource == "prediction" and mutation.payload.get("supersedes"):
-            note = "; ".join(filter(None, (note, became_of(previous, graph, entity["supersedes"]))))
+            notes = (*notes, became_of(previous, graph, entity["supersedes"]))
         before = before or {}
         status = entity.get("status")
         invalidating = spec_of(mutation.resource).invalidating_statuses
@@ -451,7 +454,7 @@ class Stepper:
             entity=entity,
             message=message,
             invalidates=status in invalidating and before.get("status", status) != status,
-            note=note,
+            notes=tuple(filter(None, notes)),
         )
 
     def _build(self, resource: str, payload: Mapping[str, object]) -> object:
