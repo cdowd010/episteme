@@ -10,11 +10,11 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
-import re
 
 from ..epistemic.codec import COLLECTIONS
 from ..epistemic.criteria import describe_observed, describe_predicted, outcome, outcomes
 from ..epistemic.evidence import standing_observations
+from ..epistemic.invariants import is_objection
 from ..epistemic.model import Discovery, Hypothesis, Objective, Prediction
 from ..epistemic.overview import SETTLED, Overview, overview_of
 from ..epistemic.ports import GraphReader
@@ -315,16 +315,15 @@ def _awaiting_review(graph: GraphReader, prediction: Prediction) -> Line:
     )
 
 
-_LISTED_APART = re.compile(r"^[^:]* objects( \(\S+\))?: ")
-"""What findings say that have a section of their own: open objections."""
-
-
 def _problems(findings: list[Finding]) -> list[Line]:
-    """CRITICAL and WARNING findings, those that say the same thing together."""
+    """CRITICAL and WARNING findings, those that say the same thing together.
+
+    Objections are not among them: they have a section of their own.
+    """
     lines = []
     for group in group_findings(
         f for f in findings
-        if f.severity != Severity.INFO and not _LISTED_APART.search(f.message)
+        if f.severity != Severity.INFO and not is_objection(f)
     ):
         where = [f.source.partition("/")[2] or f.source for f in group.findings]
         shown = ", ".join(where[:5]) + (f" and {len(where) - 5} more" if len(where) > 5 else "")

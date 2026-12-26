@@ -12,6 +12,7 @@ import time
 from typing import Any, NoReturn
 
 from ._types import ClientResult, EpistemeClientError, SaveConflictError
+from ..adapters.transaction_log import BufferedTransactionLog
 from ..controlplane.gateway import Gateway, GatewayResult, Mutation
 from ..epistemic.codec import deserialize_entity
 from ..epistemic.errors import EpistemicError, TransactionConflictError
@@ -57,7 +58,7 @@ class _EpistemeClientCore:
         gateway: Gateway,
         *,
         repo: GraphRepository | None = None,
-        transaction_log: Any = None,
+        transaction_log: BufferedTransactionLog | None = None,
         snapshots: SnapshotStore | None = None,
         raise_on_error: bool = True,
     ) -> None:
@@ -487,7 +488,7 @@ class _EpistemeClientCore:
             result = GatewayResult(
                 status="error",
                 changed=False,
-                message=f"Unexpected error: {exc}",
+                message=f"Unexpected {type(exc).__name__}: {exc}",
             )
         if result.status == "ok":
             result = self._save_now(result)

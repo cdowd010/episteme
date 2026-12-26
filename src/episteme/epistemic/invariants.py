@@ -1,10 +1,10 @@
 """Validation rules that span multiple entities.
 
 These require looking at the graph as a whole. Each function is pure:
-(EpistemicGraph) -> list[Finding].
+(GraphReader) -> list[Finding].
 
 Structural invariants (refs exist, no cycles, bidirectional links) live
-in graph.py and are enforced at mutation time.
+in graph.py and _rules.py and are enforced at mutation time.
 
 Semantic/coverage invariants live here and are checked on demand. Those on
 how predictions were judged are in ``_invariants_adjudication.py``.
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from itertools import combinations
+import re
 
 from . import _invariants_adjudication
 from .criteria import checkable
@@ -46,6 +47,9 @@ from . import links
 from .links import CONDITIONED, RESTING_ON
 from .reviews import TARGETS, objections
 from .scope import Check, Scope, affected, changed, each, reads
+
+_OBJECTION = re.compile(r"[^:]* objects( \(\S+\))?: ")
+"""How the findings of ``validate_open_objections`` begin."""
 
 _GROUPED = "~hypothesis_ids"
 """From a hypothesis to the predictions that bear on it."""
@@ -1229,6 +1233,11 @@ def validate_open_objections(graph: GraphReader, only: Scope | None = None) -> l
         for identifier, _ in each(graph, resource, only)
         for review in objections(graph, resource, identifier)
     ]
+
+
+def is_objection(finding: Finding) -> bool:
+    """Whether a finding is one of ``validate_open_objections``."""
+    return _OBJECTION.match(finding.message) is not None
 
 
 @reads(analysis=(
