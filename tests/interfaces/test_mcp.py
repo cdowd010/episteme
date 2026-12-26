@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -16,6 +18,7 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 import episteme as ep
 from episteme.adapters import JsonRepository
 from episteme.client import Workspace
+from episteme.epistemic.codec import COLLECTIONS
 from episteme.interfaces.mcp.server import build_server
 
 READ_TOOLS = {
@@ -140,7 +143,7 @@ def test_reads(ran):
     assert ran.list(resource="prediction", filters={"status": "refuted"})["data"]["count"] == 0
     assert ran.query(name="refutation_impact", params={"pid": "P-1"})["data"]["result"][
         "hypothesis_ids"] == ["H-1"]
-    assert ran.evidence(hypothesis_id="H-1")["data"]["own"]["open"] == ["P-1"]
+    assert ran.evidence(id="H-1")["data"]["own"]["open"] == ["P-1"]
     status = ran.status()
     assert status["message"] == "1 hypothesis; 1 prediction: 1 pending."
     assert [line["id"] for line in status["data"]["awaiting_evidence"]] == ["P-1"]
@@ -232,7 +235,7 @@ def test_validate_filters_by_severity_but_counts_everything(ran):
     ("get", {"resource": "nope", "id": "H-1"}),
     ("query", {"name": "nope", "params": {}}),
     ("query", {"name": "refutation_impact", "params": {"cid": "P-1"}}),
-    ("evidence", {"hypothesis_id": "nope"}),
+    ("evidence", {"id": "nope"}),
     ("describe", {"resource": "nope"}),
     ("list", {"resource": "nope", "only": ["id"]}),
 ])
@@ -427,7 +430,7 @@ def test_a_verdict_awaits_review_until_a_colleague_gives_one(ran, tmp_path):
     assert answer["status"] == "ok"
     [listed] = first.list(resource="review")["data"]["items"]
     assert (listed["state"], listed["reply"]) == ("answered", "I ran it again")
-    [told] = first.evidence(hypothesis_id="H-1")["data"]["objections"]
+    [told] = first.evidence(id="H-1")["data"]["objections"]
     assert (told["about"], told["state"], told["reply"]) == ("P-1", "answered", "I ran it again")
     assert reviewer.transition(resource="review", id="R-P-1", status="withdrawn")["status"] == "ok"
 
@@ -598,7 +601,7 @@ def test_what_is_empty_is_left_out(ran):
     fields = ran.get(resource="prediction", id="P-1")["data"]["resource"]
     assert fields["free_params"] == 0 and "observed" not in fields and "observations" not in fields
     assert set(ran.get(resource="hypothesis", id="H-1")) == {"status", "changed", "message", "data"}
-    evidence = ran.evidence(hypothesis_id="H-1")
+    evidence = ran.evidence(id="H-1")
     assert "inherited" not in evidence["data"] and evidence["message"] == "1 open."
 
 
@@ -724,6 +727,50 @@ class _Quiet:
         assert transport == "stdio"
 
 
+def test_all_that_a_record_holds_can_be_read_in_full(tmp_path):
+    stored = Path(__file__).parents[1] / "stored" / "v0.4"
+    shutil.copytree(stored, tmp_path, dirs_exist_ok=True)
+    long = "All of it matters. " * 3_000
+    with ep.connect(workspace=tmp_path) as client:
+        [first, *_] = client.list_hypotheses().data
+        client.set_hypothesis(first.id, notes=long)
+    reader = Agent(tmp_path, agent_id="reader")
+    held = json.loads((tmp_path / "project" / "data" / "graph.json").read_text())
+    for resource, collection in COLLECTIONS.items():
+        for record in held.get(collection, []):
+            got = reader.get(resource=resource, id=record["id"])["data"]["resource"]
+            given = {name: value for name, value in record.items() if value not in (None, [], {})}
+            assert {name: got.get(name) for name in given} == given
+    [listed, *_] = reader.list(resource="hypothesis", only=["id", "notes"])["data"]["items"]
+    assert listed == {"id": first.id, "notes": long}
+
+
+def test_a_reviewer_gets_all_it_takes_to_judge_several_verdicts_in_one_call(ran, tmp_path):
+    ran.register(resource="observation", fields={
+        "id": "OBS-1", "description": "Yield at 20 C", "value": 1.0, "predictions": ["P-1"],
+        "methodology": "Weighed twice"})
+    ran.set(resource="prediction", id="P-1", fields={
+        "status": "confirmed", "adjudication_rationale": {"text": "Equal", "evidence_refs": ["OBS-1"]}})
+    colleague = Agent(tmp_path, agent_id="bot-2")
+
+    sheet = colleague.evidence(id="P-1")["data"]
+    assert (sheet["status"], sheet["decided_by"], sheet["reason"]) == ("confirmed", "bot-1", "Equal")
+    assert (sheet["claim"], sheet["observed"]) == ("1.0", "1.0")
+    assert sheet["evidence_kind"] == "novel_prediction" and sheet["hypotheses"] == [["H-1", "h"]]
+    [seen] = sheet["evidence"]
+    assert seen["methodology"] == "Weighed twice" and seen["recorded_by"] == "bot-1" and seen["cited"]
+
+    both = colleague.evidence(id=["P-1", "H-1"])["data"]["items"]
+    assert both[0] == sheet and both[1]["hypothesis_id"] == "H-1"
+    refused = colleague.evidence(id=["P-1", "P-9", "nope"])
+    assert refused["status"] == "error"
+    assert "'P-9'" in refused["message"] and "'nope'" in refused["message"]
+
+    given = colleague.apply(mutations=[{"verb": "review", "id": "P-1", "agrees": True, "note": "Same"}])
+    assert given["status"] == "ok"
+    assert [made["by"] for made in colleague.evidence(id="P-1")["data"]["reviews"]] == ["bot-2"]
+
+
 def test_a_long_answer_to_a_query_is_cut_and_says_so(ran, tmp_path):
     with ep.connect(workspace=tmp_path) as client:
         client.register_assumption("A-9", "a", type="empirical")
@@ -732,6 +779,8 @@ def test_a_long_answer_to_a_query_is_cut_and_says_so(ran, tmp_path):
     answer = ran.query(name="hypotheses_using_assumption", params={"aid": "A-9"})
     assert len(answer["data"]["result"]) == 100
     assert "shows 100 of 130" in answer["message"]
+    whole = ran.query(name="hypotheses_using_assumption", params={"aid": "A-9"}, limit=200)
+    assert len(whole["data"]["result"]) == 130 and "shows" not in whole["message"]
 
 
 def test_findings_that_many_entities_share_name_the_first_of_them(ran, tmp_path):

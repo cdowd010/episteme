@@ -45,7 +45,7 @@ Each call opens the graph, does one thing, and saves. Agents and people can work
 
 `apply` takes several changes in one call. It saves those that are sound and says in `left_out` what was not, and why, so that one mistake does not hold up the rest: what an agent expects should be on record before it sees the result. With `together`, it saves all of them or none.
 
-Replies are kept short, because an agent has to read all of them. Fields without a value are left out, `list` says in short what each entity is about, and long lists come in parts. `describe` takes several kinds at once, and only names the fields that few entities need.
+Replies are kept short, because an agent has to read all of them. Fields without a value are left out, `list` says in short what each entity is about, and long lists come in parts. Nothing is out of reach: `get` has all that a record holds, word for word. `describe` takes several kinds at once, and only names the fields that few entities need.
 
 ### IDs
 
@@ -107,6 +107,7 @@ A read-only server does not have the writing tools at all. What the reviewer sho
 |---|---|
 | Does any conclusion rest on something retracted or falsified? | `validate`, CRITICAL findings |
 | Which verdicts has nobody else looked at? | `status`, awaiting review |
+| What does a verdict rest on? | `evidence` for the prediction, or for several at once |
 | Does a verdict contradict the numbers? | `validate`: "outside the predicted", "combined uncertainties apart", or "says otherwise" |
 | Does someone object to a verdict, or to anything else? | `status`, open objections, and `evidence` for one hypothesis |
 | Did someone who checked a verdict get another value? | `validate`: "but found" |
@@ -161,7 +162,7 @@ with ep.connect(agent_id="reviewer-1") as reviewer:
     reviewer.withdraw_review("R-H-001")
 ```
 
-A person goes through the verdicts that are waiting with `episteme review`, which shows each claim next to what was observed, the reason given and the evidence behind it. Over MCP the tool is `review`, and the reviewer needs a server with the writing tools.
+A person goes through the verdicts that are waiting with `episteme review`, which shows each claim next to what was observed, the reason given and the evidence behind it. Over MCP, `list` with `section: "awaiting_review"` has their IDs, `evidence` shows the same for as many of them as it is given, and `review` says what the reviewer makes of one. To send many reviews at once, `apply` takes `review` as a verb. The reviewer needs a server with the writing tools.
 
 A reviewer who has checked the result gives the value they got as `found`. If it is not the one the verdict goes by, `validate` points it out, even if they agree: a doubt in the note of an agreement is easily overlooked.
 

@@ -292,6 +292,8 @@ def print_verdict_for_review(console: Console, item: Verdict) -> None:
         (f" by {item.decided_by}" if item.decided_by else "", "dim"),
     ))
     rows = [("claim", f"{item.observable}: {item.claim}")]
+    if item.evidence_kind:
+        rows.append(("made as", item.evidence_kind.replace("_", " ")))
     if item.observed is not None:
         rows.append(("observed", item.observed))
     if item.outcome is not None:
@@ -306,6 +308,8 @@ def print_verdict_for_review(console: Console, item: Verdict) -> None:
             + (f", by {line.recorded_by}" if line.recorded_by else "")
             + (", cited" if line.cited else ", NOT cited") + ")"
         )))
+        if line.methodology:
+            rows.append(("", f"how: {line.methodology}"))
         if line.source_read:
             rows.append(("", f"from {line.source}, read: {line.source_read}"))
     for identifier, statement in item.hypotheses:

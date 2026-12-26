@@ -34,6 +34,7 @@ from ...views.health import (
     format_grouped, format_health_dict, summarize_findings,
 )
 from ...views.brief import format_brief
+from ...views.review import format_verdict, lay_out
 from ..standing import where_it_stands, with_state
 
 _INSTRUCTIONS = """\
@@ -276,41 +277,56 @@ class _Tools:
             description="The ID it takes, by its resource, e.g. {\"prediction\": \"P-runoff\"}. "
                         "`describe` without a resource says which that is."
         )],
+        limit: Annotated[int, Field(description="At most this many of each list", ge=1)] = 100,
     ) -> dict[str, Any]:
-        """Follow the graph's links, e.g. everything a prediction's refutation would affect."""
+        """Follow the graph's links, e.g. everything a prediction's refutation would affect.
+
+        Of long lists, the first are shown, and the message says how many there
+        are: a higher `limit` shows all.
+        """
         def asked(gateway: Gateway) -> GatewayResult:
             result = gateway.query(name, **params)
             if result.status != "ok":
                 return result
             lengths: dict[str, int] = {}
-            found = _shortened(result.data["result"], "result", lengths)
+            found = _shortened(result.data["result"], "result", limit, lengths)
             message = result.message + "".join(
-                f". {place} shows {_LONGEST} of {length}" for place, length in lengths.items()
+                f". {place} shows {limit} of {length}" for place, length in lengths.items()
             )
             return GatewayResult("ok", False, message, data={"result": found})
         return self._call(asked)
 
-    def evidence(self, hypothesis_id: str) -> dict[str, Any]:
-        """Show how a hypothesis stands: predictions, observations, assumptions, analyses.
+    def evidence(
+        self,
+        id: Annotated[str | list[str], Field(
+            description="ID of a hypothesis or a prediction, or several of them at once"
+        )],
+    ) -> dict[str, Any]:
+        """Show what a hypothesis or a verdict rests on.
 
-        `own` has the predictions made from it, and `inherited` those of
-        hypotheses that depend on it. `fitted` predictions agree with data
-        they were tuned to, so do not count them as tests that were passed.
-        Only the groups in `independent_lines` are independent of each other.
+        Of a prediction, all it takes to review the verdict: the claim, what
+        was observed and by whom, the reason given, the hypotheses it follows
+        from, what is taken on trust, and other reviews.
+
+        Of a hypothesis, how it stands: `own` has the predictions made from it,
+        and `inherited` those of hypotheses that depend on it. `fitted`
+        predictions agree with data they were tuned to, so do not count them as
+        tests that were passed. Only the groups in `independent_lines` are
+        independent of each other.
         """
-        def summarized(gateway: Gateway) -> GatewayResult:
-            found = gateway.get("hypothesis", hypothesis_id)
-            if found.status != "ok":
-                return found
-            summary = evidence_summary(gateway.graph, HypothesisId(hypothesis_id))
-            data = {
-                name: _held(part) if isinstance(part, dict)
-                else [_held(item) if isinstance(item, dict) else item for item in part]
-                if isinstance(part, list) else part
-                for name, part in serialize_value(summary).items()
-            }
-            return GatewayResult("ok", False, describe_evidence(summary), data=_held(data))
-        return self._call(summarized)
+        def shown(gateway: Gateway) -> GatewayResult:
+            if not isinstance(id, list):
+                return _basis(gateway, id)
+            gateway.graph.expect((kind, each) for each in id for kind in ("hypothesis", "prediction"))
+            results = [_basis(gateway, each) for each in id]
+            refused = [result.message for result in results if result.status != "ok"]
+            if refused:
+                return _refused("; ".join(refused))
+            return GatewayResult(
+                "ok", False, f"Showed the evidence on {', '.join(id)}",
+                data={"items": [result.data for result in results]},
+            )
+        return self._call(shown)
 
     def status(
         self,
@@ -475,13 +491,14 @@ class _Tools:
     ) -> dict[str, Any]:
         """Say whether you agree with someone else's verdict, or object to something else.
 
-        Not for verdicts you made or whose evidence you recorded. Look at the
-        prediction and its observations with `get` first. If something is
-        wrong with it, object, even if the verdict may hold: a doubt in the
-        note of an agreement is easily overlooked. An objection stays open
-        until you withdraw it (`transition` the review to "withdrawn"), or what
-        it is about changes. To answer one that concerns you, `set` the
-        review's `reply`.
+        Not for verdicts you made or whose evidence you recorded. Look at what
+        it rests on with `evidence` first. Both can be done for several at
+        once: `evidence` takes a list, and `apply` the verb `review`. If
+        something is wrong with it, object, even if the verdict may hold: a
+        doubt in the note of an agreement is easily overlooked. An objection
+        stays open until you withdraw it (`transition` the review to
+        "withdrawn"), or what it is about changes. To answer one that concerns
+        you, `set` the review's `reply`.
         """
         return self._write(
             lambda gateway: gateway.review(id, agrees, note, found=found, dry_run=dry_run)
@@ -620,6 +637,25 @@ def _held(fields: dict[str, Any]) -> dict[str, Any]:
     return {name: value for name, value in fields.items() if value not in (None, [], {})}
 
 
+def _basis(gateway: Gateway, identifier: str) -> GatewayResult:
+    """Show what a hypothesis or the verdict on a prediction rests on."""
+    graph = gateway.graph
+    if identifier in graph.hypotheses:
+        summary = evidence_summary(graph, HypothesisId(identifier))
+        said, data = describe_evidence(summary), serialize_value(summary)
+    elif identifier in graph.predictions:
+        verdict = lay_out(graph, graph.predictions[identifier])
+        said, data = f"{identifier} is {verdict.status}", format_verdict(verdict)
+    else:
+        return _refused(f"There is no hypothesis or prediction {identifier!r}")
+    return GatewayResult("ok", False, said, data=_held({
+        name: _held(part) if isinstance(part, dict)
+        else [_held(item) if isinstance(item, dict) else item for item in part]
+        if isinstance(part, list) else part
+        for name, part in data.items()
+    }))
+
+
 _BRIEFLY = 100
 """How much of a text a short history shows."""
 
@@ -646,17 +682,13 @@ def _in_short(change: dict[str, Any], about: str | None) -> dict[str, Any]:
     }
 
 
-_LONGEST = 100
-"""How many entries of a list in the result of a query are shown."""
-
-
-def _shortened(value: Any, place: str, lengths: dict[str, int]) -> Any:
+def _shortened(value: Any, place: str, longest: int, lengths: dict[str, int]) -> Any:
     """Cut long lists in a value, noting in ``lengths`` how long they were."""
     if isinstance(value, dict):
-        return {name: _shortened(part, name, lengths) for name, part in value.items()}
-    if isinstance(value, list) and len(value) > _LONGEST:
+        return {name: _shortened(part, name, longest, lengths) for name, part in value.items()}
+    if isinstance(value, list) and len(value) > longest:
         lengths[place] = len(value)
-        return value[:_LONGEST]
+        return value[:longest]
     return value
 
 

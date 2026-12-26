@@ -34,6 +34,7 @@ class EvidenceLine:
         cited: Whether the verdict's rationale cites it.
         source: Where it comes from.
         source_read: How far that was read, if it is someone else's work.
+        methodology: How it was made.
     """
 
     id: str
@@ -44,6 +45,7 @@ class EvidenceLine:
     cited: bool
     source: str | None = None
     source_read: str | None = None
+    methodology: str | None = None
 
 
 @dataclass(frozen=True)
@@ -59,6 +61,8 @@ class Verdict:
         observed: What was observed, as text, or ``None``.
         outcome: Whether the outcome meets the claim, where they can be compared.
         reason: The rationale's text.
+        evidence_kind: What was known when the claim was made, such as
+            ``"novel_prediction"``.
         fault: What it holds to be at fault for a refutation, if not what the
             prediction follows from: ``derivation`` or ``test``.
         evidence: The observations on the prediction.
@@ -77,6 +81,7 @@ class Verdict:
     observed: str | None
     outcome: Outcome | None
     reason: str | None
+    evidence_kind: str | None = None
     fault: str | None = None
     evidence: list[EvidenceLine] = field(default_factory=list)
     hypotheses: list[tuple[str, str]] = field(default_factory=list)
@@ -144,6 +149,7 @@ def lay_out(graph: GraphReader, prediction: Prediction) -> Verdict:
         ),
         outcome=outcome(prediction),
         reason=rationale.text if rationale else None,
+        evidence_kind=prediction.evidence_kind.value if prediction.evidence_kind else None,
         fault=rationale.fault.value if rationale and rationale.fault else None,
         evidence=[
             EvidenceLine(
@@ -155,6 +161,7 @@ def lay_out(graph: GraphReader, prediction: Prediction) -> Verdict:
                 cited=obs.id in cited,
                 source=obs.source,
                 source_read=obs.source_read.value if obs.source_read else None,
+                methodology=obs.methodology,
             )
             for oid in sorted(prediction.observations)
             if (obs := graph.observations.get(oid)) is not None

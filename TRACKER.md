@@ -426,12 +426,15 @@ kernel and architecture already support this; these are additive extensions.
 - [x] Discoveries can be objected to. An objection is open, answered, settled or withdrawn, worked out and not set, and is shown with the `evidence`
 - [x] `Review.found` -- what a reviewer got on checking for themselves. It is pointed out if the verdict goes by another value
 - [x] A verdict that awaits review is counted and listed, no longer a warning
+- [x] A storage setting that was changed by hand is refused if it leaves a record behind, instead of showing an empty project
 
 ### Less to Read
 
 - [x] `status` starts with what concerns the reader, and says what changed since a time. `list` has all of a section it cuts short
 - [x] `Observation.source_read`, and no `value` needed for what a paper says without a number
 - [x] `describe` takes several kinds, and only names the fields that few entities need
+- [x] `evidence` lays out verdicts for a reviewer over MCP, several at once, as `episteme review` does for a person
+- [x] A reply to a batch says what several entries have in common once. What a record holds is never cut
 - [x] Lists and search results fit a terminal of 80 columns
 - [x] `tests/test_architecture.py` -- who may import whom, as a test. `tests/stored/` -- a record written by 0.4, which has to open unchanged
 

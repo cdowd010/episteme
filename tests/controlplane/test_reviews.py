@@ -313,7 +313,8 @@ def test_a_review_cannot_be_set_directly(decided):
     ben = connect(decided, "ben")
     result = ben.set_prediction("P-1", review={"by": "ben", "agrees": True})
     assert result.status == "error" and "review" in result.message
-    assert "Use `review`" in ben.register("review", id=None, agrees=True, prediction="P-1").message
+    refused = ben.register("review", id=None, agrees=True, prediction="P-1").message
+    assert '"verb": "review"' in refused
     ben.review("P-1", agree=True)
     for change in ({"by": "cy"}, {"agrees": False, "note": "n"}, {"prediction": None}):
         assert ben.set("review", "R-P-1", **change).status == "error"
@@ -374,6 +375,7 @@ def test_the_queue_lays_out_what_a_reviewer_needs(decided):
     [line] = verdict.evidence
     assert (line.id, line.value, line.recorded_by, line.cited) == ("O-1", "0.021 ± 0.002", "ana", True)
     assert verdict.hypotheses == [("H-1", "Label smoothing improves calibration")]
+    assert verdict.evidence_kind == prediction(connect(decided)).evidence_kind.value
     data = format_verdict(verdict)
     assert data["outcome"] == {"met": True, "text": "observed 0.021 ± 0.002 is within the predicted < 0.03"}
     assert "reviews" not in data
