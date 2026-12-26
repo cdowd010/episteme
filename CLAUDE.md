@@ -39,6 +39,7 @@ The rules are in `TRACKER.md` under "Architecture Rules". Read them before chang
 
 - Run `pytest`. The PostgreSQL tests are skipped unless `EPISTEME_TEST_POSTGRES` holds a connection URL. Run them too before a merge to `main` that touches storage.
 - A check declares what it reads with `@reads(...)`. If a change alters what the checks find, raise `CHECKS` in `epistemic/overview.py`.
-- Records written by a released version must still open, and mean the same.
+- Records written by a released version must still open, and mean the same. `tests/stored/` holds some, and a field added to a record within a record is marked `IF_GIVEN`.
+- A finding is accepted word for word. Changing the text of a WARNING opens it again for everyone who accepted it, so do that only if it says something else.
 - The examples in the documentation are run as tests. Update them with the behaviour.
 - Docstrings are short and plain. Tests are named after the behaviour they show. No em dashes.

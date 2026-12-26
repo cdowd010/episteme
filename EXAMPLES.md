@@ -28,8 +28,8 @@ The calls have one form for every kind of entity:
 | `gateway.transition(resource, id, status)` | Move an entity to a new status |
 | `gateway.remove(resource, id)` | Take out something entered by mistake |
 | `gateway.record_run(analysis_id, result, {...})` | Record an analysis result and the observation it gave, together |
-| `gateway.review(id, agrees, note)` | Agree with someone else's verdict, or object to it, to a hypothesis or to an assumption |
-| `gateway.apply([...])` | Several changes as one: all or nothing |
+| `gateway.review(id, agrees, note)` | Agree with someone else's verdict, or object to it, to a hypothesis, an assumption or a discovery |
+| `gateway.apply([...])` | Several changes as one: all or nothing. With `together=False`, those that are sound |
 | `gateway.query(name, ...)` | Follow the graph's links |
 
 Each returns a `GatewayResult` with a `status`, a `message`, `findings` and `data`. Outside a `with` block each change is saved as it is made. In a `with ep.connect() as client:` block the changes are saved together when it ends, or not at all if something fails.

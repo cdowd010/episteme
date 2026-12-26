@@ -73,13 +73,27 @@ Say in `evidence_kind` what was known when you wrote the prediction down: nothin
 
 ### Reviews and objections
 
-You can agree with someone else's verdict, or object to it. You can also object to a hypothesis or an assumption. Each review is kept, with the reply to it. An objection stays open until whoever raised it withdraws it, or what it is about changes:
+You can agree with someone else's verdict, or object to it. You can also object to a hypothesis, an assumption or a discovery. Each review is kept, with the reply to it. An objection stays open until whoever raised it withdraws it, or what it is about changes:
 
 ```bash
 episteme review P-001 --by ben --agree
 episteme review P-001 --by ben --disagree --note "The seeds share their data"
 episteme review R-P-001 --by ada --reply "They do not: see OBS-002"
 episteme review R-P-001 --by ben --withdraw
+```
+
+`episteme list reviews` says where each objection stands: open, answered, settled or withdrawn. If you checked a result yourself, for example by running the code again, say what you got with `--found 0.029`. Episteme points it out when that is not the value the verdict goes by, even if you agree.
+
+### What a paper says
+
+That is an observation too, with the paper as its `source`. Say in `source_read` how far you have read it: `full`, `part`, `abstract`, or `secondhand` if you only know it from others. If the paper gives no number, leave `value` out instead of making one up:
+
+```python
+with ep.connect(agent_id="ada") as client:
+    client.register_observation(
+        "OBS-guo-2017", "Modern networks are overconfident, and one parameter corrects most of it",
+        source="arXiv:1706.04599", source_read="abstract",
+    )
 ```
 
 ### IDs
@@ -93,14 +107,14 @@ An ID should say what it stands for, as in `H-runoff-feeds-algae`. Leave it out,
 | **Hypothesis** | A claim that could turn out false. Hypotheses can depend on others |
 | **Assumption** | What is taken as given. Empirical ones should say what would show them wrong |
 | **Prediction** | What follows from hypotheses, and what would count as a result |
-| **Observation** | What was measured, with its uncertainties, and who recorded it |
+| **Observation** | What was measured, with its uncertainties, or what a paper says, and who recorded it |
 | **Analysis** | Your code, with its latest result, the commit it ran at, and the parameters it used |
 | **Experiment** | A planned or completed experiment, and the observations it produced |
 | **Parameter** | A value analyses use. Changing it makes their results stale |
 | **Objective** | Why the work is done: to explain, to reach a goal, or to explore |
 | **Discovery**, **Dead end** | What was found along the way, and what was tried and failed |
 | **Independence group**, **Pairwise separation** | Which predictions share a derivation, and why two groups are independent |
-| **Review** | What someone else makes of a verdict, a hypothesis or an assumption, and the reply |
+| **Review** | What someone else makes of a verdict, a hypothesis, an assumption or a discovery, and the reply |
 | **Acceptance** | A finding accepted as it is, by whom, and why |
 
 You need very little of this to start: a hypothesis, a prediction and an observation. Statuses change through allowed transitions only, and links are kept in both directions. Queries follow them, for example to what would fall if a prediction were refuted. [EXAMPLES.md](../EXAMPLES.md) shows complete projects.
@@ -116,6 +130,7 @@ Every change is checked as it is made. `INFO` is a suggestion, `WARNING` a quest
 | A verdict with other numbers than its evidence | WARNING that shows both. Refused for agents |
 | A verdict that nobody else has looked at | `status` counts and lists it, first those by whoever recorded all of the evidence. Nobody can review their own |
 | An objection that nobody has settled | WARNING with the objection and the reply |
+| A reviewer who agrees, but got another value | INFO that shows both, or WARNING if the verdict would not hold for theirs |
 | A prediction reworded after its evidence came in, or a hypothesis after it was tested | WARNING with the old wording. Refused for agents |
 | An observation left out of a verdict, or taken away | WARNING that names it. Refused for agents |
 | A run logged without its outcome | Refused for agents: `record_run` records the result and what was observed together |
@@ -138,12 +153,15 @@ A warning that is all right as it is can be accepted with a reason, which stays 
 
 Each call returns a result with the entity in `data`, and in `findings` what the change newly gave rise to. A call that fails or is refused raises `EpistemeClientError` and says why. With `ep.connect(raise_on_error=False)` it returns a result with that `status` and `message` instead, which suits notebooks.
 
+To make several changes at once, give them to `client.apply([...])`. They are saved together or not at all, and one can refer to another that comes before it.
+
 Give `None` as the ID to have one made from the text; the entity in `data` has it. In a script that you run more than once, name your entities, so that a second run is told they exist rather than adding them again.
 
 ## From the command line
 
 ```bash
 episteme status              # where the project stands, and what is waiting
+episteme status --by ada --since 2026-12-01   # what concerns ada first, and what changed since
 episteme review              # go through the verdicts that await review
 episteme validate            # every finding, with a code for each
 episteme show H-001          # one entity: its fields, links, evidence and findings

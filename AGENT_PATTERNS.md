@@ -39,11 +39,14 @@ episteme-mcp --workspace path/to/project --agent-id researcher-1
 |---|---|
 | `describe`, `get`, `list`, `search`, `query`, `evidence`, `history`, `status`, `validate` | `register`, `record_run`, `review`, `set`, `transition`, `remove`, `apply` |
 
-An agent should start each session with `status`. It gives what was found, the hypotheses and how their evidence stands, those that were dropped and why, open objections, what awaits evidence, a verdict or a review, the problems and the latest changes. In a folder without a project, every tool but `describe` says so, and nothing is written. Whether to start one there is for a person to decide, and `episteme init` does it.
+An agent should start each session with `status`. First comes what concerns the agent itself (`for_you`): objections to its work, replies to its own, and what others did to what it has worked on since its last change. Then come what was found, the hypotheses and how their evidence stands, those that were dropped and why, open objections, what awaits evidence, a verdict or a review, the problems and the latest changes. `list` with that `section` has all of a list that `status` cuts short, and `since` tells everything that changed from a date or time on. In a folder without a project, every tool but `describe` says so, and nothing is written. Whether to start one there is for a person to decide, and `episteme init` does it.
 
 Each call opens the graph, does one thing, and saves. Agents and people can work on the same project at the same time: changes to different things are combined, and changes to the same thing come back as a `conflict`, with nothing saved. So does a change that would replace something the agent has not seen, such as a note that a colleague wrote in the meantime. The reply shows what is there now, and the agent can decide again.
 
-Replies are kept short, because an agent has to read all of them. Fields without a value are left out, `list` says in short what each entity is about, and long lists come in parts. 
+`apply` takes several changes in one call. It saves those that are sound and says in `left_out` what was not, and why, so that one mistake does not hold up the rest: what an agent expects should be on record before it sees the result. With `together`, it saves all of them or none.
+
+Replies are kept short, because an agent has to read all of them. Fields without a value are left out, `list` says in short what each entity is about, and long lists come in parts. `describe` takes several kinds at once, and only names the fields that few entities need.
+
 ### IDs
 
 An ID should say what it stands for: `H-runoff-feeds-algae` rather than `H-12`. Agents that cite it get it right more often, and people can follow along. Registered without an `id`, an entity gets one made from its own words, and the reply says which. If someone has taken that name already, four random characters are added, as in `H-runoff-feeds-algae-4hb9`. So agents never have to agree on a number, and two branches of a record don't hand out the same one.
@@ -105,7 +108,8 @@ A read-only server does not have the writing tools at all. What the reviewer sho
 | Does any conclusion rest on something retracted or falsified? | `validate`, CRITICAL findings |
 | Which verdicts has nobody else looked at? | `status`, awaiting review |
 | Does a verdict contradict the numbers? | `validate`: "outside the predicted", "combined uncertainties apart", or "says otherwise" |
-| Does someone object to a verdict, a hypothesis or an assumption? | `status`, open objections |
+| Does someone object to a verdict, or to anything else? | `status`, open objections, and `evidence` for one hypothesis |
+| Did someone who checked a verdict get another value? | `validate`: "but found" |
 | Was a hypothesis reworded after it was tested? | `validate`: "Reworded after", or "has not been tested since" for one that took its place |
 | What is taken on trust? | `evidence`: "load-bearing, and untested" |
 | Was a prediction reworded, or made, once the outcome was known? | `validate`: "Changed after its evidence was in", "registered after" |
@@ -144,7 +148,7 @@ with ep.connect(agent_id="reviewer-1") as reviewer:
     assert [review.agrees for review in reviewer.list_reviews().data] == [True]
 ```
 
-Each review is kept as an entry of its own, so a later one never takes the place of an earlier one. An objection stays open, and shows in `status`, until whoever raised it withdraws it, or the verdict changes. Whoever it concerns can answer it, but not close it. Hypotheses and assumptions can be objected to as well.
+Each review is kept as an entry of its own, so a later one never takes the place of an earlier one. An objection stays open, and shows in `status`, until whoever raised it withdraws it, or the verdict changes. Whoever it concerns can answer it, but not close it. Hypotheses, assumptions and discoveries can be objected to as well. `get` and `list` give the `state` of each: open, answered, settled or withdrawn.
 
 ```python
 with ep.connect(agent_id="reviewer-1") as reviewer:
@@ -158,6 +162,8 @@ with ep.connect(agent_id="reviewer-1") as reviewer:
 ```
 
 A person goes through the verdicts that are waiting with `episteme review`, which shows each claim next to what was observed, the reason given and the evidence behind it. Over MCP the tool is `review`, and the reviewer needs a server with the writing tools.
+
+A reviewer who has checked the result gives the value they got as `found`. If it is not the one the verdict goes by, `validate` points it out, even if they agree: a doubt in the note of an agreement is easily overlooked.
 
 A review belongs to the verdict as it was. If the verdict, the claim or the evidence changes afterwards, the review no longer counts. Where there is no second party, a person can accept the finding and say so: `episteme accept CODE --reason "..."`. Which findings were accepted, and why, is itself something to review: `list` with `resource: "acceptance"`.
 
@@ -248,7 +254,7 @@ A policy might read: *supersede when the prediction was badly specified; retract
 | Editing or deleting an entry in the transaction log | The hash chain breaks, and `validate` names the line |
 | Editing the graph file directly, or cutting entries off the end of the log | The two no longer agree, and `validate` names each difference |
 | Editing evidence after a decision was based on it | The rationale holds a hash of the evidence as it was |
-| Confirming your own results | WARNING until someone else reviews the verdict. Nobody can review their own |
+| Confirming your own results | `status` lists the verdict as awaiting review until someone else has looked at it. Nobody can review their own |
 | Ignoring an objection | It stays open in `status` and `validate` until whoever raised it withdraws it, or what it is about changes |
 | Confirming what the numbers contradict | WARNING that shows the claim and what was observed. Refused for agents |
 | Rewording a prediction to fit its evidence, or a hypothesis once it was tested | WARNING with the old wording. Refused for agents |

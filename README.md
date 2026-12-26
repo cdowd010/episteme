@@ -129,7 +129,7 @@ A record is only useful if it can be trusted, so Episteme looks for what doesn't
 - a conclusion that rests on a hypothesis or an assumption that no longer holds
 - a verdict that the numbers contradict, or that leaves out some of the evidence
 - a prediction that was reworded after its result came in
-- a result that was computed with a parameter that has changed since
+- a result that was computed with a parameter, or a script, that has changed since
 - the same evidence counted twice
 - a record that someone edited by hand
 

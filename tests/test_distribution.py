@@ -62,7 +62,8 @@ def test_the_skill_says_when_it_applies_and_names_only_what_exists(tmp_path):
 
     from episteme.controlplane.gateway import RESOURCE_SPECS
     from episteme.epistemic.codec import ENTITY_TYPES
-    from episteme.epistemic.types import EvidenceKind, HypothesisStatus, PredictionStatus
+    from episteme.epistemic.model import AdjudicationRationale
+    from episteme.epistemic.types import EvidenceKind, Fault, HypothesisStatus, PredictionStatus
     from episteme.interfaces.mcp.server import build_server
 
     async def offered():
@@ -78,9 +79,9 @@ def test_the_skill_says_when_it_applies_and_names_only_what_exists(tmp_path):
     known = {
         *tools, *(name for parameters in tools.values() for name in parameters),
         *RESOURCE_SPECS,
-        *(m.value for enum in (PredictionStatus, HypothesisStatus, EvidenceKind) for m in enum),
-        *(f for cls in ENTITY_TYPES.values() for f in cls.__dataclass_fields__),
-        "text", "evidence_refs", "findings", "conflict", "similar", "true", "episteme",
+        *(m.value for enum in (PredictionStatus, HypothesisStatus, EvidenceKind, Fault) for m in enum),
+        *(f for cls in (*ENTITY_TYPES.values(), AdjudicationRationale) for f in cls.__dataclass_fields__),
+        "for_you", "left_out", "findings", "conflict", "similar", "true", "episteme",
     }
     named = set(re.findall(r"`([a-z_]+)`", body))
     assert named <= known, named - known

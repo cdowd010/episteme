@@ -11,9 +11,9 @@ Gateway and invariant system.
 The target is met, and so are the milestones that followed it: interfaces,
 agency, documents, in 0.2 claims that can be checked, reviews and a brief, and
 in 0.3 a record of hundreds of thousands of entries in a database, with
-thousands of agents writing to it at once, and in 0.4 verdicts and objections
-that hold up among them. What is left after that is under
-[Deferred](#deferred).
+thousands of agents writing to it at once, in 0.4 verdicts and objections
+that hold up among them, and in 0.5 what long projects by several agents
+showed to be missing. What is left after that is under [Deferred](#deferred).
 
 ---
 
@@ -35,12 +35,12 @@ These are execution constraints. Work that violates them should be rejected.
 
 ## Milestone 1: Epistemic Kernel -- COMPLETE
 
-> 14 entity types, 47 validators, 9 transition tables.
+> 14 entity types, 46 validators, 9 transition tables.
 
-- [x] `types.py` -- 14 typed IDs, 18 enums, 9 transition tables, Finding, 3 typed query dataclasses (RefutationImpact, AssumptionSupportStatus, ParameterImpact)
+- [x] `types.py` -- 14 typed IDs, 20 enums, 9 transition tables, Finding, 3 typed query dataclasses (RefutationImpact, AssumptionSupportStatus, ParameterImpact)
 - [x] `model.py` -- 14 entity dataclasses: Hypothesis, Assumption, Prediction, Observation, Experiment, Analysis, Parameter, Objective, Discovery, DeadEnd, IndependenceGroup, PairwiseSeparation, Review, Acceptance
 - [x] `graph.py` -- EpistemicGraph aggregate root, copy-on-write, all mutations, queries, transitions, bidirectional backlink maintenance
-- [x] `invariants.py`, `_invariants_adjudication.py` -- 44 pure validator functions + validate_all + validate_prediction_transition
+- [x] `invariants.py`, `_invariants_adjudication.py` -- 46 pure validator functions + validate_all + validate_prediction_transition
 - [x] `errors.py` -- EpistemicError, DuplicateIdError, BrokenReferenceError, CycleError, InvariantViolation, TransactionConflictError
 - [x] `codec.py` -- introspection-based serialization, strict about unknown fields and wrong values
 - [x] `evidence.py` -- content hashes of cited evidence, parameter values a result was computed with
@@ -403,6 +403,37 @@ kernel and architecture already support this; these are additive extensions.
 
 ---
 
+## Milestone 15: What Long Projects by Several Agents Need (0.5) -- COMPLETE
+
+> requires: everything above. From three trials of 0.4, two of them with six or
+> seven agents over eight or nine sessions.
+
+### Verdicts Go by All of the Evidence
+
+- [x] A verdict is held against each observation, cited or not. With evidence on both sides, `inconclusive` is right
+- [x] `controlplane/scripts.py`, port `FileVersions` -- a result is noted with the version of its script, whichever way it is recorded, and a script that has changed since is flagged. In a database, `episteme validate` looks for that
+- [x] A hypothesis that took the place of a tested one has to be tested itself. `evidence` keeps the verdicts on earlier wordings apart
+- [x] `AdjudicationRationale.fault` -- a refutation can be put down to the derivation or the test, for others to judge
+- [x] What would refute a hypothesis is fixed once it was tested
+- [x] An untested load-bearing assumption warns, and is named with every conclusion that rests on it
+
+### Working Together
+
+- [x] `Gateway.apply(together=False)`, the default over MCP -- saves what is sound, and says what was left out and why, so that an expectation is on record before its test
+- [x] Discoveries can be objected to. An objection is open, answered, settled or withdrawn, worked out and not set, and is shown with the `evidence`
+- [x] `Review.found` -- what a reviewer got on checking for themselves. It is pointed out if the verdict goes by another value
+- [x] A verdict that awaits review is counted and listed, no longer a warning
+
+### Less to Read
+
+- [x] `status` starts with what concerns the reader, and says what changed since a time. `list` has all of a section it cuts short
+- [x] `Observation.source_read`, and no `value` needed for what a paper says without a number
+- [x] `describe` takes several kinds, and only names the fields that few entities need
+- [x] Lists and search results fit a terminal of 80 columns
+- [x] `tests/test_architecture.py` -- who may import whom, as a test. `tests/stored/` -- a record written by 0.4, which has to open unchanged
+
+---
+
 ## Possible Future Work: Dataset Entity
 
 > Evaluate whether Dataset is needed or if recording analysis provenance (script path, SHA, date) is sufficient.
@@ -515,7 +546,10 @@ need is proven. No stubs for them exist in the codebase.
 - `episteme audit`: a report on a project's whole record, for a reviewer or a journal
 - Importing runs from MLflow and similar trackers
 - Entries that say the same, linked and counted once, instead of removing one of them
-- A place for agents to say what they are working on, and what is new for them
+- A place for agents to say what they are working on
+- Several runs of one analysis, each with its own version. That may be a job for an experiment tracker
+- A kind of its own for papers, if `source` and `source_read` turn out not to be enough
+- Marking an observation as a limit, or as not converged
 - Less repetition in the per-entity helpers
 - Event sourcing: storing only the log, and deriving the graph from it
 - Rich interactive CLI (completions, dashboards)
