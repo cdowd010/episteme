@@ -36,7 +36,7 @@ from .transaction_log import (
     HashChainedTransactionLog, chained, made_entry, mentioned, own_hash, parsed,
 )
 from ..epistemic._layers import may_differ
-from ..epistemic.codec import COLLECTIONS, build_entity, entity_to_dict, written
+from ..epistemic.codec import COLLECTIONS, entity_to_dict, read_entity, written
 from ..epistemic.errors import TransactionConflictError
 from ..epistemic.graph import EpistemicGraph
 from ..epistemic.history import GENESIS, graph_state
@@ -400,7 +400,7 @@ class _Snapshot:
             fields, to_it = json.loads(body), linked.pop(ref, {})
             for (owner, forward), backward in _MIRRORED.get(resource, {}).items():
                 fields[backward] = [i for i, name in to_it.get(owner, ()) if name == forward]
-            nodes[ref] = _Node(place, build_entity(resource, fields), to_it)
+            nodes[ref] = _Node(place, read_entity(resource, fields), to_it)
             if order is not None:
                 order.append(ref)
         # A link can lead to where there is no record: a citation is stored as

@@ -31,7 +31,7 @@ from typing import Any
 from ._agreement import baseline, disagreements
 from ._locking import exclusive_lock
 from .transaction_log import HashChainedTransactionLog
-from ..epistemic.codec import COLLECTIONS, build_entity, entity_to_dict
+from ..epistemic.codec import COLLECTIONS, NEWER, entity_to_dict, read_entity
 from ..epistemic.graph import EpistemicGraph
 from ..epistemic.history import graph_state
 from ..epistemic.ports import GraphReader
@@ -110,6 +110,10 @@ class JsonRepository:
                 ) from exc
             raise ValueError(f"{self._path} is not valid JSON: {exc}") from exc
 
+        unknown = sorted(set(raw) - {"version", *COLLECTIONS.values()})
+        if unknown:     # the next save would drop them
+            raise ValueError(f"{self._path}: cannot read {', '.join(unknown)}. {NEWER}")
+
         # Entities are placed directly rather than through register_* so that
         # topological ordering is not required and backlinks are restored
         # exactly as saved. check_refs is what verifies a hand-edited file.
@@ -118,10 +122,9 @@ class JsonRepository:
             entities = collections[attr] = {}
             for entry in raw.get(attr, []):
                 try:
-                    entity = build_entity(resource, entry)
-                except (TypeError, ValueError, AttributeError) as exc:
-                    name = entry.get("id") if isinstance(entry, dict) else entry
-                    raise ValueError(f"{self._path}: cannot read {resource} {name!r}: {exc}") from exc
+                    entity = read_entity(resource, entry)
+                except ValueError as exc:
+                    raise ValueError(f"{self._path}: {exc}") from exc
                 if entity.id in entities:
                     raise ValueError(
                         f"{self._path}: {resource} {entity.id!r} appears twice. "

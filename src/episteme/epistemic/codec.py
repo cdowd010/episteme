@@ -336,6 +336,23 @@ def deserialize_entity(resource: str, payload: Mapping[str, object]) -> object:
     return build_entity(resource, payload)
 
 
+NEWER = "If a newer version of Episteme wrote it, update yours"
+"""What to do about a record that cannot be read, though nobody has damaged it."""
+
+
+def read_entity(resource: str, stored: Mapping[str, object]) -> object:
+    """Construct an entity from what storage holds of it.
+
+    Raises:
+        ValueError: If this version of Episteme cannot read it. Names the entity.
+    """
+    try:
+        return build_entity(resource, stored)
+    except (TypeError, ValueError, AttributeError) as exc:
+        name = stored.get("id") if isinstance(stored, Mapping) else stored
+        raise ValueError(f"cannot read {resource} {name!r}: {exc}. {NEWER}") from exc
+
+
 _PLAIN = frozenset({str, int, float, bool, type(None)})
 """Types that need no conversion. Not their subclasses: ``np.float64`` is a ``float``."""
 

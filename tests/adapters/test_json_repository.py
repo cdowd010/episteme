@@ -194,31 +194,20 @@ def test_save_overwrites_existing_file(tmp_path):
     assert loaded.version == 2
 
 
-# ── load: extra JSON keys are ignored ────────────────────────────
+# ── What a newer version wrote ────────────────────────────────────
 
 
-def test_load_ignores_unknown_top_level_keys(tmp_path):
+@pytest.mark.parametrize("stored, named", [
+    ({"sources": [{"id": "S-1"}]}, "sources"),
+    ({"hypotheses": [{"id": "H-1", "statement": "h", "mood": "sunny"}]}, "H-1.*mood"),
+    ({"hypotheses": [{"id": "H-1", "statement": "h", "status": "pondered"}]}, "H-1.*pondered"),
+])
+def test_what_a_newer_version_wrote_is_neither_read_nor_lost(tmp_path, stored, named):
     path = tmp_path / "graph.json"
-    data = {
-        "version": 3,
-        "hypotheses": [],
-        "assumptions": [],
-        "predictions": [],
-        "objectives": [],
-        "discoveries": [],
-        "analyses": [],
-        "independence_groups": [],
-        "pairwise_separations": [],
-        "dead_ends": [],
-        "parameters": [],
-        "observations": [],
-        "experiments": [],
-        "_schema_version": "v2",  # unknown key — should not raise
-    }
-    path.write_text(json.dumps(data))
-    loaded = JsonRepository(path).load()
-    assert loaded.version == 3
-
+    path.write_text(json.dumps({"version": 3, **stored}))
+    with pytest.raises(ValueError, match=f"{named}.*newer version of Episteme.*update"):
+        JsonRepository(path).load()
+    assert json.loads(path.read_text()) == {"version": 3, **stored}
 
 # ── full round-trip via base_graph fixture ────────────────────────
 
