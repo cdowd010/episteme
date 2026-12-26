@@ -12,6 +12,7 @@ Dependency rule: adapters → epistemic only.
 
 from ._locking import exclusive_lock
 from .exporters import CsvExporter, DirectorySink, JsonExporter
+from .files import ProjectFiles
 from .json_repository import JsonRepository
 from .payload_validator import SchemaPayloadValidator
 from .prose import MarkdownProseSync
@@ -36,6 +37,7 @@ __all__ = [
     "JsonSnapshotStore",
     "JsonlTransactionLog",
     "MarkdownProseSync",
+    "ProjectFiles",
     "SchemaPayloadValidator",
     "exclusive_lock",
     "open_storage",

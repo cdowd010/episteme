@@ -11,7 +11,6 @@ graph at a time without undoing what the others did.
 from __future__ import annotations
 
 from collections.abc import Callable
-from hashlib import sha256
 import json
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -400,16 +399,11 @@ class _Tools:
         run = _held({
             "description": description, "predictions": predictions,
             "observation_id": observation_id, "observation": observation,
-            "observations": observations, "result_date": result_date,
+            "observations": observations, "git_sha": git_sha, "result_date": result_date,
         })
-        def recorded(gateway: Gateway) -> GatewayResult:
-            analysis = gateway.graph.analyses.get(analysis_id)
-            version = git_sha or (analysis and _file_hash(self._workspace, analysis.path))
-            return gateway.apply([Mutation(
-                "record_run", "analysis", analysis_id,
-                {"result": result, "git_sha": version, **run},
-            )], dry_run=dry_run)
-        return self._write(recorded)
+        return self._write(lambda gateway: gateway.apply([
+            Mutation("record_run", "analysis", analysis_id, {"result": result, **run}),
+        ], dry_run=dry_run))
 
     def set_fields(
         self, resource: Resource, id: str, fields: Fields, dry_run: DryRun = False
@@ -601,16 +595,6 @@ def _in_short(change: dict[str, Any], about: str | None) -> dict[str, Any]:
         **{name: value for name, value in change.items() if name != "transaction_id"},
         "changes": told,
     }
-
-
-def _file_hash(workspace: Path, path: str | None) -> str | None:
-    """Return a hash of a file in the workspace, to tell its versions apart."""
-    if not path:
-        return None
-    file = (workspace / path).resolve()
-    if not file.is_relative_to(workspace) or not file.is_file():
-        return None
-    return f"sha256:{sha256(file.read_bytes()).hexdigest()[:16]}"
 
 
 _LONGEST = 100

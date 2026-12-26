@@ -9,7 +9,9 @@ Persistence (``GraphRepository``) is NOT wired here. It belongs to
 """
 from __future__ import annotations
 
-from ..epistemic.ports import EpistemicGraphPort, PayloadValidator, TransactionLog
+from ..epistemic.ports import (
+    EpistemicGraphPort, FileVersions, PayloadValidator, TransactionLog,
+)
 from .gateway import Gateway
 from .seen import Seen
 from .validate import DomainValidator
@@ -23,6 +25,7 @@ def build_gateway(
     agent_id: str | None = None,
     agent_rules: bool = False,
     seen: Seen | None = None,
+    files: FileVersions | None = None,
 ) -> Gateway:
     """Construct a ``Gateway`` around an epistemic-graph implementation.
 
@@ -39,6 +42,7 @@ def build_gateway(
         agent_id: Identity of the person or agent using the gateway.
         agent_rules: Hold the session to the rules in ``agent_rules.py``.
         seen: What the agent has seen of the record (see ``seen.py``).
+        files: Where the scripts of the analyses are (see ``scripts.py``).
 
     Returns:
         Gateway: A ready-to-use gateway owning the given graph.
@@ -51,4 +55,5 @@ def build_gateway(
         agent_id=agent_id,
         agent_rules=agent_rules,
         seen=seen,
+        files=files,
     )

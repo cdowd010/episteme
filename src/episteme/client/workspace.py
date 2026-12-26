@@ -21,6 +21,7 @@ from ..adapters import (
     CONFLICT_MARKER,
     FILES,
     JsonSnapshotStore,
+    ProjectFiles,
     exclusive_lock,
     open_storage,
 )
@@ -102,6 +103,7 @@ class Workspace:
         self.repo = open_storage(self._context.config.storage, self._context.workspace, self._data)
         self.log = self.repo.log
         self.snapshots = JsonSnapshotStore(self._data / "snapshots")
+        self.files = ProjectFiles(self._context.workspace)
 
     def create(self) -> list[Path]:
         """Set up the folder for a project. Leaves alone what is there already.

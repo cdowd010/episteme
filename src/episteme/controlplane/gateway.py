@@ -35,6 +35,7 @@ from ._gateway_results import GatewayResult, Mutation, Rejected
 from ._reading import matching, require_entity, require_fields, some, told
 from ._steps import Step, Stepper, result_mutation, reviewable
 from .agent_rules import HAS_TO_SAY
+from .scripts import ScriptValidator
 from .schema import describe_queries, describe_resource, describe_resources
 from .search import search
 from .seen import Seen
@@ -43,6 +44,7 @@ from ..epistemic.codec import content_hash, entity_to_dict, normalize_payload, s
 from ..epistemic.history import Changes, changes_between
 from ..epistemic.ports import (
     EpistemicGraphPort,
+    FileVersions,
     GraphValidator,
     PayloadValidator,
     TransactionLog,
@@ -87,6 +89,7 @@ class Gateway:
         agent_id: str | None = None,
         agent_rules: bool = False,
         seen: Seen | None = None,
+        files: FileVersions | None = None,
     ) -> None:
         """Initialize a gateway with an epistemic graph instance.
 
@@ -107,10 +110,13 @@ class Gateway:
                 account of its own work on trust (see ``agent_rules.py``).
             seen: What the agent has seen of the record. If given, a change
                 that would replace anything else is refused.
+            files: Where the scripts of the analyses are. If given, results
+                are noted along with the version of the script that gave them.
         """
         self._graph = graph
         self._validator = validator
-        self._stepper = Stepper(payload_validator, agent_id, agent_rules)
+        self._stepper = Stepper(payload_validator, agent_id, agent_rules, files)
+        self._scripts = ScriptValidator(files) if files is not None else None
         self._transaction_log = transaction_log
         self._agent_id = agent_id
         self._agent_rules = agent_rules
@@ -134,13 +140,22 @@ class Gateway:
             entry.transaction_id: entry.changes for entry in self._unsaved if entry.transaction_id
         }
 
-    def validate(self) -> list[Finding]:
-        """Run domain validation against the current in-memory graph.
+    def validate(
+        self, extra_validators: Iterable[GraphValidator] = (), *, thorough: bool = True
+    ) -> list[Finding]:
+        """Say everything there is to find in the graph as it is.
+
+        Args:
+            extra_validators: Further checks to run.
+            thorough: Whether to go through the graph even if storage has
+                kept the findings, and through the scripts of the analyses.
 
         Returns:
-            list[Finding]: All findings from the domain validator.
+            list[Finding]: Broken links, what the domain checks find, scripts
+                that have changed, and any extras.
         """
-        return self._validator.validate(self._graph)
+        scripts = (self._scripts,) if thorough and self._scripts is not None else ()
+        return validate_project(self._graph, (*scripts, *extra_validators), thorough=thorough)
 
     def resolve_resource(self, resource: str) -> str:
         """Validate and return a canonical resource key.
@@ -410,8 +425,10 @@ class Gateway:
                 ``status="error"`` if there is no such finding, it is accepted
                 already, or it is CRITICAL.
         """
-        findings = validate_project(self._graph, thorough=False)
-        found = next((f for f in findings if f.code == code), None)
+        found = next((
+            finding for thorough in (False, True)
+            for finding in self.validate(thorough=thorough) if finding.code == code
+        ), None)
         if found is None:
             return self._error_result(f"There is no finding {code!r} that can be accepted")
         if found.severity == Severity.CRITICAL:

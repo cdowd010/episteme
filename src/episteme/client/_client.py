@@ -95,11 +95,11 @@ def connect(
     if agent_rules and not agent_id:
         raise ValueError("agent_rules needs an agent_id, to know whose work it is")
 
-    log = snapshots = None
+    log = snapshots = files = None
     if graph is None:
         if repo is None:
             stored = Workspace(workspace or Path.cwd())
-            repo, snapshots = stored.repo, stored.snapshots
+            repo, snapshots, files = stored.repo, stored.snapshots, stored.files
         if repo.log is not None:
             log = BufferedTransactionLog(repo.log)
         graph = repo.load()
@@ -111,6 +111,7 @@ def connect(
         agent_id=agent_id,
         agent_rules=agent_rules,
         seen=seen,
+        files=files,
     )
     return EpistemeClient(
         gateway,

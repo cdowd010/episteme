@@ -159,6 +159,22 @@ class TransactionLog(Protocol):
         ...
 
 
+class FileVersions(Protocol):
+    """Tell versions of the project's files apart, such as the scripts of its analyses."""
+
+    def version_of(self, path: str) -> str | None:
+        """Return what identifies a file as it is now.
+
+        Args:
+            path: Where it is, from the project's folder.
+
+        Returns:
+            str | None: ``"sha256:..."``, which is another one once the file
+                has changed. ``None`` if there is no such file in the project.
+        """
+        ...
+
+
 class PayloadValidator(Protocol):
     """Validate inbound mutation payloads before the gateway mutates the graph.
 
@@ -192,4 +208,7 @@ class PayloadValidator(Protocol):
         ...
 
 
-__all__ = ["ChangeValidator", "GraphValidator", "PayloadValidator", "ProseSync", "TransactionLog"]
+__all__ = [
+    "ChangeValidator", "FileVersions", "GraphValidator", "PayloadValidator", "ProseSync",
+    "TransactionLog",
+]

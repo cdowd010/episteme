@@ -13,7 +13,6 @@ from typing import Any, NoReturn
 
 from ._types import ClientResult, EpistemeClientError, SaveConflictError
 from ..controlplane.gateway import Gateway, GatewayResult, Mutation
-from ..controlplane.validate import validate_project
 from ..epistemic.codec import deserialize_entity
 from ..epistemic.errors import EpistemicError, TransactionConflictError
 from ..epistemic.model import Acceptance, Analysis, Review
@@ -423,15 +422,14 @@ class _EpistemeClientCore:
             include_accepted: Whether to return findings that were accepted
                 with ``accept`` as well. Their ``accepted`` says why.
             thorough: Whether to go through a database as well, the graph and
-                the log. Always so for files.
+                the log, and the scripts of the analyses. Always so for files.
 
         Returns:
-            list[Finding]: Broken links, domain findings, storage problems,
-                and any extras.
+            list[Finding]: Broken links, domain findings, scripts that have
+                changed, storage problems, and any extras.
         """
-        graph = self._gateway.graph
-        thorough = thorough or graph.overview is None
-        findings = validate_project(graph, extra_validators, thorough=thorough)
+        thorough = thorough or self._gateway.graph.overview is None
+        findings = self._gateway.validate(extra_validators, thorough=thorough)
         if self._repo is not None and thorough:
             findings.extend(self._repo.check())
         return findings if include_accepted else [f for f in findings if f.accepted is None]

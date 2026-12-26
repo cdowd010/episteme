@@ -15,6 +15,7 @@ from ._gateway_catalog import RESOURCE_SPECS, ResourceSpec, spec_of
 from ._gateway_results import Mutation, Rejected
 from ._reading import require_entity
 from .agent_rules import RESULT_ALONE, objection
+from .scripts import versioned
 from ..epistemic.codec import (
     build_entity,
     entity_to_dict,
@@ -30,7 +31,7 @@ from ..epistemic.evidence import ADJUDICATED
 from ..epistemic.links import outgoing
 from ..epistemic.model import Prediction, Review
 from ..epistemic.naming import new_id
-from ..epistemic.ports import EpistemicGraphPort, PayloadValidator
+from ..epistemic.ports import EpistemicGraphPort, FileVersions, PayloadValidator
 from ..epistemic.reviews import TARGETS, parties, reviews_of
 from ..epistemic.types import MeasurementRegime, Severity
 
@@ -94,14 +95,21 @@ class Stepper:
         agent_id: Who is using the session. Recorded where an entity has a
             place for its author.
         agent_rules: Whether to hold the session to ``agent_rules.py``.
+        files: Where the scripts of the analyses are, to note which version of
+            one gave a result. ``None`` leaves that to the caller.
     """
 
     def __init__(
-        self, payload_validator: PayloadValidator | None, agent_id: str | None, agent_rules: bool
+        self,
+        payload_validator: PayloadValidator | None,
+        agent_id: str | None,
+        agent_rules: bool,
+        files: FileVersions | None = None,
     ) -> None:
         self._payload_validator = payload_validator
         self._agent_id = agent_id
         self._agent_rules = agent_rules
+        self._files = files
         self._named: set[str] = set()
 
     def named(self, resource: str, identifier: object) -> bool:
@@ -128,10 +136,15 @@ class Stepper:
             )
         if mutation.verb == "record_result" and self._agent_rules:
             raise Rejected(RESULT_ALONE)
+        note = None
+        if self._files is not None and mutation.verb in ("record_run", "record_result"):
+            mutation, note = versioned(graph, mutation, self._files)
         made: list[Step] = []
         for each in _run(mutation) if mutation.verb == "record_run" else [mutation]:
             made.append(self.step(graph, each))
             graph = made[-1].graph
+        if note is not None:
+            made[0] = replace(made[0], note=note)
         return made
 
     def step(self, graph: EpistemicGraphPort, mutation: Mutation) -> Step:
