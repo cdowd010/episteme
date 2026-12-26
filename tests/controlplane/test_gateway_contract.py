@@ -3,12 +3,14 @@ from __future__ import annotations
 
 from datetime import date
 from enum import Enum
+import re
 
 import pytest
 
 from episteme.adapters import SchemaPayloadValidator
 from episteme.controlplane.factory import build_gateway
 from episteme.controlplane.gateway import RESOURCE_SPECS, Gateway, Mutation
+from episteme.epistemic import types
 from episteme.epistemic.codec import ENTITY_TYPES
 from episteme.epistemic.evidence import evidence_ref
 from episteme.epistemic.graph import EpistemicGraph
@@ -390,6 +392,23 @@ def test_every_field_is_explained(gw):
         described = gw.describe(resource).data
         assert described["summary"]
         assert list(unexplained(described["fields"], resource)) == []
+
+
+def test_descriptions_name_values_the_way_they_are_written(gw):
+    """``ACTIVE`` is what Python calls it. Written like that, it is refused."""
+    names = {member.name for kind in vars(types).values() if isinstance(kind, type)
+             and issubclass(kind, Enum) for member in kind}
+
+    def texts(fields):
+        for info in fields.values():
+            yield info["description"]
+            yield from texts(info.get("fields", {}))
+
+    for resource in gw.describe().data["resources"]:
+        described = gw.describe(resource).data
+        for text in (described["summary"], *texts(described["fields"])):
+            assert not names & set(re.findall(r"\w+", text)), text
+            assert "$" not in text and "``" not in text
 
 
 def test_an_agent_is_told_which_defaults_it_may_not_rely_on(gw):

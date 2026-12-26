@@ -122,7 +122,7 @@ def _documented_attributes(cls: type) -> dict[str, str]:
             name, documented[name] = entry.groups()
         elif name and line.strip():
             documented[name] += " " + line.strip()
-    return documented
+    return {name: text.replace("``", "`") for name, text in documented.items()}
 
 
 def _describe_type(annotation: object) -> dict[str, object]:
