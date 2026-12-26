@@ -205,7 +205,6 @@ class EpistemicGraph:
 
         Returns all ancestor hypotheses reachable through the ``depends_on``
         DAG. The input hypothesis itself is NOT included in the result.
-        Uses an iterative depth-first traversal.
 
         Args:
             cid: The hypothesis ID whose ancestors to compute.
@@ -214,18 +213,7 @@ class EpistemicGraph:
             set[HypothesisId]: All ancestor hypothesis IDs (transitive ``depends_on``
                 closure), excluding ``cid`` itself.
         """
-        visited: set[HypothesisId] = set()
-        stack = [cid]
-        while stack:
-            current = stack.pop()
-            hypothesis = self.hypotheses.get(current)
-            if hypothesis is None:
-                continue
-            for dep in hypothesis.depends_on:
-                if dep not in visited:
-                    visited.add(dep)
-                    stack.append(dep)
-        return visited
+        return ids(self, ("hypothesis", cid), "depends_on.depends_on*", "hypothesis")
 
     def assumption_lineage(self, cid: HypothesisId) -> set[AssumptionId]:
         """Return all assumptions reachable through a hypothesis and its ancestors.
@@ -241,26 +229,7 @@ class EpistemicGraph:
             set[AssumptionId]: All assumption IDs transitively reachable
                 through hypothesis and assumption dependency chains.
         """
-        all_hypotheses = self.hypothesis_lineage(cid) | {cid}
-        direct: set[AssumptionId] = set()
-        for ancestor_id in all_hypotheses:
-            hypothesis = self.hypotheses.get(ancestor_id)
-            if hypothesis:
-                direct.update(hypothesis.assumptions)
-        # Expand through assumption.depends_on chains
-        result: set[AssumptionId] = set()
-        stack = list(direct)
-        while stack:
-            aid = stack.pop()
-            if aid in result:
-                continue
-            result.add(aid)
-            assumption = self.assumptions.get(aid)
-            if assumption:
-                for dep in assumption.depends_on:
-                    if dep not in result:
-                        stack.append(dep)
-        return result
+        return ids(self, ("hypothesis", cid), "depends_on*.assumptions.depends_on*", "assumption")
 
     def prediction_implicit_assumptions(self, pid: PredictionId) -> set[AssumptionId]:
         """Return all assumptions in the full derivation chain of a prediction.
@@ -282,25 +251,10 @@ class EpistemicGraph:
                 prediction depends on. Empty set if the prediction does
                 not exist.
         """
-        pred = self.predictions.get(pid)
-        if pred is None:
-            return set()
-        result: set[AssumptionId] = set()
-        for cid in pred.hypothesis_ids:
-            result.update(self.assumption_lineage(cid))
-        # Expand conditional_on through depends_on chains
-        stack = list(pred.conditional_on)
-        while stack:
-            aid = stack.pop()
-            if aid in result:
-                continue
-            result.add(aid)
-            assumption = self.assumptions.get(aid)
-            if assumption:
-                for dep in assumption.depends_on:
-                    if dep not in result:
-                        stack.append(dep)
-        return result
+        return (
+            ids(self, ("prediction", pid), "hypothesis_ids.depends_on*.assumptions.depends_on*", "assumption")
+            | ids(self, ("prediction", pid), "conditional_on.depends_on*", "assumption")
+        )
 
     def refutation_impact(self, pid: PredictionId) -> RefutationImpact:
         """Compute the blast radius when a prediction is refuted.
