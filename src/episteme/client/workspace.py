@@ -23,6 +23,7 @@ from ..adapters import (
     JsonSnapshotStore,
     ProjectFiles,
     exclusive_lock,
+    left_in,
     open_storage,
 )
 from ..config import CONFIG_FILENAME, build_context, filled_in, write_storage
@@ -36,6 +37,7 @@ from ..epistemic.history import (
     read_history,
     state_changes,
 )
+from ..epistemic.ports import EpistemicGraphPort, GraphReader
 from ..epistemic.types import Finding, Severity
 
 _CONFIG = """\
@@ -43,10 +45,12 @@ _CONFIG = """\
 # Where the research record is kept, relative to this file.
 project_dir = "project"
 
-# How it is kept there. JSON files unless this says otherwise, which suit git. A
-# database suits large records, and many people or agents at once.
-# storage = "sqlite"
-# storage = "postgresql://user:${EPISTEME_PASSWORD}@host/database"
+# How it is kept there: in JSON files, which suit git, or in a database, which
+# suits large records, and many people or agents at once. Do not change this by
+# hand. These take the record along, and then change it:
+#   episteme move sqlite
+#   episteme move 'postgresql://user:${EPISTEME_PASSWORD}@host/database'
+storage = "files"
 
 # Your own Markdown documents with tables that 'episteme prose' keeps up to date.
 # prose = ["paper.md", "notes/*.md"]
@@ -124,6 +128,27 @@ class Workspace:
                 created.append(path)
         return created
 
+    def load(self) -> EpistemicGraphPort:
+        """Return the graph as it is stored now.
+
+        Raises:
+            ValueError: If there is none yet where the settings say, but there
+                is one that they no longer lead to.
+        """
+        graph = self.repo.load()
+        self._require_in_place(graph)
+        return graph
+
+    def _require_in_place(self, graph: GraphReader) -> None:
+        """Refuse to take a record for empty because the setting was changed by hand."""
+        left = left_in(self._data) if graph.version == 0 else None
+        if left is not None:
+            raise ValueError(
+                f"There is a record in {self._data}, but the storage setting in "
+                f"{CONFIG_FILENAME} leads elsewhere, where there is none. If it was changed by "
+                f"hand, set it back to {left!r}, and use 'episteme move' to take the record along"
+            )
+
     @property
     def in_files(self) -> bool:
         """Whether the record is kept in files here, rather than in a database."""
@@ -139,7 +164,8 @@ class Workspace:
 
         Raises:
             HistoryError: If the record and its log do not agree.
-            ValueError: If there is no such storage, or there is a record there.
+            ValueError: If there is no such storage, there is a record there, or
+                the settings do not lead to the one there is here.
         """
         broken = [f for f in self.check() if f.severity == Severity.CRITICAL]
         if broken:
@@ -148,7 +174,9 @@ class Workspace:
             )
         target = open_storage(filled_in(setting), self._context.workspace, self._data)
         with self.exclusive():
-            target.fill(*self.repo.contents())
+            graph, lines = self.repo.contents()
+            self._require_in_place(graph)
+            target.fill(graph, lines)
             write_storage(self._context.workspace, setting)
 
     def exclusive(self) -> AbstractContextManager[None]:

@@ -17,7 +17,7 @@ from .json_repository import JsonRepository
 from .payload_validator import SchemaPayloadValidator
 from .prose import MarkdownProseSync
 from .snapshots import JsonSnapshotStore
-from .storage import FILES, open_storage
+from .storage import FILES, left_in, open_storage
 from .transaction_log import (
     CONFLICT_MARKER,
     BufferedTransactionLog,
@@ -40,5 +40,6 @@ __all__ = [
     "ProjectFiles",
     "SchemaPayloadValidator",
     "exclusive_lock",
+    "left_in",
     "open_storage",
 ]

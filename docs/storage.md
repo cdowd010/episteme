@@ -13,6 +13,8 @@ episteme move sqlite    # move the record there, with its log, and change the se
 episteme move files     # and back
 ```
 
+Use these rather than change the setting by hand, which leaves the record behind. Episteme then says so instead of starting an empty one.
+
 `${NAME}` is read from an environment variable, so that no password ends up in git. Everything else stays as it is: the client, the command line and the MCP server do the same on each of them, down to the checks and the log. The files or the database you moved from stay where they are, and are no longer used. A record on a PostgreSQL server is no longer part of what you commit, so back up that database as you would any other.
 
 In a database, a save writes only what changed, and checks only what the change can affect. Agents that work on different things do not get in each other's way. Those that change the same thing at the same time are told so, and nothing is lost. The findings are kept up to date with each save, so `status` and `client.validate()` read them instead of going through everything. `episteme validate` does go through everything, the log included, as does `client.validate(thorough=True)`.

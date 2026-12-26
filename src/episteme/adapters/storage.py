@@ -21,6 +21,9 @@ from ..epistemic.ports import GraphRepository
 FILES = "files"
 GROUP = "episteme.storage"
 
+_GRAPH = "graph.json"
+_DATABASE = "episteme.db"
+
 
 def open_storage(setting: str, workspace: Path, data: Path) -> GraphRepository:
     """Open the storage that a setting names.
@@ -40,13 +43,13 @@ def open_storage(setting: str, workspace: Path, data: Path) -> GraphRepository:
     name, _, rest = setting.partition(":")
     if setting == FILES:
         return JsonRepository(
-            data / "graph.json", HashChainedTransactionLog(data / "transactions.jsonl")
+            data / _GRAPH, HashChainedTransactionLog(data / "transactions.jsonl")
         )
     if name == "sqlite":
         from .sqlite import SqliteRepository
 
         path = rest.removeprefix("///")
-        return SqliteRepository(workspace / path if path else data / "episteme.db")
+        return SqliteRepository(workspace / path if path else data / _DATABASE)
     if name in ("postgresql", "postgres"):
         try:
             from .postgres import PostgresRepository
@@ -63,4 +66,19 @@ def open_storage(setting: str, workspace: Path, data: Path) -> GraphRepository:
     raise ValueError(f"storage: nothing goes by the name {name!r} (there is {known})")
 
 
-__all__ = ["FILES", "GROUP", "open_storage"]
+def left_in(data: Path) -> str | None:
+    """Return the ``storage`` setting of a record in a project's data folder.
+
+    Args:
+        data: The project's data folder.
+
+    Returns:
+        str | None: ``None`` if nothing was ever saved there.
+    """
+    for setting, name in ((FILES, _GRAPH), ("sqlite", _DATABASE)):
+        if (data / name).exists() and open_storage(setting, data, data).load().version > 0:
+            return setting
+    return None
+
+
+__all__ = ["FILES", "GROUP", "left_in", "open_storage"]

@@ -57,6 +57,45 @@ def test_a_project_and_its_log_are_in_step(folder):
     assert problems(folder) == []
 
 
+# ── A setting that leads elsewhere ────────────────────────────────
+
+
+def set_storage(folder, value):
+    (folder / "episteme.toml").write_text(f'[episteme]\nstorage = "{value}"\n')
+
+
+def test_a_record_is_not_taken_for_empty_when_the_setting_was_changed_by_hand(folder):
+    before = data(folder, "graph.json").read_bytes()
+    set_storage(folder, "sqlite")
+    with pytest.raises(ValueError, match="set it back to 'files', and use 'episteme move'"):
+        ep.connect(workspace=folder)
+    with pytest.raises(ValueError, match="There is a record in"):
+        Workspace(folder).move_to("sqlite")
+    assert data(folder, "graph.json").read_bytes() == before
+
+    set_storage(folder, "files")
+    Workspace(folder).move_to("sqlite")
+    assert work(folder).get_hypothesis("H-1").data.statement == "first wording"
+
+
+def test_the_same_goes_for_a_database_that_the_setting_no_longer_names(tmp_path):
+    set_storage(tmp_path, "sqlite")
+    with work(tmp_path) as client:
+        client.register_hypothesis("H-1", "kept in the database from the start")
+    set_storage(tmp_path, "files")
+    with pytest.raises(ValueError, match="set it back to 'sqlite'"):
+        ep.connect(workspace=tmp_path)
+
+
+def test_an_empty_project_can_be_set_to_a_database_by_hand(tmp_path):
+    Workspace(tmp_path).create()
+    set_storage(tmp_path, "sqlite")
+    with work(tmp_path) as client:
+        client.register_hypothesis("H-1", "h")
+    assert not data(tmp_path, "graph.json").exists()
+    assert work(tmp_path).get_hypothesis("H-1").data.statement == "h"
+
+
 # ── History ───────────────────────────────────────────────────────
 
 

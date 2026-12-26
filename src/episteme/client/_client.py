@@ -97,12 +97,13 @@ def connect(
 
     log = snapshots = files = None
     if graph is None:
+        stored = None
         if repo is None:
             stored = Workspace(workspace or Path.cwd())
             repo, snapshots, files = stored.repo, stored.snapshots, stored.files
         if repo.log is not None:
             log = BufferedTransactionLog(repo.log)
-        graph = repo.load()
+        graph = (stored or repo).load()
 
     gateway = build_gateway(
         graph,
