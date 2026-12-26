@@ -15,14 +15,15 @@ Pure functions. No I/O, no side effects.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 from ..epistemic import links, reviews
 from ..epistemic.criteria import Outcome, describe_predicted, outcome
 from ..epistemic.evidence import on_trust, stale_parameters
 from ..epistemic.invariants import separated
-from ..epistemic.model import Prediction
+from ..epistemic.model import Hypothesis, Prediction
 from ..epistemic.ports import GraphReader
 from ..epistemic.types import (
     AnalysisId,
@@ -279,14 +280,61 @@ def evidence_summary(
     if hypothesis is None:
         raise KeyError(hid)
 
-    # ── Predictions ───────────────────────────────────────────────
     affected = sorted(graph.predictions_depending_on_hypothesis(hid))
     graph.expect(("prediction", pid) for pid in affected)
     predictions = [graph.predictions[pid] for pid in affected]
     own = [pred for pred in predictions if hid in pred.hypothesis_ids]
-    graph.expect(("observation", oid) for pred in own for oid in pred.observations)
     standing = _standing(own)
-    prediction_details = [
+    assumptions = _assumptions(graph, hypothesis)
+    replaced = links.ids(graph, ("hypothesis", hid), links.EARLIER, "hypothesis") - {hid}
+    tested_before = set().union(*(
+        links.ids(graph, ("hypothesis", old), "~hypothesis_ids", "prediction") for old in replaced
+    )) - {pred.id for pred in own}
+    return EvidenceSummary(
+        hypothesis_id=hid,
+        hypothesis_statement=hypothesis.statement,
+        hypothesis_status=hypothesis.status,
+        own=standing,
+        inherited=_standing(pred for pred in predictions if hid not in pred.hypothesis_ids),
+        independent_lines=_independent_lines(graph, standing.confirmed),
+        predictions=_predictions(graph, own),
+        assumptions=assumptions,
+        analyses=[
+            AnalysisDetail(
+                id=analysis.id,
+                has_result=analysis.last_result is not None,
+                stale=bool(stale_parameters(graph, analysis)),
+            )
+            for analysis in _found(graph.analyses, hypothesis.analyses)
+        ],
+        objectives=[
+            ObjectiveDetail(
+                id=objective.id, title=objective.title, kind=objective.kind, status=objective.status,
+            )
+            for objective in _found(graph.objectives, hypothesis.objectives)
+        ],
+        retracted_foundations=[
+            parent.id for parent in _found(graph.hypotheses, graph.hypothesis_lineage(hid))
+            if parent.status == HypothesisStatus.RETRACTED
+        ],
+        earlier_wordings=sorted(replaced),
+        earlier=_standing(graph.predictions[pid] for pid in sorted(tested_before)),
+        objections=_objections(graph, [
+            ("hypothesis", hid), *(("prediction", pred.id) for pred in own),
+            *(("assumption", detail.id) for detail in assumptions),
+        ]),
+    )
+
+
+def _found(registry: Mapping[str, Any], ids: Iterable[str]) -> Iterator[Any]:
+    """Yield the records with these IDs, in order of ID, leaving out any that are missing."""
+    return (entity for i in sorted(ids) if (entity := registry.get(i)) is not None)
+
+
+def _predictions(graph: GraphReader, predictions: list[Prediction]) -> list[PredictionDetail]:
+    """Return what each prediction claims, and what was observed on it."""
+    graph.expect(("observation", oid) for pred in predictions for oid in pred.observations)
+    return [
         PredictionDetail(
             id=pred.id,
             observable=pred.observable,
@@ -298,95 +346,41 @@ def evidence_summary(
             independence_group=pred.independence_group,
             observations=[
                 ObservationDetail(id=obs.id, description=obs.description, status=obs.status)
-                for oid in sorted(pred.observations)
-                if (obs := graph.observations.get(oid)) is not None
+                for obs in _found(graph.observations, pred.observations)
             ],
             claim=describe_predicted(pred.predicted, pred.predicted_uncertainty),
             outcome=outcome(pred),
         )
-        for pred in own
+        for pred in predictions
     ]
 
-    # ── Assumptions ───────────────────────────────────────────────
-    direct_aids = hypothesis.assumptions
-    all_aids = graph.assumption_lineage(hid)
 
-    assumption_details: list[AssumptionDetail] = []
-    for aid in sorted(all_aids):
-        assumption = graph.assumptions.get(aid)
-        if assumption is None:
-            continue
-        assumption_details.append(
-            AssumptionDetail(
-                id=assumption.id,
-                statement=assumption.statement,
-                criticality=assumption.criticality,
-                tested_by=sorted(assumption.tested_by),
-                direct=aid in direct_aids,
-                status=assumption.status,
-                on_trust=on_trust(assumption),
-            )
+def _assumptions(graph: GraphReader, hypothesis: Hypothesis) -> list[AssumptionDetail]:
+    """Return every assumption a hypothesis rests on, its own and those behind them."""
+    return [
+        AssumptionDetail(
+            id=assumption.id,
+            statement=assumption.statement,
+            criticality=assumption.criticality,
+            tested_by=sorted(assumption.tested_by),
+            direct=assumption.id in hypothesis.assumptions,
+            status=assumption.status,
+            on_trust=on_trust(assumption),
         )
+        for assumption in _found(graph.assumptions, graph.assumption_lineage(hypothesis.id))
+    ]
 
-    # ── Analyses ──────────────────────────────────────────────────
-    analysis_details: list[AnalysisDetail] = []
-    for anid in sorted(hypothesis.analyses):
-        analysis = graph.analyses.get(anid)
-        if analysis is None:
-            continue
-        analysis_details.append(
-            AnalysisDetail(
-                id=analysis.id,
-                has_result=analysis.last_result is not None,
-                stale=bool(stale_parameters(graph, analysis)),
-            )
+
+def _objections(graph: GraphReader, targets: Iterable[links.Ref]) -> list[ObjectionDetail]:
+    """Return the open objections to any of several records."""
+    return [
+        ObjectionDetail(
+            id=review.id, about=about, by=review.by, note=review.note,
+            state=reviews.state_of(graph, review), reply=review.reply,
         )
-
-    # ── Objectives ────────────────────────────────────────────────
-    objective_details: list[ObjectiveDetail] = []
-    for tid in sorted(hypothesis.objectives):
-        objective = graph.objectives.get(tid)
-        if objective is not None:
-            objective_details.append(
-                ObjectiveDetail(id=objective.id, title=objective.title, kind=objective.kind, status=objective.status)
-            )
-
-    # ── Earlier wordings ──────────────────────────────────────────
-    replaced = links.ids(graph, ("hypothesis", hid), links.EARLIER, "hypothesis") - {hid}
-    tested_before = set().union(*(
-        links.ids(graph, ("hypothesis", old), "~hypothesis_ids", "prediction") for old in replaced
-    )) - {pred.id for pred in own}
-
-    return EvidenceSummary(
-        hypothesis_id=hid,
-        hypothesis_statement=hypothesis.statement,
-        hypothesis_status=hypothesis.status,
-        own=standing,
-        inherited=_standing(pred for pred in predictions if hid not in pred.hypothesis_ids),
-        independent_lines=_independent_lines(graph, standing.confirmed),
-        predictions=prediction_details,
-        assumptions=assumption_details,
-        analyses=analysis_details,
-        objectives=objective_details,
-        retracted_foundations=sorted(
-            parent for parent in graph.hypothesis_lineage(hid)
-            if (found := graph.hypotheses.get(parent)) is not None
-            and found.status == HypothesisStatus.RETRACTED
-        ),
-        earlier_wordings=sorted(replaced),
-        earlier=_standing(graph.predictions[pid] for pid in sorted(tested_before)),
-        objections=[
-            ObjectionDetail(
-                id=review.id, about=about, by=review.by, note=review.note,
-                state=reviews.state_of(graph, review), reply=review.reply,
-            )
-            for resource, about in (
-                ("hypothesis", hid), *(("prediction", pred.id) for pred in own),
-                *(("assumption", detail.id) for detail in assumption_details),
-            )
-            for review in reviews.objections(graph, resource, about)
-        ],
-    )
+        for resource, about in targets
+        for review in reviews.objections(graph, resource, about)
+    ]
 
 
 def describe_evidence(summary: EvidenceSummary) -> str:

@@ -5,8 +5,11 @@ detailed prediction statistics, and identifies coverage gaps.
 """
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 
+from ..epistemic.codec import COLLECTIONS
+from ..epistemic.model import Prediction
 from ..epistemic.ports import GraphReader
 from ..epistemic.types import (
     AssumptionType,
@@ -108,98 +111,37 @@ def compute_metrics(graph: GraphReader) -> GraphMetrics:
     Returns:
         GraphMetrics: A complete metrics snapshot.
     """
-    # ── Entity counts ─────────────────────────────────────────────
-    hypothesis_count = len(graph.hypotheses)
-    assumption_count = len(graph.assumptions)
-    analysis_count = len(graph.analyses)
-    objective_count = len(graph.objectives)
-    discovery_count = len(graph.discoveries)
-    dead_end_count = len(graph.dead_ends)
-    parameter_count = len(graph.parameters)
-    independence_group_count = len(graph.independence_groups)
-    pairwise_separation_count = len(graph.pairwise_separations)
-
-    # ── Prediction metrics ────────────────────────────────────────
     predictions = list(graph.predictions.values())
-    total = len(predictions)
-
-    by_status: dict[str, int] = {}
-    by_tier: dict[str, int] = {}
-    tier_a_confirmed = 0
-    tier_a_total = 0
-    confirmed_fits = 0
-    stressed: list[str] = []
-
-    for pred in predictions:
-        status_key = pred.status.value
-        by_status[status_key] = by_status.get(status_key, 0) + 1
-
-        tier_key = pred.tier.value
-        by_tier[tier_key] = by_tier.get(tier_key, 0) + 1
-
-        if pred.tier == ConfidenceTier.FULLY_SPECIFIED:
-            tier_a_total += 1
-            if pred.status == PredictionStatus.CONFIRMED:
-                tier_a_confirmed += 1
-
-        if (pred.status, pred.evidence_kind) == (
-            PredictionStatus.CONFIRMED, EvidenceKind.FIT_CONSISTENCY
-        ):
-            confirmed_fits += 1
-
-        if pred.status == PredictionStatus.STRESSED:
-            stressed.append(str(pred.id))
-
-    pred_metrics = PredictionMetrics(
-        total=total,
-        by_status=by_status,
-        by_tier=by_tier,
-        tier_a_confirmed=tier_a_confirmed,
-        tier_a_total=tier_a_total,
-        confirmed_fits=confirmed_fits,
-        stressed=stressed,
+    tested = {hid for pred in predictions for hid in pred.hypothesis_ids}
+    return GraphMetrics(
+        **{f"{resource}_count": len(getattr(graph, collection))
+           for resource, collection in COLLECTIONS.items() if resource != "prediction"},
+        prediction_metrics=_prediction_metrics(predictions),
+        uncovered_quantitative_hypotheses=[
+            str(hypothesis.id) for hypothesis in graph.hypotheses.values()
+            if hypothesis.category == HypothesisCategory.QUANTITATIVE and hypothesis.id not in tested
+        ],
+        empirical_assumptions_without_consequence=[
+            str(assumption.id) for assumption in graph.assumptions.values()
+            if assumption.type == AssumptionType.EMPIRICAL
+            and not assumption.falsifiable_consequence
+            and assumption.status not in (AssumptionStatus.FALSIFIED, AssumptionStatus.RETIRED)
+        ],
     )
 
-    # ── Coverage gaps ─────────────────────────────────────────────
-    # Quantitative hypotheses with no covering prediction
-    covered_hypotheses: set[object] = set()
-    for pred in predictions:
-        covered_hypotheses.update(pred.hypothesis_ids)
 
-    uncovered_quantitative: list[str] = [
-        str(h.id)
-        for h in graph.hypotheses.values()
-        if h.category == HypothesisCategory.QUANTITATIVE
-        and h.id not in covered_hypotheses
-    ]
-
-    # Empirical assumptions missing a falsifiable consequence
-    empirical_without_consequence: list[str] = [
-        str(a.id)
-        for a in graph.assumptions.values()
-        if a.type == AssumptionType.EMPIRICAL
-        and not a.falsifiable_consequence
-        and a.status != AssumptionStatus.FALSIFIED
-        and a.status != AssumptionStatus.RETIRED
-    ]
-
-    return GraphMetrics(
-        hypothesis_count=hypothesis_count,
-        assumption_count=assumption_count,
-        analysis_count=analysis_count,
-        objective_count=objective_count,
-        discovery_count=discovery_count,
-        dead_end_count=dead_end_count,
-        parameter_count=parameter_count,
-        independence_group_count=independence_group_count,
-        pairwise_separation_count=pairwise_separation_count,
-        observation_count=len(graph.observations),
-        experiment_count=len(graph.experiments),
-        acceptance_count=len(graph.acceptances),
-        review_count=len(graph.reviews),
-        prediction_metrics=pred_metrics,
-        uncovered_quantitative_hypotheses=uncovered_quantitative,
-        empirical_assumptions_without_consequence=empirical_without_consequence,
+def _prediction_metrics(predictions: list[Prediction]) -> PredictionMetrics:
+    """Count predictions by how they stand and how much they claim."""
+    strict = [pred for pred in predictions if pred.tier == ConfidenceTier.FULLY_SPECIFIED]
+    confirmed = [pred for pred in predictions if pred.status == PredictionStatus.CONFIRMED]
+    return PredictionMetrics(
+        total=len(predictions),
+        by_status=dict(Counter(pred.status.value for pred in predictions)),
+        by_tier=dict(Counter(pred.tier.value for pred in predictions)),
+        tier_a_confirmed=sum(pred.status == PredictionStatus.CONFIRMED for pred in strict),
+        tier_a_total=len(strict),
+        confirmed_fits=sum(pred.evidence_kind == EvidenceKind.FIT_CONSISTENCY for pred in confirmed),
+        stressed=[str(pred.id) for pred in predictions if pred.status == PredictionStatus.STRESSED],
     )
 
 

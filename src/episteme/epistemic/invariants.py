@@ -773,17 +773,28 @@ def validate_goal_objective_criteria(graph: GraphReader, only: Scope | None = No
     return findings
 
 
+_REPLACEMENTS = {
+    "hypothesis": ("superseded_by", HypothesisStatus.REVISED),
+    "objective": ("superseded_by", ObjectiveStatus.SUPERSEDED),
+    "prediction": ("supersedes", None),
+}
+"""The field that names what took a record's place, or what it took the place of.
+
+Along with it, the status that calls for one.
+"""
+
+
 @reads(hypothesis=("superseded_by:",), objective=("superseded_by:",), prediction=("supersedes:",))
 def validate_supersession_chains(graph: GraphReader, only: Scope | None = None) -> list[Finding]:
     """Validate supersession provenance chains across hypotheses, predictions, and objectives.
 
-    Checks four properties:
+    Checks five properties:
 
     1. **Dangling superseded_by on Hypothesis** (CRITICAL): If set, the
        referenced hypothesis must exist in the graph.
-    2. **Missing superseded_by on revised/retracted Hypothesis** (WARNING):
-       A REVISED or RETRACTED hypothesis should declare what replaced it to
-       maintain a complete provenance chain.
+    2. **Missing superseded_by on revised Hypothesis** (WARNING): A REVISED
+       hypothesis should declare what replaced it to maintain a complete
+       provenance chain.
     3. **Dangling superseded_by on Objective** (CRITICAL): If set, the
        referenced objective must exist.
     4. **Missing superseded_by on superseded Objective** (WARNING): A
@@ -799,48 +810,21 @@ def validate_supersession_chains(graph: GraphReader, only: Scope | None = None) 
         list[Finding]: All supersession-chain findings found.
     """
     findings: list[Finding] = []
-
-    # Hypotheses
-    for hid, hyp in each(graph, "hypothesis", only):
-        if hyp.superseded_by is not None and hyp.superseded_by not in graph.hypotheses:
-            findings.append(Finding(
-                Severity.CRITICAL,
-                f"hypotheses/{hid}",
-                f"superseded_by references non-existent hypothesis: {hyp.superseded_by}",
-            ))
-        if hyp.status == HypothesisStatus.REVISED and hyp.superseded_by is None:
-            findings.append(Finding(
-                Severity.WARNING,
-                f"hypotheses/{hid}",
-                "REVISED hypothesis has no superseded_by: "
-                "provenance chain is incomplete",
-            ))
-
-    # Objectives
-    for oid, obj in each(graph, "objective", only):
-        if obj.superseded_by is not None and obj.superseded_by not in graph.objectives:
-            findings.append(Finding(
-                Severity.CRITICAL,
-                f"objectives/{oid}",
-                f"superseded_by references non-existent objective: {obj.superseded_by}",
-            ))
-        if obj.status == ObjectiveStatus.SUPERSEDED and obj.superseded_by is None:
-            findings.append(Finding(
-                Severity.WARNING,
-                f"objectives/{oid}",
-                "SUPERSEDED objective has no superseded_by: "
-                "provenance chain is incomplete",
-            ))
-
-    # Predictions
-    for pid, pred in each(graph, "prediction", only):
-        if pred.supersedes is not None and pred.supersedes not in graph.predictions:
-            findings.append(Finding(
-                Severity.CRITICAL,
-                f"predictions/{pid}",
-                f"supersedes references non-existent prediction: {pred.supersedes}",
-            ))
-
+    for resource, (name, replaced) in _REPLACEMENTS.items():
+        registry = getattr(graph, COLLECTIONS[resource])
+        for identifier, entity in each(graph, resource, only):
+            other = getattr(entity, name)
+            source = f"{COLLECTIONS[resource]}/{identifier}"
+            if other is not None and other not in registry:
+                findings.append(Finding(
+                    Severity.CRITICAL, source,
+                    f"{name} references non-existent {resource}: {other}",
+                ))
+            if other is None and entity.status == replaced:
+                findings.append(Finding(
+                    Severity.WARNING, source,
+                    f"{replaced.name} {resource} has no {name}: provenance chain is incomplete",
+                ))
     return findings
 
 
@@ -1445,58 +1429,22 @@ def validate_supersession_cycles(graph: GraphReader, only: Scope | None = None) 
             supersession cycle.
     """
     findings: list[Finding] = []
-
-    # Prediction supersedes chains (forward: new → old)
-    for pid, _ in each(graph, "prediction", only):
-        visited: set[str] = set()
-        current = pid
-        while current is not None:
-            if current in visited:
+    for resource, (name, _) in _REPLACEMENTS.items():
+        registry = getattr(graph, COLLECTIONS[resource])
+        for identifier, entity in each(graph, resource, only):
+            seen = {identifier}
+            current = getattr(entity, name)
+            while current is not None and current not in seen:
+                seen.add(current)
+                following = registry.get(current)
+                current = getattr(following, name) if following is not None else None
+            if current is not None:
                 findings.append(Finding(
                     Severity.CRITICAL,
-                    f"predictions/{pid}",
-                    f"Prediction supersession chain starting at {pid} "
+                    f"{COLLECTIONS[resource]}/{identifier}",
+                    f"{resource.capitalize()} supersession chain starting at {identifier} "
                     f"contains a cycle (reached {current} twice)",
                 ))
-                break
-            visited.add(current)
-            pred = graph.predictions.get(current)
-            current = pred.supersedes if pred is not None else None
-
-    # Hypothesis superseded_by chains (forward: old → new)
-    for hid, _ in each(graph, "hypothesis", only):
-        visited = set()
-        current = hid
-        while current is not None:
-            if current in visited:
-                findings.append(Finding(
-                    Severity.CRITICAL,
-                    f"hypotheses/{hid}",
-                    f"Hypothesis supersession chain starting at {hid} "
-                    f"contains a cycle (reached {current} twice)",
-                ))
-                break
-            visited.add(current)
-            hyp = graph.hypotheses.get(current)
-            current = hyp.superseded_by if hyp is not None else None
-
-    # Objective superseded_by chains (forward: old → new)
-    for oid, _ in each(graph, "objective", only):
-        visited = set()
-        current = oid
-        while current is not None:
-            if current in visited:
-                findings.append(Finding(
-                    Severity.CRITICAL,
-                    f"objectives/{oid}",
-                    f"Objective supersession chain starting at {oid} "
-                    f"contains a cycle (reached {current} twice)",
-                ))
-                break
-            visited.add(current)
-            obj = graph.objectives.get(current)
-            current = obj.superseded_by if obj is not None else None
-
     return findings
 
 

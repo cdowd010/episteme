@@ -12,6 +12,7 @@ It contains no I/O and no business rules.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import MISSING, Field, fields, is_dataclass
 from datetime import date, datetime
 from enum import Enum
@@ -19,7 +20,7 @@ from functools import lru_cache
 import hashlib
 import json
 import types
-from typing import Any, Mapping, Union, get_args, get_origin, get_type_hints
+from typing import Any, Union, get_args, get_origin, get_type_hints
 
 from .model import (
     Acceptance,
@@ -499,81 +500,75 @@ def _coerce_value(value: object, annotation: object) -> object:
         ValueError: If coercion fails (e.g. an invalid enum member
             string).
     """
-    if annotation in (Any, object):
+    if value is None or annotation in (Any, object):
         return value
-
-    if value is None:
-        return None
-
     if hasattr(annotation, "__supertype__"):
-        supertype = annotation.__supertype__
-        return annotation(_coerce_value(value, supertype))
-
+        return annotation(_coerce_value(value, annotation.__supertype__))
     origin = get_origin(annotation)
     if origin in (Union, types.UnionType):
-        non_none_args = [arg for arg in get_args(annotation) if arg is not type(None)]
-        failure: Exception | None = None
-        for arg in non_none_args:
-            try:
-                return _coerce_value(value, arg)
-            except (TypeError, ValueError) as exc:
-                failure = exc
-        raise failure or ValueError(f"Cannot coerce {value!r} to {annotation!r}")
-
-    if origin in (set, frozenset):
-        item_type = get_args(annotation)[0]
+        return _coerce_to_any(value, get_args(annotation))
+    if origin in (set, frozenset, list):
         if not isinstance(value, (list, tuple, set, frozenset)):
             raise TypeError(f"expected a list, got {value!r}")
-        return set(_coerce_value(item, item_type) for item in value)
-
-    if origin is list:
-        item_type = get_args(annotation)[0]
-        if not isinstance(value, (list, tuple, set, frozenset)):
-            raise TypeError(f"expected a list, got {value!r}")
-        return [_coerce_value(item, item_type) for item in value]
-
+        items = (_coerce_value(item, get_args(annotation)[0]) for item in value)
+        return list(items) if origin is list else set(items)
     if origin is dict:
         key_type, value_type = get_args(annotation)
-        if not isinstance(value, Mapping):
-            raise TypeError(f"expected a mapping, got {value!r}")
         return {
-            _coerce_value(key, key_type): _coerce_value(item_value, value_type)
-            for key, item_value in value.items()
+            _coerce_value(key, key_type): _coerce_value(item, value_type)
+            for key, item in _mapping(value).items()
         }
+    if isinstance(annotation, type):
+        return _coerce_to_class(value, annotation)
+    return value
 
-    if annotation is date:
+
+def _coerce_to_any(value: object, annotations: Iterable[object]) -> object:
+    """Coerce a value to the first of several types that takes it."""
+    failure: Exception | None = None
+    for annotation in annotations:
+        if annotation is not type(None):
+            try:
+                return _coerce_value(value, annotation)
+            except (TypeError, ValueError) as exc:
+                failure = exc
+    raise failure or ValueError(f"Cannot coerce {value!r}")
+
+
+def _coerce_to_class(value: object, cls: type) -> object:
+    """Coerce a value to a date, an enum member, a dataclass, or a primitive type."""
+    if cls is date:
         if not isinstance(value, str):
             raise TypeError(f"expected an ISO date (YYYY-MM-DD), got {value!r}")
         # Accepts a full timestamp too, keeping only the day.
         return datetime.fromisoformat(value).date()
-
-    if isinstance(annotation, type) and issubclass(annotation, Enum):
+    if issubclass(cls, Enum):
         try:
-            return annotation(value)
+            return cls(value)
         except ValueError:
-            allowed = ", ".join(repr(member.value) for member in annotation)
+            allowed = ", ".join(repr(member.value) for member in cls)
             raise ValueError(
-                f"{value!r} is not a valid {annotation.__name__} (use one of {allowed})"
+                f"{value!r} is not a valid {cls.__name__} (use one of {allowed})"
             ) from None
-
-    if isinstance(annotation, type) and is_dataclass(annotation):
+    if is_dataclass(cls):
         if isinstance(value, str):
             # Shorthand for the first field. Also how a plain-string
             # adjudication_rationale from an older graph file is read.
-            value = {fields(annotation)[0].name: value}
-        if not isinstance(value, Mapping):
-            raise TypeError(f"expected a mapping, got {value!r}")
-        return _build_dataclass(annotation, value)
+            value = {fields(cls)[0].name: value}
+        return _build_dataclass(cls, _mapping(value))
+    if cls not in (str, int, float, bool) or isinstance(value, cls):
+        return value
+    if cls is str and isinstance(value, (list, dict)):
+        raise TypeError(f"expected text, got {value!r}")
+    if cls is int and isinstance(value, float) and not value.is_integer():
+        raise ValueError(f"expected a whole number, got {value!r}")
+    return cls(value)
 
-    if annotation in (str, int, float, bool):
-        if isinstance(value, annotation):
-            return value
-        if annotation is str and isinstance(value, (list, dict)):
-            raise TypeError(f"expected text, got {value!r}")
-        if annotation is int and isinstance(value, float) and not value.is_integer():
-            raise ValueError(f"expected a whole number, got {value!r}")
-        return annotation(value)
 
+def _mapping(value: object) -> Mapping:
+    """Return a value that has to be a mapping."""
+    if not isinstance(value, Mapping):
+        raise TypeError(f"expected a mapping, got {value!r}")
     return value
 
 
