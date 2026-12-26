@@ -125,6 +125,15 @@ def test_describe_leads_from_overview_to_fields(agent):
         assert overview["resources"][resource]
 
 
+def test_several_kinds_are_described_at_once(agent):
+    both = agent.describe(resource=["hypothesis", "prediction"])["data"]["described"]
+    assert [kind["resource"] for kind in both] == ["hypothesis", "prediction"]
+    assert "stress_criteria" in both[1]["rarely_needed"]
+    [every] = agent.describe(resource=["prediction"], full=True)["data"]["described"]
+    assert "stress_criteria" in every["fields"]
+    assert agent.describe(resource=["prediction", "nope"])["status"] == "error"
+
+
 def test_reads(ran):
     assert ran.get(resource="hypothesis", id="H-1")["data"]["resource"]["statement"] == "h"
     assert ran.list(resource="prediction", filters={"status": "pending"})["data"]["count"] == 1

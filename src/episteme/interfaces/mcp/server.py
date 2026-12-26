@@ -47,7 +47,8 @@ It does not run analyses.
 dropped, open objections, what awaits evidence, a verdict or a review, the \
 problems, and what changed lately. Call `search` to find what is \
 there already.
-- Call `describe` with a resource before writing one, to learn its fields. \
+- Call `describe` with the resources you are going to write, all at once, to \
+learn their fields. \
 Give an `id` that says what it stands for, such as "H-runoff-feeds-algae". \
 Without one, it is made from the text. Never number them.
 - If a reply has `similar` entries, read them. If one says the same, remove \
@@ -182,12 +183,29 @@ class _Tools:
 
     # ── Reading ───────────────────────────────────────────────────
 
-    def describe(self, resource: Resource | None = None) -> dict[str, Any]:
+    def describe(
+        self,
+        resource: Annotated[Resource | list[Resource] | None, Field(
+            description="Kind of entity, or several of them at once"
+        )] = None,
+        full: Annotated[bool, Field(
+            description="Describe the fields as well that are rarely needed"
+        )] = False,
+    ) -> dict[str, Any]:
         """Describe a resource: its fields, allowed values, and status transitions.
 
         Without a resource, say what each resource and each query is for.
         """
-        return self._call(lambda gateway: gateway.describe(resource), needs_project=False)
+        def described(gateway: Gateway) -> GatewayResult:
+            if not isinstance(resource, list):
+                return gateway.describe(resource, full=full)
+            results = [gateway.describe(each, full=full) for each in resource]
+            refused = next((result for result in results if result.status != "ok"), None)
+            return refused or GatewayResult(
+                "ok", False, f"Described {', '.join(resource)}",
+                data={"described": [result.data for result in results]},
+            )
+        return self._call(described, needs_project=False)
 
     def get(self, resource: Resource, id: str) -> dict[str, Any]:
         """Get one entity by ID, with all of its fields."""

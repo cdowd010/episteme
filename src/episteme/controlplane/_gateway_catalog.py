@@ -41,6 +41,8 @@ class ResourceSpec:
             last changed.
         brief: The fields that say what an entity is about, the most telling
             one first. For lists and search results.
+        rare: Fields that few entities need. ``describe`` only names them,
+            unless asked for all.
     """
 
     id_prefix: str
@@ -53,6 +55,7 @@ class ResourceSpec:
     author_path: tuple[str, ...] = ()
     change_stamps: Mapping[str, str] = field(default_factory=dict)
     brief: tuple[str, ...] = ()
+    rare: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -78,7 +81,7 @@ RESOURCE_SPECS: dict[str, ResourceSpec] = {
     "hypothesis": ResourceSpec(
         "H", "hypotheses", "register_hypothesis", "update_hypothesis", "remove_hypothesis",
         "transition_hypothesis", invalidating_statuses=frozenset({"retracted"}),
-        brief=("statement", "status"),
+        brief=("statement", "status"), rare=("parameter_constraints", "tags"),
     ),
     "assumption": ResourceSpec(
         "A", "assumptions", "register_assumption", "update_assumption", "remove_assumption",
@@ -89,6 +92,10 @@ RESOURCE_SPECS: dict[str, ResourceSpec] = {
         "P", "predictions", "register_prediction", "update_prediction", "remove_prediction",
         "transition_prediction", author_path=("adjudication_rationale", "authored_by"),
         brief=("observable", "predicted", "status"),
+        rare=(
+            "measurement_regime", "observed_bound", "specification", "independence_group",
+            "correlation_tags", "stress_criteria", "benchmark_source", "source", "tags",
+        ),
     ),
     "analysis": ResourceSpec(
         "AN", "analyses", "register_analysis", "update_analysis", "remove_analysis",
@@ -98,6 +105,7 @@ RESOURCE_SPECS: dict[str, ResourceSpec] = {
         "OBJ", "objectives", "register_objective", "update_objective", "remove_objective",
         "transition_objective",
         brief=("title", "kind", "status"),
+        rare=("related_dead_ends", "related_observations", "source", "tags"),
     ),
     "discovery": ResourceSpec(
         "D", "discoveries", "register_discovery", "update_discovery", "remove_discovery",
@@ -128,6 +136,7 @@ RESOURCE_SPECS: dict[str, ResourceSpec] = {
         "OBS", "observations", "register_observation", "update_observation", "remove_observation",
         "transition_observation", author_path=("recorded_by",),
         brief=("description", "value", "date", "status"),
+        rare=("systematic_uncertainty", "experiment", "related_assumptions", "tags"),
     ),
     "experiment": ResourceSpec(
         "EXP", "experiments", "register_experiment", "update_experiment", "remove_experiment",

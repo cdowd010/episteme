@@ -8,7 +8,7 @@ import pytest
 
 from episteme.adapters import SchemaPayloadValidator
 from episteme.controlplane.factory import build_gateway
-from episteme.controlplane.gateway import Gateway, Mutation
+from episteme.controlplane.gateway import RESOURCE_SPECS, Gateway, Mutation
 from episteme.epistemic.codec import ENTITY_TYPES
 from episteme.epistemic.evidence import evidence_ref
 from episteme.epistemic.graph import EpistemicGraph
@@ -182,7 +182,6 @@ def test_remove_is_refused_while_depended_on(gw):
 
 
 def test_every_resource_can_be_removed():
-    from episteme.controlplane._gateway_catalog import RESOURCE_SPECS
     assert set(RESOURCE_SPECS) == set(ENTITY_TYPES)
     for spec in RESOURCE_SPECS.values():
         assert callable(getattr(EpistemicGraph, spec.remove_method))
@@ -371,6 +370,16 @@ def test_describe_covers_every_resource_and_query(gw):
     assert gw.describe("theory").status == "error"
 
 
+def test_a_short_description_only_names_what_is_rarely_needed(gw):
+    for resource, spec in RESOURCE_SPECS.items():
+        described = gw.describe(resource, full=False).data
+        rare, kept = described.get("rarely_needed", []), described.get("filled_in_for_you", [])
+        assert set(rare) == set(spec.rare)
+        fields = gw.describe(resource).data["fields"]
+        assert sorted([*described["fields"], *rare, *kept]) == sorted(fields)
+        assert not [name for name in rare if "required" in fields[name]]
+
+
 def test_every_field_is_explained(gw):
     """Agents have nothing but this to go by."""
     def unexplained(fields, path):
@@ -403,7 +412,6 @@ def test_described_choices_are_accepted(gw):
 
 
 def test_statuses_named_in_the_catalog_exist():
-    from episteme.controlplane._gateway_catalog import RESOURCE_SPECS
     from episteme.epistemic.codec import status_enum_type
     for resource, spec in RESOURCE_SPECS.items():
         assert (spec.transition_method is not None) == (status_enum_type(resource) is not None)

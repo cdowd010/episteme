@@ -19,12 +19,13 @@ from ..epistemic.ports import EpistemicGraphPort
 
 _ENOUGH = {
     "hypothesis": 0.2, "assumption": 0.2, "objective": 0.25, "dead_end": 0.25, "discovery": 0.25,
-    "prediction": 0.35,
+    "prediction": 0.9,
 }
 """How much two entries have to have in common to be worth showing, from 0 to 1.
 
 Found by going through records that several agents had made. Predictions of one
-kind of measurement are bound to use the same words.
+kind of measurement are bound to use the same words, so only those that say
+nearly the same are shown.
 """
 
 _STEM = 6

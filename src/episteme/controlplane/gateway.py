@@ -581,11 +581,12 @@ class Gateway:
             data={"result": serialize_value(result)},
         )
 
-    def describe(self, resource: str | None = None) -> GatewayResult:
+    def describe(self, resource: str | None = None, *, full: bool = True) -> GatewayResult:
         """Describe what can be recorded and asked, for discovery by agents.
 
         Args:
             resource: Canonical resource key, or ``None`` for an overview.
+            full: Describe every field, not only those that are often needed.
 
         Returns:
             GatewayResult: For a resource, its fields (type, allowed values,
@@ -601,7 +602,8 @@ class Gateway:
             return self._error_result(exc.args[0])
         required = HAS_TO_SAY.get(resource, ()) if self._agent_rules else ()
         return GatewayResult(
-            "ok", False, f"Described {resource}", data=describe_resource(resource, required)
+            "ok", False, f"Described {resource}",
+            data=describe_resource(resource, required, full=full),
         )
 
     def history(

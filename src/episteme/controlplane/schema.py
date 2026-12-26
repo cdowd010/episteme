@@ -47,26 +47,40 @@ _TRANSITIONS = {
 _ATTRIBUTE = re.compile(r" {4}(\w+): +(.*)")
 
 
-def describe_resource(resource: str, required: Collection[str] = ()) -> dict[str, object]:
+def describe_resource(
+    resource: str, required: Collection[str] = (), *, full: bool = True
+) -> dict[str, object]:
     """Describe one resource type.
 
     Args:
         resource: Canonical resource key.
         required: Fields that have to be given although they have a default.
+        full: Describe every field. Otherwise, those that few entities need, or
+            that cannot be written, are only named.
 
     Returns:
         dict[str, object]: ``summary``, ``fields`` (each with its
             ``description`` and ``type``, and where they apply ``required``,
             ``choices``, ``default``, ``refers_to``, and ``managed_by`` for
             fields that cannot be written), and ``transitions`` if the
-            resource has a lifecycle.
+            resource has a lifecycle. Unless ``full``, also ``rarely_needed``
+            and ``filled_in_for_you``, with the names of the other fields.
     """
     cls = get_entity_class(resource)
+    described = _describe_fields(cls, reference_fields(resource), required)
     description: dict[str, object] = {
         "resource": resource,
         "summary": (getdoc(cls) or "").partition("\n")[0],
-        "fields": _describe_fields(cls, reference_fields(resource), required),
+        "fields": described,
     }
+    if not full:
+        rare = [name for name in described if name in RESOURCE_SPECS[resource].rare]
+        kept = [name for name, info in described.items() if "managed_by" in info]
+        for title, names in (("rarely_needed", rare), ("filled_in_for_you", kept)):
+            for name in names:
+                del described[name]
+            if names:
+                description[title] = names
     if resource in _TRANSITIONS:
         description["transitions"] = {
             status.value: sorted(target.value for target in targets)
