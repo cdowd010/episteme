@@ -9,7 +9,6 @@ import pytest
 
 import episteme as ep
 from episteme.adapters import CsvExporter, DirectorySink, JsonExporter, JsonRepository
-from episteme.controlplane.export import export
 from episteme.epistemic.codec import ENTITY_TYPES
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.ports import Artifact
@@ -56,7 +55,7 @@ def test_csv_values():
 def test_json_export_can_be_loaded_as_a_project(base_graph, tmp_path):
     base_graph.version = 7
     sink = DirectorySink(tmp_path)
-    export(base_graph, JsonExporter(), sink)
+    sink.emit(JsonExporter().export(base_graph))
     assert sink.written == [tmp_path / "graph.json"]
     loaded = JsonRepository(tmp_path / "graph.json").load()
     assert loaded.version == 7

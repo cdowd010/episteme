@@ -12,7 +12,7 @@ import sys
 REPORT = """
 import episteme as ep
 from episteme.adapters import CsvExporter, JsonExporter
-from episteme.controlplane.render import compute_fingerprint
+from episteme.adapters.pages import compute_fingerprint
 from episteme.controlplane.validate import ProjectValidator
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.views.markdown import MarkdownRenderer

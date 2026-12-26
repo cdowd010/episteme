@@ -41,7 +41,7 @@ class _Block:
 
 
 class MarkdownProseSync:
-    """``ProseSync`` for managed blocks in Markdown files.
+    """Keeps managed blocks in Markdown files up to date.
 
     Marks inside a code fence are left alone, so that a document can explain
     how they work.

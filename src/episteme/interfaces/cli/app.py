@@ -31,12 +31,10 @@ from rich.text import Text
 
 from ... import __version__
 from ...adapters import CsvExporter, DirectorySink, JsonExporter, MarkdownProseSync
+from ...adapters.pages import render_all
 from ...client import EpistemeClient, EpistemeClientError, Workspace, connect
 from ...config import build_context, prose_files, validate_workspace
-from ...controlplane.export import export as export_graph
 from ...controlplane.gateway import RESOURCE_SPECS, GatewayResult
-from ...controlplane.prose import sync_prose, verify_prose_sync
-from ...controlplane.render import render_all
 from ...controlplane.validate import ProjectValidator
 from ...epistemic.codec import COLLECTIONS, reference_fields, serialize_value
 from ...epistemic.criteria import describe_predicted
@@ -746,7 +744,7 @@ def export(directory: Path, format_: str, workspace: Path, as_json: bool) -> Non
     sink = DirectorySink(directory)
     with _session(workspace) as client:
         exporter = CsvExporter() if format_ == "csv" else JsonExporter()
-        export_graph(client.gateway.graph, exporter, sink)
+        sink.emit(exporter.export(client.gateway.graph))
     if as_json:
         _print_json({"files": [str(path) for path in sink.written]})
     else:
@@ -773,9 +771,9 @@ def prose(check: bool, workspace: Path, as_json: bool) -> None:
         syncer = MarkdownProseSync(files, render_block, root=context.workspace)
         graph = client.gateway.graph
         if not check:
-            updated = sync_prose(graph, syncer)
+            updated = syncer.sync(graph)
         else:
-            findings = verify_prose_sync(graph, syncer)
+            findings = syncer.verify(graph)
     if not check:
         _print_changes(as_json, updated, "Updated", "All blocks are up to date")
         return

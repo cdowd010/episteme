@@ -14,7 +14,7 @@ from ..epistemic.ports import Artifact, GraphReader
 
 
 class JsonExporter:
-    """``GraphExporter`` producing one JSON file, in the format the graph is stored in."""
+    """Exports the graph as one JSON file, in the format it is stored in."""
 
     def export(self, graph: GraphReader) -> Iterator[Artifact]:
         """Yield the graph as one artifact, ``graph.json``.
@@ -25,11 +25,11 @@ class JsonExporter:
         Yields:
             Artifact: The whole graph.
         """
-        yield Artifact("graph.json", graph_to_dict(graph, graph.version), "application/json")
+        yield Artifact("graph.json", graph_to_dict(graph, graph.version))
 
 
 class CsvExporter:
-    """``GraphExporter`` producing one CSV table per kind of entity.
+    """Exports the graph as one CSV table per kind of entity.
 
     For spreadsheets and data frames. Every table has a header row, also when
     there is nothing in it. Sets of IDs and tags are separated by ``"; "``,
@@ -52,11 +52,11 @@ class CsvExporter:
             writer.writerow(names)
             for _, entity in sorted(getattr(graph, collection).items()):
                 writer.writerow([_cell(getattr(entity, name)) for name in names])
-            yield Artifact(f"{collection}.csv", buffer.getvalue(), "text/csv")
+            yield Artifact(f"{collection}.csv", buffer.getvalue())
 
 
 class DirectorySink:
-    """``ArtifactSink`` that writes each artifact to a file.
+    """Writes each artifact to a file.
 
     Args:
         directory: Where the files go. Created if needed. Files of the same

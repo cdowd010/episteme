@@ -50,8 +50,8 @@ These are execution constraints. Work that violates them should be rejected.
 - [x] `ports.py` -- Protocol re-exports
 - [x] `_ports_graph.py` -- GraphReader, EpistemicGraphPort
 - [x] `_ports_storage.py` -- GraphRepository, RepositoryTransaction, SnapshotStore
-- [x] `_ports_services.py` -- GraphValidator, ChangeValidator, ProseSync, TransactionLog, PayloadValidator
-- [x] `_ports_artifacts.py` -- Artifact, ArtifactSink, GraphExporter, GraphRenderer
+- [x] `_ports_services.py` -- GraphValidator, ChangeValidator, TransactionLog, PayloadValidator, FileVersions
+- [x] `_ports_artifacts.py` -- Artifact, GraphRenderer
 
 ### Tests (Milestone 1)
 
@@ -245,15 +245,15 @@ kernel and architecture already support this; these are additive extensions.
 > requires: Views, Adapters, CLI
 
 - [x] `views/markdown.py` -- `MarkdownRenderer` (six pages) and `render_block` (one piece); pure, and the same graph always gives the same text
-- [x] `controlplane/render.py` -- `render_all()` writes only what differs, and restores pages that were edited or deleted
-- [x] `controlplane/export.py`, `adapters/exporters.py` -- `CsvExporter`, `JsonExporter`, `DirectorySink`
-- [x] `controlplane/prose.py`, `adapters/prose.py` -- managed blocks in handwritten Markdown; a problem in any document leaves all of them unchanged
+- [x] `adapters/pages.py` -- `render_all()` writes only what differs, and restores pages that were edited or deleted
+- [x] `adapters/exporters.py` -- `CsvExporter`, `JsonExporter`, `DirectorySink`
+- [x] `adapters/prose.py` -- managed blocks in handwritten Markdown; a problem in any document leaves all of them unchanged
 - [x] `prose` setting in `episteme.toml`
 - [x] CLI: `episteme render`, `episteme export`, `episteme prose [--check]`
 
 ### Tests (Milestone 10)
 
-- [x] `tests/views/test_markdown.py`, `tests/controlplane/test_render.py`
+- [x] `tests/views/test_markdown.py`, `tests/adapters/test_pages.py`
 - [x] `tests/adapters/test_exporters.py`, `tests/adapters/test_prose.py`
 - [x] `tests/interfaces/test_cli.py`, `tests/test_config.py`
 

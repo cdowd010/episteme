@@ -55,47 +55,6 @@ class ChangeValidator(GraphValidator, Protocol):
         ...
 
 
-class ProseSync(Protocol):
-    """Update managed-prose blocks derived from canonical epistemic state.
-
-    Implementations know which prose blocks exist (e.g. generated
-    markdown sections in the repository) and how to write them. The
-    control-plane functions in ``prose.py`` depend on this protocol so
-    that filesystem I/O stays out of the control plane.
-    """
-
-    def sync(
-        self,
-        graph: GraphReader,
-        *,
-        dry_run: bool = False,
-    ) -> dict[str, object]:
-        """Update managed prose blocks to match canonical state.
-
-        Args:
-            graph: The epistemic graph to derive prose from.
-            dry_run: When ``True``, compute changes but do not write
-                anything to disk.
-
-        Returns:
-            dict[str, object]: A summary of which blocks were (or would
-                be) updated, keyed by block name.
-        """
-        ...
-
-    def verify(self, graph: GraphReader) -> list[Finding]:
-        """Report prose blocks that have drifted from canonical state.
-
-        Args:
-            graph: The epistemic graph to check against.
-
-        Returns:
-            list[Finding]: One finding per block whose on-disk content
-                differs from what the graph would generate.
-        """
-        ...
-
-
 class TransactionLog(Protocol):
     """Append-only provenance log for gateway mutations.
 
@@ -209,6 +168,6 @@ class PayloadValidator(Protocol):
 
 
 __all__ = [
-    "ChangeValidator", "FileVersions", "GraphValidator", "PayloadValidator", "ProseSync",
+    "ChangeValidator", "FileVersions", "GraphValidator", "PayloadValidator",
     "TransactionLog",
 ]

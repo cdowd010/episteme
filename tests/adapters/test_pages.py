@@ -4,8 +4,8 @@ from __future__ import annotations
 import pytest
 
 import episteme as ep
-from episteme.controlplane import render
-from episteme.controlplane.render import compute_fingerprint, render_all
+from episteme.adapters import pages
+from episteme.adapters.pages import compute_fingerprint, render_all
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.ports import Artifact
 
@@ -73,7 +73,7 @@ def test_the_cache_does_not_vouch_for_another_folder(run):
 
 def test_a_new_version_renders_again(run, monkeypatch):
     run()
-    monkeypatch.setattr(render, "__version__", "99")
+    monkeypatch.setattr(pages, "__version__", "99")
     run()
     assert run.renderer.calls == 2
 

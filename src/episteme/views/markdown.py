@@ -435,7 +435,7 @@ def _page(name: str, title: str, sections: Mapping[str, str]) -> Artifact:
             parts += [f"## {heading}", body] if heading else [body]
     if len(parts) == 2:
         parts.append("Nothing recorded yet.")
-    return Artifact(name, "\n\n".join(parts) + "\n", media_type="text/markdown")
+    return Artifact(name, "\n\n".join(parts) + "\n")
 
 
 __all__ = ["MarkdownRenderer", "render_block"]

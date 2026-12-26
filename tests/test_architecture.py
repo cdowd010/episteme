@@ -102,12 +102,16 @@ def test_no_module_needs_itself_to_load() -> None:
 ])
 def test_only_adapters_and_what_uses_them_reach_the_outside(name: str, path: Path) -> None:
     reached = {module.partition(".")[0] for module in imports(name, path)} & OUTSIDE
-    if part(name) == "controlplane":
-        reached -= {"pathlib"}      # PurePosixPath takes a path apart, and opens nothing
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    from_pathlib = {
+        alias.name for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "pathlib" for alias in node.names
+    }
+    if from_pathlib == {"PurePosixPath"}:
+        reached -= {"pathlib"}      # it takes a path apart, and opens nothing
     assert not reached
     calls = {
-        ast.unparse(node.func) for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-        if isinstance(node, ast.Call)
+        ast.unparse(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)
     }
     assert not calls & {"open", "print", "input"}
     if part(name) == "epistemic":

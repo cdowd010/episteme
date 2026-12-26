@@ -1,13 +1,8 @@
-"""Generated view surfaces with incremental SHA-256 caching.
+"""Pages that people read, as files.
 
-Orchestrates the rendering of an epistemic graph into human-readable files
-(markdown tables, summary views, etc.). Does nothing if neither the graph nor
-the files have changed since the last run.
-
-This module performs I/O (cache reads/writes, file output) and therefore
-lives in the control plane rather than the read-only views layer.
-
-Does NOT mutate the epistemic graph.
+A ``GraphRenderer`` says what is on them. They are written here, and only if
+they differ. If neither the graph nor the files have changed since the last
+time, nothing is rendered at all.
 """
 from __future__ import annotations
 
