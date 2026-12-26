@@ -164,9 +164,8 @@ def test_open_objections_say_who_objects_to_what_and_who_has_to_answer():
     assert "2 open objections" in summary.headline
     findings = [f for f in ben.validate() if f.severity == Severity.WARNING]
     assert any(" objects " in f.message for f in findings)
-    assert any("awaits review" in f.message for f in findings)
     shown = sections(brief(ben.gateway.graph, findings))["Problems"].lines
-    assert shown and not any("objects" in line.text or "awaits" in line.text for line in shown)
+    assert shown and not any("objects" in line.text for line in shown)
     ben.withdraw_review("R-H-1")
     assert "1 open objection." in brief(ben.gateway.graph).headline
 

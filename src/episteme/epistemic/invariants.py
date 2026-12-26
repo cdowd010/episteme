@@ -44,7 +44,7 @@ from .codec import COLLECTIONS
 from .ports import EpistemicGraphPort
 from . import links
 from .links import CONDITIONED, RESTING_ON
-from .reviews import TARGETS, awaiting_review, decided_alone, objections
+from .reviews import TARGETS, objections
 from .scope import Check, Scope, affected, changed, each, reads
 
 _GROUPED = "~hypothesis_ids"
@@ -322,9 +322,10 @@ def validate_untested_assumptions(graph: EpistemicGraphPort, only: Scope | None 
 
     One finding per assumption, for the most serious of these reasons:
 
-    - It is LOAD_BEARING, a single point of failure. CRITICAL once an active
-      prediction rests on it. Before that it is a WARNING: an assumption has
-      to be registered before anything can test it.
+    - It is LOAD_BEARING, a single point of failure. WARNING, and not more:
+      if it blocked, calling the assumption less important than it is would
+      be the way out. Conclusions that rest on it say so instead (see
+      ``evidence.on_trust``).
     - Its criticality is HIGH. WARNING.
     - It has a ``falsifiable_consequence``, so it could be tested. WARNING.
     - Predictions rest on it, if only by way of their hypotheses. INFO.
@@ -361,14 +362,10 @@ def validate_untested_assumptions(graph: EpistemicGraphPort, only: Scope | None 
         if assumption.status == AssumptionStatus.RETIRED and not actively:
             continue
         if assumption.criticality == Criticality.LOAD_BEARING:
-            severity, message = (
-                Severity.CRITICAL,
-                "Nothing tests this LOAD_BEARING assumption, and active predictions rest on it: "
-                "register a prediction that has it in tests_assumptions",
-            ) if actively else (
-                Severity.WARNING,
-                "Nothing tests this LOAD_BEARING assumption yet: "
-                "it needs a test before predictions can rest on it",
+            severity, message = Severity.WARNING, (
+                "Nothing tests this LOAD_BEARING assumption"
+                + (", and active predictions rest on it" if actively else "")
+                + ": register a prediction that has it in tests_assumptions"
             )
         elif assumption.criticality == Criticality.HIGH:
             severity, message = Severity.WARNING, "Nothing tests this assumption of HIGH criticality"
@@ -389,12 +386,11 @@ def validate_retracted_hypothesis_citations(graph: EpistemicGraphPort, only: Sco
     """Flag predictions or hypotheses that still cite a retracted hypothesis.
 
     Retracted hypotheses are invalidated assertions that should not be relied
-    upon. Predictions that are open (PENDING, NOT_YET_TESTABLE) or CONFIRMED,
-    and active hypotheses (ACTIVE, REVISED, DEFERRED), citing a retracted
-    hypothesis are CRITICAL. They need remediation. Predictions that lend it no
-    support (REFUTED, STRESSED, INCONCLUSIVE, SUPERSEDED) and terminal
-    hypotheses (RETRACTED) are downgraded to INFO: they are part of the record
-    of how it fell, and nothing has to be done about them.
+    upon. Predictions that are open (PENDING, NOT_YET_TESTABLE), and active
+    hypotheses (ACTIVE, REVISED, DEFERRED), citing a retracted hypothesis are
+    CRITICAL. They need remediation. Predictions that are decided or
+    SUPERSEDED and terminal hypotheses (RETRACTED) are INFO: what was observed
+    stays true, and nothing has to be done about them.
 
     Args:
         graph: The epistemic graph to validate.
@@ -405,10 +401,7 @@ def validate_retracted_hypothesis_citations(graph: EpistemicGraphPort, only: Sco
             hypothesis to a retracted hypothesis.
     """
     findings: list[Finding] = []
-    unsupportive = {
-        PredictionStatus.REFUTED, PredictionStatus.STRESSED, PredictionStatus.INCONCLUSIVE,
-        PredictionStatus.SUPERSEDED,
-    }
+    closed = {*ADJUDICATED, PredictionStatus.SUPERSEDED}
     terminal_hyp_statuses = {HypothesisStatus.RETRACTED}
 
     # One finding per link, so that repairing links one at a time removes
@@ -416,7 +409,7 @@ def validate_retracted_hypothesis_citations(graph: EpistemicGraphPort, only: Sco
     for pid, pred in each(graph, "prediction", only):
         for cited in sorted(_retracted(graph, pred.hypothesis_ids)):
             severity = (
-                Severity.INFO if pred.status in unsupportive
+                Severity.INFO if pred.status in closed
                 else Severity.CRITICAL
             )
             findings.append(Finding(
@@ -1288,41 +1281,6 @@ def validate_adjudication_rationale(graph: EpistemicGraphPort, only: Scope | Non
     return findings
 
 
-@reads(prediction=("observations", "~prediction"))
-def validate_independence_of_adjudication(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Finding]:
-    """Flag verdicts that nobody but whoever decided them has looked at.
-
-    Self-attestation is weaker than an independent reading of the same
-    evidence. This surfaces the pattern without blocking it, until someone
-    else reviews the verdict (see ``reviews.awaiting_review``).
-
-    Severity: WARNING if whoever decided it also recorded all of the evidence
-    it cites, INFO if others did.
-
-    Args:
-        graph: The epistemic graph to validate.
-        only: Only these records, or ``None`` for all of them (see ``scope.each``).
-
-    Returns:
-        list[Finding]: One per such verdict. The message is the same for all
-            verdicts by one party, so that they can be listed together.
-    """
-    findings: list[Finding] = []
-    for pid, pred in each(graph, "prediction", only):
-        author = awaiting_review(graph, pred)
-        if author is None:
-            continue
-        alone = decided_alone(graph, pred)
-        findings.append(Finding(
-            Severity.WARNING if alone else Severity.INFO,
-            f"predictions/{pid}",
-            f"Decided by {author!r}, who also recorded all of the evidence: "
-            f"awaits review by someone else" if alone else
-            f"Decided by {author!r}: awaits review by someone else",
-        ))
-    return findings
-
-
 @reads(
     prediction=("~prediction",), hypothesis=("~hypothesis",), assumption=("~assumption",),
 )
@@ -1758,7 +1716,6 @@ VALIDATORS = (
     validate_disconnected_dead_ends,
     validate_experiment_coverage,
     validate_replicate_coherence,
-    validate_independence_of_adjudication,
     validate_open_objections,
     validate_stale_analyses,
     *_invariants_adjudication.VALIDATORS,

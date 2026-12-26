@@ -446,8 +446,9 @@ Made in the December 2026 review, and since carried over to the architecture boo
   all the same, and stay until they are resolved.
 - **Only CRITICAL findings that a change introduces can block it.** Before, a single
   existing one froze the graph, including against the change that would have fixed it.
-- **An untested load-bearing assumption is a WARNING until an active prediction rests
-  on it**, and CRITICAL from then on. Otherwise it could not be registered at all.
+- **An untested load-bearing assumption is a WARNING**, and is named with every
+  conclusion that rests on it. Until 0.5 it was CRITICAL once a prediction rested on it,
+  which taught agents to call it less important than it was.
 - **`set` follows the lifecycle tables**, like `transition`. It used to be a way around them.
 - **Unknown fields are errors**, not silently dropped.
 - **The transaction log is written on save**, so it holds no changes that were

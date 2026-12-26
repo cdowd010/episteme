@@ -651,13 +651,13 @@ agent.set("prediction", "P-001", {
     "observed_uncertainty":   0.002,
     "adjudication_rationale": {"text": "Above 0.03 on every seed", "evidence_refs": ["OBS-001"]},
 })
-# → ok | WARNING: Decided by 'bot-1', who also recorded all of the evidence:
-# awaits review by someone else
+# → ok | Updated prediction 'P-001'; if what failed is not the hypothesis but the derivation
+# or the test, say so with `fault` in the adjudication_rationale; it awaits review by someone else
 # WARNING: refuted prediction, but everything it follows from is still upheld (H-001):
 # retract or revise a hypothesis, or question an assumption
 ```
 
-The second warning stays until the refutation has consequences: H-001 revised or retracted, or a dead end recorded (see 2.2).
+The warning stays until the refutation has consequences: H-001 revised or retracted, or a reason why the fault lies elsewhere (see 2.2).
 
 **A colleague reviews it.** Anyone but whoever decided the verdict or recorded its evidence can, and an agent has to say why:
 

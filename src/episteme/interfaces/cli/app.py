@@ -485,6 +485,8 @@ def _print_verdict_for_review(console: Console, item: Verdict) -> None:
         )))
     for identifier, statement in item.hypotheses:
         rows.append(("follows from", f"{identifier}  {statement}"))
+    for identifier, statement in item.on_trust:
+        rows.append(("untested", f"{identifier}  {statement} (everything hangs on it)"))
     for made in item.reviews:
         rows.append((
             "agrees" if made.agrees else "objects",

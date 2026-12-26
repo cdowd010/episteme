@@ -12,6 +12,7 @@ from ..epistemic.criteria import Outcome, describe_predicted, outcome
 from ..epistemic.evidence import (
     ADJUDICATED,
     cited_ids,
+    on_trust,
 )
 from ..epistemic.model import Prediction, Review
 from ..epistemic.overview import overview_of
@@ -58,6 +59,8 @@ class Verdict:
             prediction follows from: ``derivation`` or ``test``.
         evidence: The observations on the prediction.
         hypotheses: ID and statement of each hypothesis it follows from.
+        on_trust: The same of each assumption that everything hangs on, and
+            that nothing tests.
         reviews: What others made of it: reviews of this verdict, and
             objections that are still open.
     """
@@ -73,6 +76,7 @@ class Verdict:
     fault: str | None = None
     evidence: list[EvidenceLine] = field(default_factory=list)
     hypotheses: list[tuple[str, str]] = field(default_factory=list)
+    on_trust: list[tuple[str, str]] = field(default_factory=list)
     reviews: list[Review] = field(default_factory=list)
 
 
@@ -152,6 +156,11 @@ def lay_out(graph: EpistemicGraphPort, prediction: Prediction) -> Verdict:
         hypotheses=[
             (hid, graph.hypotheses[hid].statement)
             for hid in sorted(prediction.hypothesis_ids) if hid in graph.hypotheses
+        ],
+        on_trust=[
+            (aid, assumption.statement)
+            for aid in sorted(graph.prediction_implicit_assumptions(prediction.id))
+            if (assumption := graph.assumptions.get(aid)) is not None and on_trust(assumption)
         ],
         reviews=[
             review for review in reviews_of(graph, "prediction", prediction.id)

@@ -10,10 +10,9 @@ from episteme.epistemic.evidence import prediction_terms
 from episteme.epistemic.model import EarlierReview
 from episteme.epistemic.overview import overview_of
 from episteme.epistemic.reviews import awaiting_review, counts, verdict_hash
-from episteme.epistemic.types import PredictionStatus, Severity
+from episteme.epistemic.types import PredictionStatus
 from episteme.views.review import format_verdict, lay_out, review_queue
 
-AWAITS = "awaits review by someone else"
 DAY = "2026-12-01"
 
 
@@ -38,8 +37,13 @@ def decided(tmp_path):
     return tmp_path
 
 
-def messages(client):
-    return [f.message for f in client.validate()]
+def waiting(client):
+    """The verdicts that await review, first those by whoever recorded all of the evidence."""
+    return [(note.about, note.rank) for note in overview_of(client.gateway.graph).first("awaiting_review")]
+
+
+def objects(client):
+    return [f.message for f in client.validate() if "objects" in f.message]
 
 
 def prediction(client):
@@ -55,27 +59,24 @@ def reviews(client):
 
 def test_a_verdict_decided_alone_waits_for_someone_else(decided):
     client = connect(decided)
-    assert f"Decided by 'ana', who also recorded all of the evidence: {AWAITS}" in messages(client)
+    assert waiting(client) == [("P-1", 0)]
     assert awaiting_review(client.gateway.graph, prediction(client)) == "ana"
 
 
 def test_a_verdict_on_evidence_by_others_waits_too_but_less_urgently(decided):
     with connect(decided, "ben") as ben:
         ben.register_observation("O-2", "ECE, rerun", 0.022, DAY, predictions=["P-1"])
-        [finding] = [f for f in ben.validate() if AWAITS in f.message]
-        assert finding.severity == Severity.WARNING         # the verdict does not rest on it
+        assert waiting(ben) == [("P-1", 0)]         # the verdict does not rest on it
     with connect(decided, "ana") as ana:
         ana.set_prediction("P-1", adjudication_rationale={"text": "t", "evidence_refs": ["O-1", "O-2"]})
-        [finding] = [f for f in ana.validate() if AWAITS in f.message]
-        assert (finding.severity, finding.message) == (Severity.INFO, f"Decided by 'ana': {AWAITS}")
-        assert overview_of(ana.gateway.graph).count("awaiting_review") == 1
+        assert waiting(ana) == [("P-1", 1)]
 
 
 def test_a_verdict_that_leaves_the_question_open_needs_no_review(decided):
     with connect(decided, "ana") as ana:
         ana.set_prediction("P-1", status="inconclusive", adjudication_rationale={
             "text": "one seed failed", "evidence_refs": ["O-1"]})
-        assert not any(AWAITS in m for m in messages(ana))
+        assert not waiting(ana)
 
 
 def test_work_done_without_names_is_not_held_up(tmp_path):
@@ -102,7 +103,7 @@ def test_a_colleague_who_agrees_settles_it(decided):
         assert (review.id, review.prediction) == ("R-P-1", "P-1")
         assert (review.by, review.agrees, review.note) == ("ben", True, None)
         assert (review.verdict, review.verdict_status) == (verdict_hash(prediction(ben)), "confirmed")
-        assert not any(AWAITS in m for m in messages(ben))
+        assert not waiting(ben)
 
 
 def test_every_review_is_kept(decided):
@@ -111,7 +112,7 @@ def test_every_review_is_kept(decided):
     with connect(decided, "cy") as cy:
         cy.review("P-1", agree=True, note="So what")
         assert {(r.by, r.agrees) for r in reviews(cy)} == {("ben", False), ("cy", True)}
-        assert any("ben objects" in m for m in messages(cy))
+        assert objects(cy) == ["ben objects (R-P-1): One seed is an outlier"]
 
 
 def test_a_reviewer_who_changes_their_mind_gives_another_review(decided):
@@ -121,7 +122,7 @@ def test_a_reviewer_who_changes_their_mind_gives_another_review(decided):
         assert first.id == second.id
         [review] = reviews(ben)
         assert (review.agrees, review.note) == (True, "It is not")
-        assert not any("objects" in m for m in messages(ben))
+        assert not objects(ben)
 
 
 # ── Objections ────────────────────────────────────────────────────
@@ -135,14 +136,10 @@ def disputed(decided):
     return decided
 
 
-def objects(client):
-    return [m for m in messages(client) if "objects" in m]
-
-
 def test_an_objection_outlives_another_wording_of_the_reason(disputed):
     client = connect(disputed)
     assert objects(client) == ["ben objects (R-P-1): One seed is an outlier"]
-    assert not any(AWAITS in m for m in messages(client))
+    assert not waiting(client)
     with connect(disputed, "ana") as ana:
         ana.set_prediction("P-1", adjudication_rationale={
             "text": "Below 0.03 on every seed, the outlier included", "evidence_refs": ["O-1"],
@@ -167,7 +164,7 @@ def test_an_objection_is_settled_by_whoever_raised_it(disputed):
     with connect(disputed, "ben") as ben:
         assert ben.withdraw_review("R-P-1").status == "ok"
         assert not objects(ben)
-        assert any(AWAITS in m for m in messages(ben))
+        assert waiting(ben)
         ben.review("P-1", agree=False, note="On second thought")
         assert {(r.id == "R-P-1", r.status.value) for r in reviews(ben)} == \
             {(True, "withdrawn"), (False, "standing")}
@@ -305,7 +302,7 @@ def test_a_review_lapses_when_the_verdict_changes_but_not_for_a_note(decided):
         assert counts(prediction(ana), review)
         ana.set_prediction("P-1", observed=0.0205)
         assert not counts(prediction(ana), review)
-        assert any(AWAITS in m for m in messages(ana))
+        assert waiting(ana)
 
 
 def test_a_review_cannot_be_set_directly(decided):
@@ -338,8 +335,8 @@ def test_reviews_that_version_0_3_kept_with_the_prediction_still_count(decided):
         held.review = EarlierReview("ben", agrees, held.created, then, "looked")
         graph.predictions["P-1"] = held
         assert entity_to_dict(held)["review"]["by"] == "ben"
-        found = [m for f in ep.epistemic.invariants.validate_all(graph) if (m := f.message)]
-        assert any(AWAITS in m for m in found) is waits
+        found = [f.message for f in ep.epistemic.invariants.validate_all(graph)]
+        assert (awaiting_review(graph, held) == "ana") is waits
         assert ("ben objects: looked" in found) is not agrees
 
 

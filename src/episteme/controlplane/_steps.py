@@ -32,7 +32,7 @@ from ..epistemic.links import outgoing
 from ..epistemic.model import Prediction, Review
 from ..epistemic.naming import new_id
 from ..epistemic.ports import EpistemicGraphPort, FileVersions, PayloadValidator
-from ..epistemic.reviews import TARGETS, parties, reviews_of
+from ..epistemic.reviews import TARGETS, awaiting_review, parties, reviews_of
 from ..epistemic.types import MeasurementRegime, PredictionStatus, Severity
 
 _NO_FIELD = object()
@@ -230,9 +230,10 @@ class Stepper:
                 f"other entities refer to it. Register a new one instead"
             )
         current = entity_to_dict(entity)
-        note = None
+        notes: list[str | None] = []
         if resource == "prediction":
-            changes, note = _read_prediction(changes, current)
+            changes, read = _read_prediction(changes, current)
+            notes.append(read)
             mutation = replace(mutation, payload=changes)
         self._require_valid_payload(resource, changes, partial=True)
 
@@ -251,19 +252,20 @@ class Stepper:
                 mutation = replace(mutation, payload=changes)
                 updated = self._build(resource, {**current, **changes})
                 taken = describe_predicted(updated.observed, updated.observed_uncertainty)
-                note = "; ".join(filter(None, (note, f"took observed {taken} from the evidence")))
-        if resource == "prediction" and entity.status != updated.status == PredictionStatus.REFUTED:
-            note = "; ".join(filter(None, (note, *_after_refuting(graph, updated))))
+                notes.append(f"took observed {taken} from the evidence")
         self._stamp_author(updated, spec, changes, registering=False)
         if resource == "review" and changes.get("reply") != current["reply"] and "reply" in changes:
             updated.replied_by = self._agent_id if changes["reply"] else None
+        after = getattr(graph, spec.update_method)(updated)
+        if resource == "prediction" and entity.status != updated.status:
+            notes.extend(_after_deciding(after, updated))
         return self._made_step(
-            graph, mutation, getattr(graph, spec.update_method)(updated),
+            graph, mutation, after,
             operation=f"update_{resource}",
             identifier=identifier,
             message=f"Updated {resource} {identifier!r}",
             before={name: current[name] for name in changes},
-            note=note,
+            note="; ".join(filter(None, notes)) or None,
         )
 
     def _step_transition(
@@ -596,20 +598,28 @@ def _observed_in(graph: EpistemicGraphPort, prediction: Prediction) -> dict[str,
     }
 
 
-def _after_refuting(graph: EpistemicGraphPort, prediction: Prediction) -> list[str]:
-    """Say what a refutation asks for: quote what its hypotheses said would refute them."""
-    found = (graph.hypotheses.get(hid) for hid in sorted(prediction.hypothesis_ids))
-    quoted = [
-        f"{hypothesis.id} said this would refute it: {hypothesis.refutation_criteria!r}"
-        for hypothesis in found if hypothesis is not None and hypothesis.refutation_criteria
-    ]
-    rationale = prediction.adjudication_rationale
-    if prediction.hypothesis_ids and not (rationale and rationale.fault):
-        quoted.append(
-            "if what failed is not the hypothesis but the derivation or the test, say so with "
-            "`fault` in the adjudication_rationale"
-        )
-    return quoted
+def _after_deciding(graph: EpistemicGraphPort, prediction: Prediction) -> list[str]:
+    """Say what a verdict asks for.
+
+    That is a review by someone else and, if it is a refutation, a look at
+    what its hypotheses said would refute them.
+    """
+    asked = []
+    if prediction.status == PredictionStatus.REFUTED and prediction.hypothesis_ids:
+        found = (graph.hypotheses.get(hid) for hid in sorted(prediction.hypothesis_ids))
+        asked += [
+            f"{hypothesis.id} said this would refute it: {hypothesis.refutation_criteria!r}"
+            for hypothesis in found if hypothesis is not None and hypothesis.refutation_criteria
+        ]
+        rationale = prediction.adjudication_rationale
+        if not (rationale and rationale.fault):
+            asked.append(
+                "if what failed is not the hypothesis but the derivation or the test, say so with "
+                "`fault` in the adjudication_rationale"
+            )
+    if awaiting_review(graph, prediction) is not None:
+        asked.append("it awaits review by someone else")
+    return asked
 
 
 def _without_acceptances(

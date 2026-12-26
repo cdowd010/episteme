@@ -123,15 +123,17 @@ def test_recorded_result_is_independent_of_the_callers_object():
 # ── Findings that decide what may be recorded ─────────────────────
 
 
-def test_untested_load_bearing_assumption_is_critical_only_once_relied_on():
+def test_an_untested_load_bearing_assumption_warns_and_never_blocks():
     graph = EpistemicGraph().register_assumption(
         Assumption("A-1", "x", AssumptionType.EMPIRICAL, criticality=Criticality.LOAD_BEARING)
     )
     graph = graph.register_hypothesis(Hypothesis("H-1", "x", assumptions={"A-1"}))
-    assert [f.severity for f in validate_untested_assumptions(graph)] == [Severity.WARNING]
+    [idle] = validate_untested_assumptions(graph)
+    assert idle.severity == Severity.WARNING and "rest on it" not in idle.message
 
     relying = graph.register_prediction(Prediction("P-1", "y", 1, hypothesis_ids={"H-1"}))
-    assert [f.severity for f in validate_untested_assumptions(relying)] == [Severity.CRITICAL]
+    [used] = validate_untested_assumptions(relying)
+    assert used.severity == Severity.WARNING and "active predictions rest on it" in used.message
 
     testing = graph.register_prediction(
         Prediction("P-1", "y", 1, hypothesis_ids={"H-1"}, tests_assumptions={"A-1"})
@@ -145,7 +147,7 @@ def test_untested_load_bearing_assumption_is_critical_only_once_relied_on():
 
     # Neither taking it out of use nor finding it false makes it tested.
     retired = relying.transition_assumption("A-1", AssumptionStatus.RETIRED)
-    assert [f.severity for f in validate_untested_assumptions(retired)] == [Severity.CRITICAL]
+    assert [f.severity for f in validate_untested_assumptions(retired)] == [Severity.WARNING]
     unused = graph.transition_assumption("A-1", AssumptionStatus.RETIRED)
     assert validate_untested_assumptions(unused) == []
     falsified = relying.transition_assumption("A-1", AssumptionStatus.FALSIFIED)

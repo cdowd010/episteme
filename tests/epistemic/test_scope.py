@@ -47,7 +47,7 @@ def test_the_number_of_the_checks_goes_up_when_they_find_something_else(graphs):
     Databases then have their notes made anew by the new version.
     """
     found = [sorted(map(astuple, notes(graph))) for graph in graphs.values()]
-    assert (CHECKS, content_hash(found)[:12]) == (3, "d339170fcf77")
+    assert (CHECKS, content_hash(found)[:12]) == (3, "570268401157")
 
 
 @pytest.mark.parametrize("seed", CHANGES[:40])

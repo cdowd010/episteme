@@ -49,7 +49,6 @@ with ep.connect(agent_id="ada") as client:
 ```
 
 ```text
-WARNING Decided by 'ada', who also recorded all of the evidence: awaits review by someone else
 WARNING confirmed prediction, but observed 0.041 ± 0.002 is outside the predicted < 0.03
 ```
 
@@ -113,14 +112,18 @@ Every change is checked as it is made. `INFO` is a suggestion, `WARNING` a quest
 | What happened | What Episteme does |
 |---|---|
 | A verdict that its own claim contradicts | WARNING that shows the claim and the outcome. Refused for agents |
+| A verdict that one of the observations speaks against | WARNING that names it, whether the verdict cites it or not |
 | A verdict with other numbers than its evidence | WARNING that shows both. Refused for agents |
-| A verdict by whoever recorded all of its evidence | WARNING until someone else reviews it. Nobody can review their own |
+| A verdict that nobody else has looked at | `status` counts and lists it, first those by whoever recorded all of the evidence. Nobody can review their own |
 | An objection that nobody has settled | WARNING with the objection and the reply |
 | A prediction reworded after its evidence came in, or a hypothesis after it was tested | WARNING with the old wording. Refused for agents |
 | An observation left out of a verdict, or taken away | WARNING that names it. Refused for agents |
 | A run logged without its outcome | Refused for agents: `record_run` records the result and what was observed together |
-| A refutation after which nothing was given up | WARNING until a hypothesis is revised or an assumption questioned |
+| A refutation after which nothing was given up | WARNING until a hypothesis is revised, an assumption questioned, or the verdict says that the `fault` lies with the derivation or the test |
+| A hypothesis worded anew after a verdict on it | WARNING until a new prediction from it has been tested |
+| A conclusion that hangs on an assumption nobody has tested | WARNING on the assumption if it is `load_bearing`, and the conclusion says so wherever it is shown |
 | A conclusion resting on something retracted or falsified | CRITICAL, for everything downstream |
+| A script that has changed since it gave a result | WARNING with both versions |
 | A result computed with a parameter that has changed since | WARNING that the analysis is stale, and which predictions it affects |
 | The same evidence counted twice | Blocked, unless you say why the lines of evidence are independent |
 | The log or the graph edited outside Episteme | CRITICAL, naming the entry |

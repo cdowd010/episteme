@@ -78,7 +78,7 @@ def test_a_failure_cannot_be_filed_as_tension_unless_that_was_said_beforehand(ag
 def test_a_failure_filed_as_tension_is_pointed_out_and_awaits_review(agent):
     measure(agent, 0.9, 0.001, stress_criteria="within 0.005")
     reply = decide(agent, "stressed")
-    assert says(reply, "outside the predicted") and says(reply, "awaits review")
+    assert says(reply, "outside the predicted") and "awaits review" in reply["message"]
     assert [line["id"] for line in agent.status()["data"]["awaiting_review"]] == ["P-1"]
 
 

@@ -7,21 +7,24 @@ from datetime import date
 import pytest
 
 from episteme.epistemic.errors import BrokenReferenceError
-from episteme.epistemic.evidence import evidence_ref, stale_parameters
+from episteme.epistemic.evidence import evidence_ref, on_trust, stale_parameters
 from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.invariants import (
     validate_adjudication_rationale,
-    validate_independence_of_adjudication,
     validate_stale_analyses,
 )
 from episteme.epistemic.model import (
     AdjudicationRationale,
     Analysis,
+    Assumption,
     Observation,
     Parameter,
     Prediction,
 )
-from episteme.epistemic.types import ObservationStatus, PredictionStatus, Severity
+from episteme.epistemic.reviews import awaiting_review, decided_alone
+from episteme.epistemic.types import (
+    AssumptionStatus, AssumptionType, Criticality, ObservationStatus, PredictionStatus, Severity,
+)
 
 
 # ── Staleness ─────────────────────────────────────────────────────
@@ -139,25 +142,17 @@ def test_unrelated_update_does_not_repin_evidence():
 # ── Self-attestation ──────────────────────────────────────────────
 
 
-def test_adjudicating_own_evidence_is_flagged():
-    [finding] = validate_independence_of_adjudication(
-        _adjudicated("OBS-1", authored_by="agent-a", recorded_by="agent-a")
-    )
-    assert finding.severity == Severity.WARNING
-    assert "agent-a" in finding.message
-
-
-@pytest.mark.parametrize("author, recorder", [("agent-b", "agent-a"), ("agent-a", None)])
-def test_adjudicating_the_evidence_of_others_only_deserves_a_mention(author, recorder):
+@pytest.mark.parametrize("author, recorder, waits, alone", [
+    ("agent-a", "agent-a", True, True),
+    ("agent-b", "agent-a", True, False),
+    ("agent-a", None, True, False),
+    (None, "agent-a", False, False),        # work done without names is not held up
+])
+def test_a_verdict_waits_for_someone_other_than_who_decided_it(author, recorder, waits, alone):
     graph = _adjudicated("OBS-1", authored_by=author, recorded_by=recorder)
-    [finding] = validate_independence_of_adjudication(graph)
-    assert finding.severity == Severity.INFO
-    assert finding.message == f"Decided by {author!r}: awaits review by someone else"
-
-
-def test_a_verdict_without_a_name_on_it_is_not_flagged():
-    assert validate_independence_of_adjudication(
-        _adjudicated("OBS-1", authored_by=None, recorded_by="agent-a")) == []
+    prediction = graph.predictions["P-1"]
+    assert awaiting_review(graph, prediction) == (author if waits else None)
+    assert not waits or decided_alone(graph, prediction) is alone
 
 
 def test_only_evidence_the_verdict_rests_on_makes_it_independent():
@@ -165,5 +160,17 @@ def test_only_evidence_the_verdict_rests_on_makes_it_independent():
     graph = graph.register_observation(Observation(
         "OBS-2", "replication", 1, date(2026, 5, 2), predictions={"P-1"}, recorded_by="agent-b",
     ))
-    [finding] = validate_independence_of_adjudication(graph)
-    assert finding.severity == Severity.WARNING
+    assert decided_alone(graph, graph.predictions["P-1"])
+
+
+# ── What is taken on trust ────────────────────────────────────────
+
+
+@pytest.mark.parametrize("fields, trusted", [
+    ({}, True), ({"status": AssumptionStatus.QUESTIONED}, True),
+    ({"tested_by": {"P-1"}}, False), ({"criticality": Criticality.HIGH}, False),
+    ({"status": AssumptionStatus.FALSIFIED}, False), ({"status": AssumptionStatus.RETIRED}, False),
+])
+def test_an_assumption_that_everything_hangs_on_is_taken_on_trust_until_it_is_tested(fields, trusted):
+    assert on_trust(Assumption("A-1", "a", AssumptionType.EMPIRICAL, **{
+        "criticality": Criticality.LOAD_BEARING, **fields})) is trusted

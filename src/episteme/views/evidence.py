@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 
 from ..epistemic import links
 from ..epistemic.criteria import Outcome, describe_predicted, outcome
-from ..epistemic.evidence import stale_parameters
+from ..epistemic.evidence import on_trust, stale_parameters
 from ..epistemic.invariants import separated
 from ..epistemic.model import Prediction
 from ..epistemic.ports import EpistemicGraphPort
@@ -130,6 +130,7 @@ class AssumptionDetail:
         direct: Whether the hypothesis directly references this
             assumption (as opposed to inheriting it transitively).
         status: Whether it still holds, as far as anyone knows.
+        on_trust: Whether everything hangs on it, and nothing tests it.
     """
 
     id: AssumptionId
@@ -138,6 +139,7 @@ class AssumptionDetail:
     tested_by: list[PredictionId] = field(default_factory=list)
     direct: bool = True
     status: AssumptionStatus = AssumptionStatus.ACTIVE
+    on_trust: bool = False
 
 
 @dataclass
@@ -297,6 +299,7 @@ def evidence_summary(
                 tested_by=sorted(assumption.tested_by),
                 direct=aid in direct_aids,
                 status=assumption.status,
+                on_trust=on_trust(assumption),
             )
         )
 
@@ -359,7 +362,7 @@ def describe_evidence(summary: EvidenceSummary) -> str:
     Returns:
         str: What its own predictions show, then those of derived hypotheses,
             then those of earlier wordings, then what it rests on that no
-            longer holds.
+            longer holds, or that everything hangs on and nothing tests.
     """
     text = _in_words(summary.own, _independence_in_words(summary)) or "no predictions"
     text = text[0].upper() + text[1:] + "."
@@ -372,6 +375,9 @@ def describe_evidence(summary: EvidenceSummary) -> str:
     shaky = [f"{hid} (retracted)" for hid in summary.retracted_foundations] + [
         f"{assumption.id} ({assumption.status.value})" for assumption in summary.assumptions
         if assumption.status in (AssumptionStatus.FALSIFIED, AssumptionStatus.QUESTIONED)
+    ] + [
+        f"{assumption.id} (load-bearing, and untested)" for assumption in summary.assumptions
+        if assumption.on_trust and assumption.status == AssumptionStatus.ACTIVE
     ]
     return f"{text} Rests on {', '.join(shaky)}." if shaky else text
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import pytest
 
+from episteme.epistemic.graph import EpistemicGraph
 from episteme.epistemic.model import (
     AdjudicationRationale,
     Assumption,
@@ -69,7 +70,7 @@ def test_objective_abandonment_impact(base_graph):
 
 
 def test_load_bearing_assumption_untested(base_graph):
-    """LOAD_BEARING assumptions with no tested_by links should trigger a critical finding."""
+    """LOAD_BEARING assumptions with no tested_by links are pointed out."""
     findings = validate_all(base_graph)
     assert any("LOAD_BEARING" in f.message for f in findings)
 
@@ -251,6 +252,15 @@ def test_retracted_citation_terminal_prediction_downgraded(base_graph):
     pred_findings = [f for f in findings if "P-001" in f.source]
     assert pred_findings
     assert all(f.severity == Severity.INFO for f in pred_findings)
+
+
+def test_what_was_confirmed_stays_true_when_its_hypothesis_is_retracted():
+    graph = EpistemicGraph().register_hypothesis(Hypothesis("H-1", "h"))
+    graph = graph.register_prediction(Prediction(
+        "P-1", "y", 1, hypothesis_ids={"H-1"}, observed=1, status=PredictionStatus.CONFIRMED))
+    graph = graph.transition_hypothesis("H-1", HypothesisStatus.RETRACTED)
+    [finding] = [f for f in validate_all(graph) if "retracted hypothesis" in f.message]
+    assert finding.severity == Severity.INFO
 
 
 def test_retracted_citation_active_prediction_is_critical(base_graph):

@@ -39,6 +39,7 @@ from episteme.epistemic.types import (
     MeasurementRegime,
 )
 from episteme.views.evidence import Standing, describe_evidence, evidence_summary
+from episteme.views.review import lay_out
 
 
 def test_evidence_summary_basic(base_graph):
@@ -343,3 +344,15 @@ def test_what_it_rests_on_that_no_longer_holds_is_said():
     assert after.retracted_foundations == ["H-1"]
     assert [found.status for found in after.assumptions] == [AssumptionStatus.QUESTIONED]
     assert describe_evidence(after).endswith("Rests on H-1 (retracted), A-1 (questioned).")
+
+
+def test_a_conclusion_that_hangs_on_an_untested_assumption_says_so():
+    graph = EpistemicGraph().register_assumption(Assumption(
+        "A-1", "mixed", AssumptionType.EMPIRICAL, criticality=Criticality.LOAD_BEARING))
+    graph = graph.register_hypothesis(Hypothesis("H-1", "h", assumptions={"A-1"}))
+    graph = graph.register_prediction(Prediction("P-1", "x", 1, hypothesis_ids={"H-1"}))
+    assert "Rests on A-1 (load-bearing, and untested)." in describe_evidence(evidence_summary(graph, "H-1"))
+    assert lay_out(graph, graph.predictions["P-1"]).on_trust == [("A-1", "mixed")]
+    tested = graph.register_prediction(Prediction("P-2", "y", 1, tests_assumptions={"A-1"}))
+    assert "Rests on" not in describe_evidence(evidence_summary(tested, "H-1"))
+    assert not lay_out(tested, tested.predictions["P-1"]).on_trust

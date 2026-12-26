@@ -373,7 +373,7 @@ def test_agents_cannot_write_under_another_name(ran, tool, arguments):
     assert "--agent-id" in result["message"]
 
 
-def test_confirming_your_own_evidence_is_flagged_and_a_colleague_settles_it(ran, tmp_path):
+def test_a_verdict_awaits_review_until_a_colleague_gives_one(ran, tmp_path):
     ran.record_run(
         analysis_id="AN-1", result=1.0, observation_id="O-1", description="as predicted",
         predictions=["P-1"],
@@ -384,14 +384,13 @@ def test_confirming_your_own_evidence_is_flagged_and_a_colleague_settles_it(ran,
     }
     own = ran.set(resource="prediction", id="P-1", fields=adjudication)
     assert own["status"] == "ok"
-    assert any("awaits review" in f["message"] for f in own["findings"])
+    assert "awaits review by someone else" in own["message"]
     assert "someone else" in ran.review(id="P-1", agrees=True, note="r")["message"]
 
     reviewer = Agent(tmp_path, agent_id="bot-2")
     reviewed = reviewer.review(id="P-1", agrees=True, note="Recomputed it, and agree")
     assert reviewed["status"] == "ok" and reviewed["data"] == {"id": "R-P-1"}
-    assert not any("awaits review" in f["message"]
-                   for f in reviewer.validate()["data"]["findings"])
+    assert "awaiting_review" not in reviewer.status()["data"]
     doubt = reviewer.review(id="P-1", agrees=False, note="One run is not enough")
     assert any("bot-2 objects (R-P-1): One run is not enough" == f["message"]
                for f in doubt["findings"])

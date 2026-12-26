@@ -251,8 +251,8 @@ def _awaiting_review(graph: EpistemicGraphPort, prediction: Prediction) -> Line:
     )
 
 
-_LISTED_APART = re.compile(r"awaits review by someone else$|^[^:]* objects( \(\S+\))?: ")
-"""What findings say that have a section of their own: open reviews and objections."""
+_LISTED_APART = re.compile(r"^[^:]* objects( \(\S+\))?: ")
+"""What findings say that have a section of their own: open objections."""
 
 
 def _problems(findings: list[Finding]) -> list[Line]:

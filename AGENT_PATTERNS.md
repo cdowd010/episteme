@@ -58,11 +58,11 @@ An agent's account of its own work should not have to be taken on trust. Where a
 |---|---|
 | Confirm, stress or refute a prediction without a reason and an observation to rest it on | `set` the status together with an `adjudication_rationale` whose `evidence_refs` name an observation of that prediction |
 | Give a verdict that its prediction's own criterion contradicts, such as confirming "< 0.03" with 0.041 | Give the verdict the numbers support: `inconclusive` if the evidence cannot tell, and `stressed` only if the prediction said beforehand what would count as tension |
-| Give other numbers than the evidence does, such as a wider uncertainty | Leave out `observed`: it is taken from the observation the verdict cites |
+| Give other numbers than the evidence does, such as a wider uncertainty | Leave out `observed`: it is taken from the observation the verdict cites. If that holds several values, say in `observed` which one is meant |
 | Predict without saying whether the outcome was known | Give `evidence_kind`: `novel_prediction`, `retrodiction` or `fit_consistency` |
-| Reword a hypothesis that has been tested | Register the new wording as a hypothesis of its own, and set the old one to `revised` with `superseded_by` |
+| Reword a hypothesis that has been tested, or change what would refute it | Register the new wording as a hypothesis of its own, and set the old one to `revised` with `superseded_by` |
 | Close or change someone else's objection | Answer it with `reply`. Whoever raised it can withdraw it, and so can a person |
-| Review a verdict it gave, or one that rests on evidence it recorded, or review without saying why | Leave the review to another agent or a person. A review always comes with a `reason` |
+| Review a verdict it gave, or one that rests on evidence it recorded, or review without saying why | Leave the review to another agent or a person. A review always comes with a `note` |
 | Change what a prediction claims, or its criteria, once it has evidence | Register a new prediction with `supersedes`. The old one keeps its verdict |
 | Decide a refuted prediction otherwise | Record new evidence on it first |
 | Edit, unlink or remove an observation that bears on a prediction | `transition` it to `retracted` or `disputed`, and register a corrected one |
@@ -103,15 +103,16 @@ A read-only server does not have the writing tools at all. What the reviewer sho
 | Question | Where the answer is |
 |---|---|
 | Does any conclusion rest on something retracted or falsified? | `validate`, CRITICAL findings |
-| Was a prediction adjudicated by whoever recorded the evidence? | `validate`: "awaits review by someone else" |
-| Does a verdict contradict the numbers? | `validate`: "outside the predicted", or "combined uncertainties apart" |
+| Which verdicts has nobody else looked at? | `status`, awaiting review |
+| Does a verdict contradict the numbers? | `validate`: "outside the predicted", "combined uncertainties apart", or "says otherwise" |
 | Does someone object to a verdict, a hypothesis or an assumption? | `status`, open objections |
-| Was a hypothesis reworded after it was tested? | `validate`: "Reworded after" |
+| Was a hypothesis reworded after it was tested? | `validate`: "Reworded after", or "has not been tested since" for one that took its place |
+| What is taken on trust? | `evidence`: "load-bearing, and untested" |
 | Was a prediction reworded, or made, once the outcome was known? | `validate`: "Changed after its evidence was in", "registered after" |
 | Was some of the evidence left out? | `validate`: "does not mention other evidence", "Evidence was taken away" |
 | Was a refutation followed up? | `validate`: "everything it follows from is still upheld" |
 | Has the evidence changed since the decision? | `validate`: evidence differs from what the rationale cites |
-| Which results are stale? | `validate`: "Analysis result is stale" |
+| Which results are stale? | `validate`: "Analysis result is stale", or "has changed since it gave the result" |
 | Which analyses were never reported on? | `list` with `resource: "analysis"` and `only: ["id", "last_result"]` |
 | What would fall if this prediction were refuted? | `query` with `refutation_impact` |
 | What did this say before, and who changed it? | `history` with the entity's ID |
@@ -136,11 +137,11 @@ with ep.connect(agent_id="researcher-1") as researcher:
         "P-001", status="confirmed", observed=0.148, observed_uncertainty=0.004,
         adjudication_rationale={"text": "Within error", "evidence_refs": ["O-001"]},
     )
-    assert any("awaits review" in f.message for f in result.findings)
+    assert "awaits review" in result.message
 
 with ep.connect(agent_id="reviewer-1") as reviewer:
     reviewer.review("P-001", agree=True, note="Recomputed from the raw data, and I agree")
-    assert not any("awaits review" in f.message for f in reviewer.validate())
+    assert [review.agrees for review in reviewer.list_reviews().data] == [True]
 ```
 
 Each review is kept as an entry of its own, so a later one never takes the place of an earlier one. An objection stays open, and shows in `status`, until whoever raised it withdraws it, or the verdict changes. Whoever it concerns can answer it, but not close it. Hypotheses and assumptions can be objected to as well.

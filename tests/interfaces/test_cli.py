@@ -101,7 +101,7 @@ def test_status_says_where_the_project_stands(verdicts):
         ana.register_dead_end("DE-1", "Mixup", "Made it worse")
     text = run("status", workspace=verdicts).output
     for expected in (
-        "WARNINGS", "1 hypothesis; 3 predictions: 2 confirmed, 1 pending; 2 verdicts await review.",
+        "1 hypothesis; 3 predictions: 2 confirmed, 1 pending; 2 verdicts await review.",
         "Hypotheses", "H-1", "2 confirmed", "Awaiting evidence", "ECE on CIFAR-100: 0.04 ± 0.01",
         "Awaiting review", "confirmed by ana", "Dead ends", "Mixup", "Recent changes",
         "register dead end", "'episteme review' goes through",
@@ -110,7 +110,7 @@ def test_status_says_where_the_project_stands(verdicts):
     assert "Aims" not in text and "Awaiting a verdict" not in text
     data = json.loads(run("status", "--json", workspace=verdicts).stdout)
     assert [line["id"] for line in data["awaiting_review"]] == ["P-1", "P-2"]
-    assert data["health"] == "WARNINGS" and "aims" not in data
+    assert "aims" not in data
 
 
 def test_text_in_brackets_is_printed_as_it_is(workspace):
@@ -478,7 +478,6 @@ def test_show_has_fields_links_evidence_and_findings(workspace):
     assert "P-1  confirmed: yield [sic], predicted 0.0, observed 0.0" in text
     text = run("show", "P-1", workspace=workspace).output
     assert "agrees (by ada, citing O-1)" in text and "terms at evidence" not in text
-    assert "awaits review by someone else" in text
     assert run("show", "X-9", workspace=workspace).exit_code == 2
     [item] = json.loads(run("show", "P-1", "--json", workspace=workspace).stdout)["items"]
     assert item["resource"] == "prediction" and item["findings"]

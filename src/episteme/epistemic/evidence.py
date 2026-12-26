@@ -16,9 +16,11 @@ from typing import TYPE_CHECKING
 
 from .codec import content_hash, serialize_value
 from .errors import BrokenReferenceError
-from .model import AdjudicationRationale, Analysis, Hypothesis, Observation, Parameter, Prediction
+from .model import (
+    AdjudicationRationale, Analysis, Assumption, Hypothesis, Observation, Parameter, Prediction,
+)
 from .types import (
-    ConfidenceTier, EvidenceKind, HypothesisStatus, ObservationStatus, ParameterId,
+    AssumptionStatus, ConfidenceTier, Criticality, EvidenceKind, HypothesisStatus, ObservationStatus, ParameterId,
     PredictionStatus,
 )
 
@@ -78,6 +80,22 @@ def in_play(hypothesis: Hypothesis) -> bool:
     """
     return hypothesis.status != HypothesisStatus.RETRACTED and not (
         hypothesis.status == HypothesisStatus.REVISED and hypothesis.superseded_by
+    )
+
+
+def on_trust(assumption: Assumption) -> bool:
+    """Whether everything built on an assumption hangs on it, and nothing tests it.
+
+    Args:
+        assumption: The assumption.
+
+    Returns:
+        bool: ``True`` for one that is LOAD_BEARING, upheld and untested.
+    """
+    return (
+        assumption.criticality == Criticality.LOAD_BEARING
+        and not assumption.tested_by
+        and assumption.status in (AssumptionStatus.ACTIVE, AssumptionStatus.QUESTIONED)
     )
 
 
@@ -416,6 +434,7 @@ __all__ = [
     "evidence_ref",
     "has_evidence",
     "in_play",
+    "on_trust",
     "parameter_snapshot",
     "pin_evidence",
     "prediction_terms",
