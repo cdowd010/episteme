@@ -5,17 +5,26 @@ What the gateway answers questions with. Nothing here changes anything.
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
+from datetime import date, datetime, timezone
+from itertools import islice
 import json
 
 from ._gateway_catalog import RESOURCE_SPECS, spec_of
 from ._gateway_results import GatewayResult, Rejected
 from ..epistemic.codec import entity_id_type, entity_to_dict, get_entity_class, reference_fields
 from ..epistemic.history import visible_changes
-from ..epistemic.links import forward_fields
-from ..epistemic.ports import EpistemicGraphPort
+from ..epistemic.links import forward_fields, outgoing
+from ..epistemic.overview import LISTS, overview_of
+from ..epistemic.ports import EpistemicGraphPort, TransactionLog
 
 _COUNTED = 200
 """How many matches to count beyond those that were asked for."""
+
+_REMEMBERED = 5000
+"""How many of someone's latest changes say what they have worked on."""
+
+_CAUGHT_UP = 1000
+"""How many of the latest changes to go through for what concerns someone."""
 
 
 def require_entity(graph: EpistemicGraphPort, resource: str, identifier: object) -> object:
@@ -37,8 +46,30 @@ def require_entity(graph: EpistemicGraphPort, resource: str, identifier: object)
     return entity
 
 
+def on_list(graph: EpistemicGraphPort, resource: str, name: str) -> list[str]:
+    """Return the IDs of what is on one of the lists that say where a project stands.
+
+    Args:
+        graph: The graph.
+        resource: Canonical resource key.
+        name: Name of the list, such as ``"awaiting_review"`` (see
+            ``overview.LISTS``).
+
+    Raises:
+        Rejected: If there is no such list of this resource.
+    """
+    names = [each for each, check in LISTS.items() if next(iter(check.reads)) == resource]
+    if name not in names:
+        raise Rejected(
+            f"There is no section {name!r} with {resource}"
+            + (f" (use one of {', '.join(names)})" if names else "")
+        )
+    return [note.about for note in overview_of(graph).first(name)]
+
+
 def matching(
-    graph: EpistemicGraphPort, resource: str, filters: Mapping[str, object]
+    graph: EpistemicGraphPort, resource: str, filters: Mapping[str, object],
+    among: Iterable[str] | None = None,
 ) -> Iterator[dict[str, object]]:
     """Yield the entities of a kind that match all filters, serialized, by ID.
 
@@ -50,9 +81,10 @@ def matching(
         graph: The graph.
         resource: Canonical resource key.
         filters: Normalized field-value pairs. The fields have to exist.
+        among: Only these IDs, in this order.
     """
     collection = getattr(graph, RESOURCE_SPECS[resource].collection_attr)
-    for identifier in _candidates(graph, resource, filters):
+    for identifier in _candidates(graph, resource, filters) if among is None else among:
         item = entity_to_dict(collection[identifier])
         if all(_matches(item.get(name), wanted) for name, wanted in filters.items()):
             yield item
@@ -171,4 +203,71 @@ def told(
     return items
 
 
-__all__ = ["matching", "require_entity", "require_fields", "some", "told"]
+def moment(since: date | str) -> str:
+    """Return a date or a time as the beginning of the log's timestamps from then on.
+
+    Raises:
+        Rejected: If it is neither.
+    """
+    text = str(since)
+    try:
+        if len(text) == 10:
+            return date.fromisoformat(text).isoformat()
+        return datetime.fromisoformat(text).astimezone(timezone.utc).isoformat()
+    except ValueError:
+        raise Rejected(
+            f"{text!r} is not a date (YYYY-MM-DD) or a time (YYYY-MM-DDTHH:MM)"
+        ) from None
+
+
+def worked_on(log: TransactionLog, someone: str) -> frozenset[str]:
+    """Return what someone has worked on, as ``"<resource>/<id>"``, the reviews they gave included."""
+    entries = (entry for entry in log.latest(None, someone) if entry.get("agent_id") == someone)
+    return frozenset(
+        f"{entry['resource_type']}/{entry['identifier']}" for entry in islice(entries, _REMEMBERED)
+    )
+
+
+def news(
+    log: TransactionLog, graph: EpistemicGraphPort, someone: str, known: frozenset[str],
+    since: str | None = None,
+) -> Iterator[dict[str, object]]:
+    """Yield what others have done lately to what someone has worked on, latest first.
+
+    Args:
+        log: The log.
+        graph: The graph as it is now.
+        someone: Whom it is for.
+        known: What they have worked on.
+        since: From when on (see ``moment``). By default, since their own
+            last change.
+
+    Yields:
+        dict[str, object]: A change as ``told`` gives it, with the IDs of
+            what it ``concerns``: the entity itself, one that it links to, or
+            one that it altered along the way.
+    """
+    if not known:
+        return
+    for entry in islice(log.latest(), _CAUGHT_UP):
+        if since is not None and str(entry["timestamp"]) < since:
+            return
+        if entry.get("agent_id") == someone:
+            if since is None:
+                return
+            continue
+        resource, identifier = entry["resource_type"], entry["identifier"]
+        spec = RESOURCE_SPECS.get(resource)
+        entity = getattr(graph, spec.collection_attr).get(identifier) if spec else None
+        concerned = {f"{resource}/{identifier}", *(entry.get("changes") or {})}
+        if entity is not None:
+            concerned |= {f"{kind}/{other}" for _, kind, other in outgoing(resource, entity)}
+        if concerned & known:
+            ids = sorted(key.partition("/")[2] for key in concerned & known)
+            yield from ({**item, "concerns": ids} for item in told(entry, None, None))
+
+
+__all__ = [
+    "matching", "moment", "news", "on_list", "require_entity", "require_fields", "some", "told",
+    "worked_on",
+]

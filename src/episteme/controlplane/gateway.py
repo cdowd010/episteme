@@ -32,7 +32,9 @@ from datetime import date
 from ._batches import Done, LeftOut, read_entries, work_out
 from ._gateway_catalog import QUERY_SPECS, RESOURCE_SPECS, spec_of
 from ._gateway_results import GatewayResult, Mutation, Rejected
-from ._reading import matching, require_entity, require_fields, some, told
+from ._reading import (
+    matching, moment, news, on_list, require_entity, require_fields, some, told, worked_on,
+)
 from ._steps import Step, Stepper, result_mutation, reviewable
 from .agent_rules import HAS_TO_SAY
 from .scripts import ScriptValidator
@@ -484,13 +486,15 @@ class Gateway:
 
     def page(
         self, resource: str, filters: Mapping[str, object] | None = None, *,
-        limit: int | None = None, offset: int = 0,
+        section: str | None = None, limit: int | None = None, offset: int = 0,
     ) -> GatewayResult:
         """List some of the entities of a resource type, as ``list`` does.
 
         Args:
             resource: Canonical resource key.
             filters: Field-value pairs to match.
+            section: Only what is on this list, such as ``"awaiting_review"``,
+                in the order it has there (see ``epistemic.overview.LISTS``).
             limit: At most this many.
             offset: How many to skip.
 
@@ -502,12 +506,14 @@ class Gateway:
         try:
             collection = getattr(self._graph, spec_of(resource).collection_attr)
             require_fields(resource, filters or {}, "filter")
+            among = on_list(self._graph, resource, section) if section is not None else None
         except (KeyError, Rejected) as exc:
             return self._error_result(exc.args[0])
         wanted = normalize_payload(filters or {})
         return some(
-            matching(self._graph, resource, wanted), f"Listed {{}} {resource}(s)", limit, offset,
-            total=None if wanted else len(collection),
+            matching(self._graph, resource, wanted, among),
+            f"Listed {{}} {resource}(s)", limit, offset,
+            total=None if wanted else len(collection if among is None else among),
         )
 
     def search(
@@ -610,7 +616,7 @@ class Gateway:
             identifier: Only changes that affected the entity with this ID.
             resource: Only changes to this kind of entity.
             agent_id: Only changes by this person or agent.
-            since: Only changes from this date on.
+            since: Only changes from this date or time on.
             limit: At most this many, the latest ones.
 
         Returns:
@@ -625,16 +631,49 @@ class Gateway:
             return self._error_result("There is no log here: it is kept in a workspace")
         if resource is not None and resource not in RESOURCE_SPECS:
             return self._error_result(f"Unknown resource: {resource!r}")
+        try:
+            start = moment(since) if since is not None else ""
+        except Rejected as exc:
+            return self._error_result(exc.message)
         changes = (
             item
             for entry in self._transaction_log.latest(identifier, agent_id)
             if (agent_id is None or entry.get("agent_id") == agent_id)
-            and (since is None or str(entry["timestamp"])[:10] >= str(since)[:10])
+            and str(entry["timestamp"]) >= start
             for item in reversed(told(entry, resource, identifier))
         )
         found = some(changes, "Found {} change(s)", limit)
         if identifier is not None and not found.data["count"]:
             return self._error_result(f"No change to {identifier!r} is on record")
+        return found
+
+    def news(
+        self, *, since: date | str | None = None, limit: int | None = None
+    ) -> GatewayResult:
+        """Show what others have done to what this session's agent has worked on.
+
+        Args:
+            since: From this date or time on. By default, since the agent's
+                own last change.
+            limit: At most this many, the latest ones.
+
+        Returns:
+            GatewayResult: ``data["items"]`` as ``history`` gives them, each
+                with the IDs of what it ``concerns``. ``data["reader"]`` is
+                whom it is for, and ``data["worked_on"]`` what they have
+                worked on, as ``"<resource>/<id>"``. All of them empty
+                without an ``agent_id`` or a log.
+        """
+        log, reader = self._transaction_log, self._agent_id
+        try:
+            start = moment(since) if since is not None else None
+        except Rejected as exc:
+            return self._error_result(exc.message)
+        known = worked_on(log, reader) if log is not None and reader else frozenset()
+        found = some(
+            news(log, self._graph, reader, known, start), "{} change(s) concern you", limit
+        )
+        found.data |= {"reader": reader, "worked_on": known}
         return found
 
     # ── Working with stored graphs ────────────────────────────────

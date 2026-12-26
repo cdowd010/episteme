@@ -195,6 +195,21 @@ def test_a_run_takes_the_hash_of_the_file_it_came_from(ran, tmp_path):
     assert "last_result_sha" not in ran.get(resource="analysis", id="AN-2")["data"]["resource"]
 
 
+def test_a_section_of_status_can_be_listed_whole(ran):
+    for number in range(10):
+        ran.register(resource="prediction", fields={**PREDICTION, "id": f"P-more-{number}"})
+    status = ran.status()["data"]
+    assert len(status["awaiting_evidence"]) + status["more_awaiting_evidence"] == 11
+    whole = ran.list(resource="prediction", section="awaiting_evidence", limit=8, offset=8)
+    assert [item["id"] for item in whole["data"]["items"]] == ["P-more-7", "P-more-8", "P-more-9"]
+    assert whole["data"]["count"] == 11
+    ran.set(resource="prediction", id="P-1", fields={"status": "not_yet_testable"})
+    assert ran.list(resource="prediction", section="awaiting_evidence")["data"]["count"] == 10
+    wrong = ran.list(resource="hypothesis", section="awaiting_evidence")
+    assert wrong["status"] == "error" and "use one of hypotheses, dropped_or_replaced" in wrong["message"]
+    assert ran.status(since="last week")["status"] == "error"
+
+
 def test_validate_filters_by_severity_but_counts_everything(ran):
     everything = ran.validate()["data"]
     assert everything["info"] and everything["findings"]

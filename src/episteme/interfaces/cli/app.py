@@ -42,7 +42,7 @@ from ...epistemic.criteria import describe_predicted
 from ...epistemic.overview import overview_of
 from ...epistemic.ports import EpistemicGraphPort
 from ...epistemic.types import Finding
-from ...views.brief import brief, format_brief, local_time
+from ...views.brief import Brief, Line, format_brief, local_time
 from ...views.evidence import describe_evidence, evidence_summary
 from ...views.health import (
     HealthReport,
@@ -54,6 +54,7 @@ from ...views.health import (
 from ...views.markdown import MarkdownRenderer, render_block
 from ...views.review import Verdict, format_verdict, review_queue
 from ...views.status import format_status_dict, get_status
+from ..standing import where_it_stands
 
 _STYLES = {
     "CRITICAL": "bold red",
@@ -218,10 +219,18 @@ def validate(workspace: Path, as_json: bool) -> None:
 
 @cli.command()
 @click.option("--counts", is_flag=True, help="How many of each kind of entity there are instead.")
+@click.option("--since", metavar="WHEN", help="Show what changed since this date or time.")
+@click.option(
+    "--by", "agent_id", envvar="EPISTEME_AGENT_ID", metavar="NAME",
+    help="Who you are, to see first what concerns your own work. Also read from "
+         "EPISTEME_AGENT_ID, or from git.",
+)
 @_common_options
-def status(counts: bool, workspace: Path, as_json: bool) -> None:
+def status(
+    counts: bool, since: str | None, agent_id: str | None, workspace: Path, as_json: bool
+) -> None:
     """Say where the project stands, and what is waiting to be done."""
-    with _session(workspace) as client:
+    with _session(workspace, agent_id or _git_name(workspace)) as client:
         if counts:
             summary = format_status_dict(get_status(
                 client.gateway.graph,
@@ -230,15 +239,13 @@ def status(counts: bool, workspace: Path, as_json: bool) -> None:
                 health_summary=summarize_findings(client.validate(include_accepted=True)).overall,
             ))
         else:
-            summary = format_brief(brief(
-                client.gateway.graph, client.validate(), client.history(limit=5).data,
-            ))
+            found = where_it_stands(client, since)
     if as_json:
-        _print_json(summary)
+        _print_json(summary if counts else format_brief(found))
     elif counts:
         _print_status(_console(), summary)
     else:
-        _print_brief(_console(), workspace.resolve().name, summary)
+        _print_brief(_console(), workspace.resolve().name, found)
 
 
 _KINDS = {
@@ -563,7 +570,7 @@ def reopen(identifier: str, agent_id: str | None, workspace: Path, as_json: bool
 @click.option("--limit", "-n", type=click.IntRange(min=1), default=20, show_default=True,
               help="Show at most this many changes.")
 @click.option("--by", "agent_id", metavar="NAME", help="Only changes by this person or agent.")
-@click.option("--since", metavar="DATE", help="Only changes from this date on (YYYY-MM-DD).")
+@click.option("--since", metavar="DATE", help="Only changes from this date or time on.")
 @_common_options
 def log_(
     identifier: str | None, limit: int, agent_id: str | None, since: str | None,
@@ -1009,47 +1016,34 @@ def _print_verdict(console: Console, report: HealthReport) -> None:
         ))
 
 
-def _print_brief(console: Console, name: str, summary: dict) -> None:
-    health = summary["health"]
-    console.print(Text.assemble((name, "bold"), "  ", (health, _STYLES[health])))
-    console.print(Text(summary["headline"]))
-    for title in _BRIEF_SECTIONS:
-        key = title.lower().replace(" ", "_")
-        if key not in summary:
-            continue
+def _print_brief(console: Console, name: str, summary: Brief) -> None:
+    console.print(Text.assemble((name, "bold"), "  ", (summary.health, _STYLES[summary.health])))
+    console.print(Text(summary.headline))
+    for section in summary.sections:
         console.print()
-        console.print(Text(title, "bold"))
-        console.print(_lines(summary[key], console.width))
-        if summary.get(f"more_{key}"):
-            console.print(Text(f"  and {summary[f'more_{key}']} more", "dim"))
-    if "awaiting_review" in summary:
+        console.print(Text(section.title, "bold"))
+        console.print(_lines(section.lines, console.width))
+        if section.more:
+            console.print(Text(f"  and {section.more} more", "dim"))
+    if any(section.title == "Awaiting review" for section in summary.sections):
         console.print()
         console.print(Text("'episteme review' goes through the verdicts that await review", "dim"))
 
 
-_BRIEF_SECTIONS = (
-    "Discoveries", "Aims", "Hypotheses", "Dropped or replaced", "Open objections", "Inconclusive",
-    "Awaiting a verdict", "Awaiting evidence", "Awaiting review", "Problems", "Dead ends",
-    "Recent changes",
-)
-
-
-def _lines(lines: list[dict], width: int) -> Table:
+def _lines(lines: list[Line], width: int) -> Table:
     """Lay out a section: details beside the texts if both fit, or else under them."""
-    def longest(name: str) -> int:
-        return max(cell_len(line.get(name, "")) for line in lines)
+    def said(line: Line) -> Text:
+        source = f"  [{line.source}]" if line.source else ""
+        return Text.assemble(line.text, (source, "dim"))
 
-    def said(line: dict) -> Text:
-        source = f"  [{line['source']}]" if "source" in line else ""
-        return Text.assemble(line["text"], (source, "dim"))
-
-    beside = longest("id") + max(said(line).cell_len for line in lines) + longest("detail") + 8
+    beside = 8 + max(cell_len(line.id) for line in lines) + max(
+        said(line).cell_len for line in lines) + max(cell_len(line.detail) for line in lines)
     table = Table(box=None, show_header=False, pad_edge=False, padding=(0, 2, 0, 2))
     table.add_column(no_wrap=True)
     table.add_column()
     table.add_column(style="dim")
     for line in lines:
-        name, detail = Text(line["id"], _STYLES.get(line["id"], "")), line.get("detail", "")
+        name, detail = Text(line.id, _STYLES.get(line.id, "")), line.detail
         if beside <= width or not detail:
             table.add_row(name, said(line), detail and Text(detail))
         else:

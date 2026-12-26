@@ -147,7 +147,7 @@ def test_an_objection_outlives_another_wording_of_the_reason(disputed):
         assert objects(ana)
         ana.set_prediction("P-1", observed_uncertainty=0.0021)
         assert objects(ana)         # it is still the verdict that ben objects to
-        assert [n.about for n in overview_of(ana.gateway.graph).first("objections")] == ["R-P-1"]
+        assert [n.about for n in overview_of(ana.gateway.graph).first("open_objections")] == ["R-P-1"]
 
 
 def test_an_objection_is_settled_by_another_verdict(disputed):

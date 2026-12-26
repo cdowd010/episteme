@@ -118,10 +118,10 @@ def _awaiting_review(graph: EpistemicGraphPort, only: Scope | None = None) -> li
 )
 def _objections(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Note]:
     return [
-        Note("objections", 0, rid) for rid, review in each(graph, "review", only)
+        Note("open_objections", 0, rid) for rid, review in each(graph, "review", only)
         if is_open(graph, review)
     ] + [
-        Note("objections", 0, pid) for pid, prediction in each(graph, "prediction", only)
+        Note("open_objections", 0, pid) for pid, prediction in each(graph, "prediction", only)
         if prediction.review is not None
         and any(not review.id for review in objections(graph, "prediction", pid))
     ]
@@ -157,7 +157,7 @@ def _dropped(graph: EpistemicGraphPort, only: Scope | None = None) -> list[Note]
             graph.predictions[pid].status == PredictionStatus.REFUTED
             for pid in links.ids(graph, ("hypothesis", hid), "~hypothesis_ids", "prediction")
         )
-        notes.append(Note("dropped", 2 if hypothesis.superseded_by else 0 if refuted else 1, hid))
+        notes.append(Note("dropped_or_replaced", 2 if hypothesis.superseded_by else 0 if refuted else 1, hid))
     return notes
 
 
@@ -173,11 +173,11 @@ LISTS: dict[str, Check] = {
         ObjectiveStatus.ACTIVE: 0, ObjectiveStatus.REFINED: 0,
     }),
     "hypotheses": _hypotheses,
-    "dropped": _dropped,
+    "dropped_or_replaced": _dropped,
     "awaiting_verdict": _pending("awaiting_verdict", with_evidence=True),
     "awaiting_evidence": _pending("awaiting_evidence", with_evidence=False),
     "awaiting_review": _awaiting_review,
-    "objections": _objections,
+    "open_objections": _objections,
     "dead_ends": _of_status("dead_end", "dead_ends", {DeadEndStatus.ACTIVE: 0}),
     "superseded": _of_status("prediction", "superseded", {PredictionStatus.SUPERSEDED: 0}),
     **{status.value: _of_status("prediction", status.value, {status: 0}) for status in SETTLED},
@@ -185,10 +185,10 @@ LISTS: dict[str, Check] = {
 """What goes on each list, as checks that say what they read (see ``scope``).
 
 ``discoveries`` has the latest first, ``hypotheses`` those still in play, the
-active first, and ``dropped`` the retracted and the replaced, first those with
-a refuted prediction. ``awaiting_review`` has first the verdicts by whoever
-recorded all of the evidence. On ``objections`` are the reviews, or the
-prediction if version 0.3 kept the review with it.
+active first, and ``dropped_or_replaced`` the retracted and the replaced, first
+those with a refuted prediction. ``awaiting_review`` has first the verdicts by
+whoever recorded all of the evidence. On ``open_objections`` are the reviews, or
+the prediction if version 0.3 kept the review with it.
 """
 
 

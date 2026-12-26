@@ -20,7 +20,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from ... import __version__
-from ...client import EpistemeClient, SaveConflictError, connect
+from ...client import EpistemeClient, EpistemeClientError, SaveConflictError, connect
 from ...config import build_context, validate_workspace
 from ...controlplane.gateway import (
     QUERY_SPECS, RESOURCE_SPECS, Gateway, GatewayResult, Mutation,
@@ -33,7 +33,8 @@ from ...views.evidence import describe_evidence, evidence_summary
 from ...views.health import (
     format_grouped, format_health_dict, summarize_findings,
 )
-from ...views.brief import brief, format_brief
+from ...views.brief import format_brief
+from ..standing import where_it_stands
 
 _INSTRUCTIONS = """\
 Episteme keeps a research project's reasoning as a graph: hypotheses rest on \
@@ -41,9 +42,10 @@ assumptions, predictions follow from hypotheses, and observations bear on \
 predictions. It checks every change and says what is missing or inconsistent. \
 It does not run analyses.
 
-- Start each session with `status`: what was found, what the project holds and \
-what it has dropped, open objections, what awaits evidence, a verdict or a \
-review, the problems, and what changed lately. Call `search` to find what is \
+- Start each session with `status`: first what concerns your own work \
+(`for_you`), then what was found, what the project holds and what it has \
+dropped, open objections, what awaits evidence, a verdict or a review, the \
+problems, and what changed lately. Call `search` to find what is \
 there already.
 - Call `describe` with a resource before writing one, to learn its fields. \
 Give an `id` that says what it stands for, such as "H-runoff-feeds-algae". \
@@ -208,12 +210,16 @@ class _Tools:
             description="Fields to return, e.g. [\"id\", \"depends_on\"]. "
                         "When empty, those that say what it is about."
         )] = [],  # noqa: B006
+        section: Annotated[str | None, Field(
+            description="Only what is in this section of `status`, such as \"awaiting_review\", "
+                        "in the order it has there"
+        )] = None,
         limit: Limit = 50,
         offset: Annotated[int, Field(description="How many to skip", ge=0)] = 0,
     ) -> dict[str, Any]:
         """List entities of one kind, in short. `get` has all there is about one."""
         def listed(gateway: Gateway) -> GatewayResult:
-            result = gateway.page(resource, filters, limit=limit, offset=offset)
+            result = gateway.page(resource, filters, section=section, limit=limit, offset=offset)
             if result.status != "ok":
                 return result
             names = only or ["id", *RESOURCE_SPECS[resource].brief]
@@ -285,17 +291,26 @@ class _Tools:
             return GatewayResult("ok", False, describe_evidence(summary), data=_held(data))
         return self._call(summarized)
 
-    def status(self) -> dict[str, Any]:
+    def status(
+        self,
+        since: Annotated[str | None, Field(
+            description="Tell what changed from this date (YYYY-MM-DD) or time on. By default, "
+                        "the few latest changes, and `for_you` all since your own last change"
+        )] = None,
+    ) -> dict[str, Any]:
         """Say where the project stands. Call it first in every session.
 
-        What was found, the aims, the hypotheses with their evidence, those
-        that were dropped and why, open objections, predictions awaiting
-        evidence or a verdict, verdicts awaiting review, problems, dead ends,
-        and recent changes. Each list shows the first few, and `more_...` says
-        how many more there are. A `source` says whose claim something is.
+        First, `for_you`: objections to your work, replies to yours, and what
+        others did to what you have worked on. Then what was found, the aims,
+        the hypotheses with their evidence, those that were dropped and why,
+        open objections, predictions awaiting evidence or a verdict, verdicts
+        awaiting review, problems, dead ends, and recent changes. Each section
+        shows the first few, and `more_...` says how many more there are:
+        `list` with that `section` has all. A `source` says whose claim
+        something is.
         """
         def summarized(client: EpistemeClient) -> GatewayResult:
-            summary = brief(client.gateway.graph, client.validate(), client.history(limit=5).data)
+            summary = where_it_stands(client, since)
             return GatewayResult("ok", False, summary.headline, data=format_brief(summary))
         return self._session(summarized)
 
@@ -330,7 +345,9 @@ class _Tools:
         self,
         id: Annotated[str | None, Field(description="Only what happened to this entity")] = None,
         agent_id: Annotated[str | None, Field(description="Only changes by this agent")] = None,
-        since: Annotated[str | None, Field(description="Only from this date on (YYYY-MM-DD)")] = None,
+        since: Annotated[str | None, Field(
+            description="Only from this date (YYYY-MM-DD) or time on"
+        )] = None,
         limit: Limit = 20,
         full: Annotated[bool, Field(description="Every field, and long texts whole")] = False,
     ) -> dict[str, Any]:
@@ -557,6 +574,8 @@ class _Tools:
             result = GatewayResult(
                 "conflict", False, f"{exc.message}. Nothing was saved", exc.findings
             )
+        except EpistemeClientError as exc:
+            result = GatewayResult(exc.status, False, exc.message, exc.findings)
         except (OSError, ValueError) as exc:
             result = _refused(f"Could not read or write the graph: {exc}")
         return _envelope(result)

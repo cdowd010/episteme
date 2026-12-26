@@ -1,13 +1,13 @@
 """Where a project stands: what someone arriving at it needs to read first.
 
-First what was found, then what the project holds and what it has dropped,
+First what concerns the reader themselves, then what was found, then what the project holds and what it has dropped,
 then what is waiting to be done. Short enough for an agent to read at the start
 of every session. Each section holds the most telling entries, and says how
 many it left out.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 import re
@@ -26,6 +26,9 @@ from .review import lay_out
 
 SHOWN = 8
 """The most entries a section shows."""
+
+_DISPUTES = 500
+"""How many open objections to go through for those that concern the reader."""
 
 
 @dataclass(frozen=True)
@@ -76,11 +79,28 @@ class Brief:
     sections: list[Section] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class Reader:
+    """Whom a brief is for.
+
+    Attributes:
+        name: Who they are.
+        worked_on: What they have worked on, as ``"<resource>/<id>"``.
+        news: What others have done to that since, latest first, as
+            ``Gateway.news`` gives it.
+    """
+
+    name: str
+    worked_on: Collection[str] = ()
+    news: Iterable[Mapping[str, object]] = ()
+
+
 def brief(
     graph: EpistemicGraphPort,
     findings: Iterable[Finding] = (),
     recent: Iterable[Mapping[str, object]] = (),
     *,
+    reader: Reader | None = None,
     shown: int = SHOWN,
 ) -> Brief:
     """Say where a project stands.
@@ -89,6 +109,7 @@ def brief(
         graph: The epistemic graph.
         findings: The open findings, from validation.
         recent: Recent changes, latest first, as ``history`` gives them.
+        reader: Whom it is for. What concerns them comes first.
         shown: The most entries a section shows.
 
     Returns:
@@ -104,15 +125,16 @@ def brief(
         lines = [line(graph, collection[identifier]) for identifier in first]
         return Section(title, lines, overview.count(name) - len(lines))
 
-    disputed = [note.about for note in overview.first("objections", shown)]
+    disputed = [note.about for note in overview.first("open_objections", shown)]
     sections = [
+        _section("For you", _for_you(graph, overview, reader) if reader else [], shown),
         listed("Discoveries", "discoveries", "discovery", _discovery),
         listed("Aims", "aims", "objective", _aim),
         listed("Hypotheses", "hypotheses", "hypothesis", _hypothesis),
-        listed("Dropped or replaced", "dropped", "hypothesis", _dropped),
+        listed("Dropped or replaced", "dropped_or_replaced", "hypothesis", _dropped),
         Section(
             "Open objections", [_objection(graph, identifier) for identifier in disputed],
-            overview.count("objections") - len(disputed),
+            overview.count("open_objections") - len(disputed),
         ),
         listed("Inconclusive", "inconclusive", "prediction", _inconclusive),
         listed("Awaiting a verdict", "awaiting_verdict", "prediction", _awaiting_verdict),
@@ -161,6 +183,42 @@ def format_brief(summary: Brief) -> dict[str, object]:
 
 def _section(title: str, lines: list[Line], shown: int) -> Section:
     return Section(title, lines[:shown], max(0, len(lines) - shown))
+
+
+def _for_you(graph: EpistemicGraphPort, overview: Overview, reader: Reader) -> list[Line]:
+    """Say what a reader has to answer, and what others have done to their work."""
+    lines, told = [], set()
+    for note in overview.first("open_objections", _DISPUTES):
+        review = graph.reviews.get(note.about)
+        if review is None:
+            continue
+        resource, about = target_of(review)
+        theirs = f"{resource}/{about}" in reader.worked_on and review.by != reader.name
+        if theirs and not review.reply:
+            advice = f"`set` the `reply` of review {review.id}, or change what they object to"
+        elif review.by == reader.name and review.reply:
+            advice = "if that settles it, `transition` your review to \"withdrawn\""
+        else:
+            continue
+        said = _objection(graph, review.id)
+        lines.append(Line(review.id, said.text, f"{said.detail}: {advice}"))
+        told |= {about, review.id}
+    for change in reader.news:
+        about = str(change.get("id"))
+        if about in told:
+            continue        # the latest says how it stands
+        told.add(about)
+        status = change["changes"].get("status")
+        yours = [identifier for identifier in change["concerns"] if identifier != about]
+        lines.append(Line(
+            about,
+            f"{change.get('who') or 'Someone'}: {_done(change)}"
+            + (f", now {status[1]}" if status and status[1] else ""),
+            ", ".join(filter(None, (
+                f"bears on your {', '.join(yours[:3])}" if yours else "", _local(change.get("when")),
+            ))),
+        ))
+    return lines
 
 
 def _discovery(graph: EpistemicGraphPort, discovery: Discovery) -> Line:
@@ -213,7 +271,13 @@ def _objection(graph: EpistemicGraphPort, identifier: str) -> Line:
 
 
 def _inconclusive(graph: EpistemicGraphPort, prediction: Prediction) -> Line:
-    return Line(prediction.id, _claim(prediction), _result(prediction))
+    """Say why the evidence cannot tell, in the words given for it."""
+    rationale = prediction.adjudication_rationale
+    reasons = [_shortened(rationale.text)] if rationale else []
+    if prediction.observed is not None:
+        seen = describe_predicted(prediction.observed, prediction.observed_uncertainty)
+        reasons.append(f"observed {seen}")
+    return Line(prediction.id, _claim(prediction), "; ".join(reasons) or "no reason given")
 
 
 def _result(prediction: Prediction) -> str:
@@ -272,11 +336,15 @@ def _recent(recent: Iterable[Mapping[str, object]]) -> list[Line]:
     return [
         Line(
             str(change.get("id") or ""),
-            str(change.get("operation", "")).replace("_", " "),
+            _done(change),
             " ".join(filter(None, (_local(change.get("when")), str(change.get("who") or "")))),
         )
         for change in recent
     ]
+
+
+def _done(change: Mapping[str, object]) -> str:
+    return str(change.get("operation", "")).replace("_", " ")
 
 
 def _local(when: object) -> str:
@@ -311,7 +379,7 @@ def _headline(graph: EpistemicGraphPort, overview: Overview, findings: list[Find
     counts["pending"] = overview.count("awaiting_verdict") + overview.count("awaiting_evidence")
     counts["superseded"] = overview.count("superseded")
     counts["not yet testable"] = len(graph.predictions) - sum(counts.values())
-    dropped = overview.count("dropped")
+    dropped = overview.count("dropped_or_replaced")
     stand = ", ".join(f"{number} {name}" for name, number in counts.items() if number)
     parts = [
         _count(len(graph.hypotheses), "hypothesis", "hypotheses")
@@ -322,7 +390,7 @@ def _headline(graph: EpistemicGraphPort, overview: Overview, findings: list[Find
     waiting = overview.count("awaiting_review")
     if waiting:
         parts.append(_count(waiting, "verdict awaits review", "verdicts await review"))
-    disputed = overview.count("objections")
+    disputed = overview.count("open_objections")
     if disputed:
         parts.append(_count(disputed, "open objection", "open objections"))
     critical = sum(f.severity == Severity.CRITICAL for f in findings)
