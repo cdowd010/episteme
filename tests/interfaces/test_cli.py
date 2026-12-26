@@ -387,8 +387,8 @@ def test_init_keeps_the_settings_there_are(tmp_path):
     (None, "episteme-mcp", ["--agent-id", "claude"]),
 ])
 def test_init_sets_up_claude_code(tmp_path, monkeypatch, uvx, command, args):
-    from episteme.interfaces.cli import app
-    monkeypatch.setattr(app.shutil, "which", lambda name, path=None: uvx if name == "uvx" else None)
+    from episteme.interfaces.cli import setting_up
+    monkeypatch.setattr(setting_up.shutil, "which", lambda name, path=None: uvx if name == "uvx" else None)
     result = run("init", str(tmp_path), "--claude")
     assert result.exit_code == 0 and "Created .mcp.json" in result.output
     assert "Claude Code will ask" in result.output
@@ -398,14 +398,14 @@ def test_init_sets_up_claude_code(tmp_path, monkeypatch, uvx, command, args):
 
 def test_what_only_this_environment_has_is_started_by_its_full_path(tmp_path, monkeypatch):
     """Claude Code is not started in the environment that is active here."""
-    from episteme.interfaces.cli import app
+    from episteme.interfaces.cli import setting_up
     here, elsewhere = tmp_path / "venv" / "bin", tmp_path / "usr" / "bin"
     for folder in (here, elsewhere):
         folder.mkdir(parents=True)
         suffix = ".exe" if sys.platform == "win32" else ""
         (folder / f"episteme-mcp{suffix}").write_text("")
         (folder / f"episteme-mcp{suffix}").chmod(0o755)
-    monkeypatch.setattr(app.sys, "executable", str(here / "python"))
+    monkeypatch.setattr(setting_up.sys, "executable", str(here / "python"))
 
     monkeypatch.setenv("PATH", str(here))
     result = run("init", str(tmp_path / "a"), "--claude")
@@ -629,8 +629,8 @@ def test_review_refuses_what_it_cannot_record(verdicts, args, says):
 
 
 def test_review_asks_about_each_verdict_at_a_terminal(verdicts, monkeypatch):
-    from episteme.interfaces.cli import app
-    monkeypatch.setattr(app, "_interactive", lambda: True)
+    from episteme.interfaces.cli import reviewing
+    monkeypatch.setattr(reviewing, "_interactive", lambda: True)
     result = CliRunner(env={"COLUMNS": "200"}).invoke(
         cli, ["review", "--by", "ben", "--workspace", str(verdicts)], input="y\n\nn\nOne seed\n",
     )
@@ -644,8 +644,8 @@ def test_review_asks_about_each_verdict_at_a_terminal(verdicts, monkeypatch):
 
 
 def test_review_at_a_terminal_can_skip_and_stop(verdicts, monkeypatch):
-    from episteme.interfaces.cli import app
-    monkeypatch.setattr(app, "_interactive", lambda: True)
+    from episteme.interfaces.cli import reviewing
+    monkeypatch.setattr(reviewing, "_interactive", lambda: True)
     before = files(verdicts)
     result = CliRunner().invoke(cli, ["review", "--by", "ben", "--workspace", str(verdicts)],
                                 input="s\nq\n")
@@ -653,8 +653,8 @@ def test_review_at_a_terminal_can_skip_and_stop(verdicts, monkeypatch):
 
 
 def test_review_takes_the_name_from_git_or_the_environment(verdicts, monkeypatch):
-    from episteme.interfaces.cli import app
-    monkeypatch.setattr(app, "_git_name", lambda workspace: "gil")
+    from episteme.interfaces.cli import reviewing
+    monkeypatch.setattr(reviewing, "git_name", lambda workspace: "gil")
     assert run("review", "P-1", "--agree", workspace=verdicts).exit_code == 0
     runner = CliRunner(env={"EPISTEME_AGENT_ID": "eve"})
     assert runner.invoke(cli, ["review", "P-2", "--agree", "--workspace", str(verdicts)]).exit_code == 0
@@ -690,8 +690,8 @@ def test_reviews_are_listed_with_where_they_stand(verdicts):
 
 
 def test_review_needs_a_name(verdicts, monkeypatch):
-    from episteme.interfaces.cli import app
-    monkeypatch.setattr(app, "_git_name", lambda workspace: None)
+    from episteme.interfaces.cli import reviewing
+    monkeypatch.setattr(reviewing, "git_name", lambda workspace: None)
     result = run("review", "P-1", "--agree", workspace=verdicts)
     assert result.exit_code == 2 and "--by NAME" in result.output
 
